@@ -1,0 +1,1527 @@
+<!DOCTYPE html>
+<html lang="en" data-mode="pro" data-basic-model="smart">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Instrument Tuner 110</title>
+  <script>
+    (function () {
+      try {
+        const root = document.documentElement;
+        const d = root.dataset;
+        let sysDark = true;
+        try {
+          if (window.AndroidBridge && typeof window.AndroidBridge.isSystemDarkMode === 'function') {
+            sysDark = Boolean(window.AndroidBridge.isSystemDarkMode());
+          } else if (window.matchMedia) {
+            sysDark = Boolean(window.matchMedia('(prefers-color-scheme: dark)').matches);
+          }
+        } catch (e) {}
+
+        let saved = null;
+        try {
+          saved = JSON.parse(window.localStorage.getItem('tuner110.state.v3') || 'null');
+        } catch (e) {}
+
+        if (saved && typeof saved.lang === 'string' && saved.lang) {
+          root.lang = saved.lang;
+        } else {
+          const navLang = String((navigator.languages && navigator.languages[0]) || navigator.language || '').toLowerCase();
+          root.lang = navLang.startsWith('ko') ? 'ko' : 'en';
+        }
+
+        const validBg = ['light', 'mid-light', 'mid-dark', 'dark'];
+        d.background = (saved && saved.backgroundUserSet && validBg.includes(saved.background))
+          ? saved.background
+          : (sysDark ? 'dark' : 'mid-dark');
+
+        d.mode = (saved && (saved.appMode === 'basic' || saved.appMode === 'pro')) ? saved.appMode : 'pro';
+        const validBasicModel = ['smart', 'clip-oled', 'clip-lcd'];
+        d.basicModel = (saved && validBasicModel.includes(saved.basicModel)) ? saved.basicModel : 'smart';
+
+        const validBody = ['black', 'titanium', 'silver', 'navy', 'gold', 'walnut'];
+        d.body = (saved && validBody.includes(saved.bodyColor)) ? saved.bodyColor : 'black';
+
+        const isLightBg = (d.background === 'light' || d.background === 'mid-light');
+        const validScreen = ['cyan', 'emerald', 'lightcolor', 'violet', 'paper'];
+        d.screen = (saved && saved.screenUserSet && validScreen.includes(saved.screenTheme))
+          ? saved.screenTheme
+          : (isLightBg ? 'lightcolor' : 'cyan');
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <div id="toastBanner" popover="manual" class="toast-float hidden" role="status" aria-live="polite"></div>
+
+<template id="clipParts">
+  <svg xmlns="http://www.w3.org/2000/svg">
+    <!-- Each trace uses the reference image's pixel coordinates relative to (360,325).
+         The back jaw is painted behind the instrument and the pad sits on its face. -->
+    <g data-trace="split">
+      <g data-piece="back" stroke="#101011" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M134 172 C160 161 177 153 193 149 L197 129 Q200 124 208 124 L230 127
+          Q246 138 253 156 L272 163 L283 123 Q289 117 296 121
+          Q321 133 339 146 Q344 149 343 154 L342 167 Q341 173 335 176 L278 200
+          Q267 204 261 214 L249 235 Q243 244 237 244
+          L218 221 Q197 206 176 203 L136 211Z" fill="#343435"/>
+        <path d="M245 178 Q251 165 261 161 L323 139 L337 147 Q341 150 339 154
+          L278 180 Q260 187 248 209 L240 228Z" fill="#272728" stroke-width="3"/>
+        <path d="M289 133 L318 146 L293 154 L287 148 L279 149 L274 135Z" fill="#161618" stroke-width="2.6"/>
+        <path d="M293 159 L316 150 L320 153 L296 162Z" fill="#646465" stroke-width="1.5"/>
+        <path d="M207 129 Q215 120 226 125 L249 145 L239 160 L210 146 Q201 141 207 129Z" fill="#19191a"/>
+        <g fill="none" stroke="#858585" stroke-width="3.2">
+          <path d="M214 125 Q205 138 215 148 M221 125 Q211 141 222 152
+            M228 128 Q217 144 228 156 M234 132 Q223 148 234 158 M239 138 Q230 150 240 158"/>
+        </g>
+        <path d="M205 154 Q220 157 236 159 M283 124 Q291 121 296 125 L329 143"
+          fill="none" stroke="#676769" stroke-width="2"/>
+      </g>
+      <g data-piece="front" stroke="#0c0c0d" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round">
+        <!-- The cushion stacks below the broad spoon of the moving lever. -->
+        <path d="M36 181 Q46 161 83 161 Q124 160 145 177 L149 192
+          C147 213 123 228 93 230 Q55 229 36 209Z" fill="#311a0d" opacity=".24" stroke="none"/>
+        <path d="M35 171 C54 156 123 150 143 164 L146 189 Q147 201 136 209
+          Q116 224 93 225 Q59 225 38 211 Q34 208 34 201Z" fill="#585859"/>
+        <path d="M35 177 C58 195 110 208 143 177 L145 191
+          C137 210 113 217 91 217 C67 217 47 211 35 202Z" fill="#2a2a2b" stroke-width="2.8"/>
+        <!-- Full side wall, pivot ear and lower lip; the broad face overlays the wall. -->
+        <path d="M31 143 C35 129 56 125 77 124 Q109 123 133 98 L180 66
+          L218 55 L245 19 Q251 14 260 16 Q281 22 303 37
+          Q310 44 308 56 Q307 61 302 67 L282 95 Q280 100 282 106
+          L284 138 Q285 152 278 160 Q271 168 262 164
+          Q253 162 247 152 L233 130 Q230 125 225 125 Q206 123 194 130
+          C175 142 157 162 139 181 Q119 202 94 204 C66 207 37 197 31 180
+          Q25 162 31 143Z" fill="#282829"/>
+        <path d="M31 143 C36 129 51 126 73 123 Q100 120 124 91
+          Q136 73 147 69 Q155 66 170 66 L190 64 Q200 63 205 57
+          L231 24 Q240 13 249 15 Q263 16 282 26 L299 35
+          Q306 41 300 52 Q297 60 290 68 L259 98 Q254 103 244 104
+          C219 106 202 104 185 114 Q163 128 138 154 L118 174
+          Q105 185 86 185 Q55 185 36 170 Q27 162 29 153Z" fill="#414142"/>
+        <path d="M33 142 C27 159 45 175 70 180 Q97 187 117 172
+          C87 184 54 175 39 163 Q32 156 33 142Z" fill="#737374" stroke="none"/>
+        <path d="M137 78 Q149 66 169 68 L192 65 Q201 64 208 58 L237 24
+          Q243 17 249 18 Q259 18 274 26 Q253 20 246 22 Q241 24 235 31
+          L208 63 Q204 68 194 70 L162 74 Q155 75 165 82 L190 99
+          Q195 105 188 103 L151 78 Q145 75 137 82Z" fill="#747475" stroke="none"/>
+        <g fill="none">
+          <path d="M232 45 L265 64 M240 35 L274 54 M249 26 L283 44"
+            stroke="#757576" stroke-width="4.6" transform="translate(-1 -1.6)"/>
+          <path d="M231 46 Q247 53 265 64 M240 35 Q258 43 275 54 M248 26 Q266 34 283 44"
+            stroke-width="4"/>
+          <path d="M209 71 L243 91" stroke-width="2"/>
+        </g>
+        <ellipse cx="268" cy="145" rx="6.7" ry="8.5" transform="rotate(13 268 145)" fill="#767676"/>
+        <path d="M266 140 Q269 137 271 140" fill="none" stroke="#989898" stroke-width="1.2"/>
+        <!-- Fixed base of the joint is also the contact pickup in the cable view. -->
+        <path d="M49 126 Q66 115 100 117 Q124 117 132 132 L132 145
+          C131 158 112 168 89 168 Q59 168 44 153 Q40 148 42 142Z" fill="#303031"/>
+        <path d="M49 142 Q60 159 91 161 Q116 162 131 148 Q122 163 96 166
+          Q65 167 49 154Z" fill="#49494a" stroke="none"/>
+        <g class="swivel">
+          <path d="M43 50 Q43 32 73 30 Q113 23 130 38 Q133 40 134 48
+            L139 112 Q140 126 128 135 Q112 146 89 147 Q60 148 44 137
+            Q38 132 38 125 Q38 92 43 50Z" fill="#414142"/>
+          <path d="M43 54 Q46 59 51 60 Q45 94 45 125 Q45 132 50 137
+            Q42 134 40 127 Q40 91 43 54Z" fill="#6c6c6c" stroke="none"/>
+          <path d="M119 59 L132 48 L137 113 Q139 127 127 134 L117 140
+            Q123 129 122 117Z" fill="#2a2a2b" stroke="none"/>
+          <path d="M44 47 Q47 34 70 30 Q99 25 122 34 Q132 37 132 47
+            Q132 58 113 65 Q82 74 56 63 Q40 57 44 47Z" fill="#333334"/>
+          <ellipse cx="88" cy="46" rx="28" ry="12" fill="#161616" stroke-width="2.3"/>
+          <path d="M68 8 L108 8 Q105 19 106 29 L106 39 Q111 43 110 47
+            L103 51 L103 91 Q103 104 94 108 Q80 114 71 103 Q68 100 68 92
+            L68 53 Q63 49 65 45 L70 40 L70 22Z" fill="#343435"/>
+          <path d="M72 18 L79 20 L79 40 L75 43 L72 41Z" fill="#6b6b6c" stroke="none"/>
+          <path d="M71 54 Q87 60 102 54 L101 79 Q99 88 89 88
+            Q76 88 73 80Z" fill="#404041" stroke="none"/>
+          <path d="M71 87 Q76 98 88 98 Q99 98 102 90 M73 46 Q86 52 101 46" fill="none" stroke-width="2.5"/>
+        </g>
+        <g class="piezo-lead">
+          <ellipse cx="87" cy="137" rx="37" ry="16" fill="#424243" stroke-width="3"/>
+          <path d="M34 124 L65 130 Q69 134 65 143 L34 136Z" fill="#333437" stroke-width="2.8"/>
+          <path d="M14 122 L36 124 L34 136 L12 130Z" fill="#555558" stroke-width="2.3"/>
+          <path d="M19 124 L17 130 M25 125 L23 132 M31 126 L29 133" fill="none" stroke-width="2"/>
+        </g>
+      </g>
+    </g>
+    <g data-trace="inline">
+      <g data-piece="back" stroke="#101012" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M149 269 L182 267 L224 279 L230 286 L224 301 L187 283
+          Q174 279 162 290Z" fill="#2a2a2c"/>
+        <path d="M179 367 Q191 342 215 329 L229 323 L236 340 L245 335 L250 304
+          L277 302 L280 317 L319 325 Q329 327 334 335 Q340 346 342 358
+          Q345 368 338 370 Q328 373 306 369 L270 361
+          Q253 357 240 366 L221 379 Q200 391 179 389Z" fill="#363638"/>
+        <path d="M177 381 Q202 382 220 370 L240 355 Q252 347 264 349
+          Q281 351 309 357 Q325 361 336 357 M232 326 L236 350" fill="none" stroke-width="2.7"/>
+        <path d="M278 318 L316 327 Q324 329 328 336 L334 352
+          Q324 355 314 352 L284 345 L273 330Z" fill="#1e1e20"/>
+        <path d="M281 322 L314 337 Q321 340 322 345 L288 338Z"
+          fill="#989a9e" stroke-width="2"/>
+        <path d="M241 300 L271 307 L287 344 Q266 337 239 344 L247 323
+          L235 337 L228 335Z" fill="#313133" stroke-width="2.2"/>
+      </g>
+      <g data-piece="front" stroke="#0c0c0e" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M77 303 Q79 286 95 282 L140 274 L156 284 L160 298
+          Q153 313 125 320 Q97 325 79 314Z" fill="#2b1810" opacity=".22" stroke="none"/>
+        <path d="M77 288 Q80 276 101 274 L141 264 L157 275 L160 290
+          Q158 300 143 306 Q122 316 100 316 Q81 316 76 307 Q73 299 77 288Z" fill="#272729"/>
+        <path d="M80 279 Q86 267 101 266 L151 257 L154 271 Q151 285 131 294
+          Q109 303 91 300 Q80 298 77 291Z" fill="#333336"/>
+        <!-- The long shallow handle and its inclined pivot form a single casting. -->
+        <path d="M80 267 Q84 257 100 252 L163 238 Q183 232 192 235
+          Q207 236 224 244 Q241 252 256 250 Q267 249 284 239 L303 230
+          Q312 226 318 231 Q328 239 330 251 Q333 258 327 263
+          Q319 270 284 286 L277 318 Q275 329 266 333 Q254 338 247 330
+          Q242 326 238 315 L229 292 Q210 283 195 279 Q187 276 179 278
+          L121 296 Q99 303 87 298 Q79 296 78 289Z" fill="#2b2b2d"/>
+        <path d="M80 265 Q86 256 107 251 L162 237 Q182 232 192 235
+          Q207 236 224 244 Q242 252 255 250 Q265 249 280 241
+          L303 231 Q311 228 316 230 Q323 234 327 247 Q329 252 324 256
+          Q313 264 282 277 Q261 290 243 285 Q230 282 215 275
+          Q198 267 188 267 Q175 267 163 272 L121 285 Q98 293 87 288 Q78 285 79 279Z" fill="#414144" stroke-width="2.4"/>
+        <path d="M85 264 Q92 258 109 254 L164 239 Q182 235 191 238
+          Q198 239 205 242 Q186 237 171 241 L113 257 Q93 261 85 267Z"
+          fill="#727276" stroke="none"/>
+        <path d="M230 288 Q248 297 262 296 Q273 295 283 290" fill="none" stroke="#222224" stroke-width="1.8"/>
+        <path d="M192 243 Q194 251 197 256" fill="none" stroke-width="1.6"/>
+        <g fill="#57575b" stroke-width="1.8">
+          <path d="M268 250 Q270 248 272 251 L277 263 Q279 267 276 269 Q274 270 272 266 L267 254Z"/>
+          <path d="M280 245 Q282 243 284 246 L290 259 Q291 262 288 264 Q286 265 284 261 L279 249Z"/>
+          <path d="M293 239 Q295 238 297 241 L303 254 Q303 257 301 258 Q299 259 297 255 L292 243Z"/>
+          <path d="M306 234 Q308 232 310 236 L315 248 Q316 251 313 252 Q311 253 309 250 L304 238Z"/>
+        </g>
+        <circle cx="262" cy="319" r="6.3" fill="#78787c"/>
+        <path d="M258 317 Q260 313 264 315" fill="none" stroke="#9fa0a4" stroke-width="1.2"/>
+        <g class="swivel">
+          <path d="M83 227 Q85 219 94 215 L113 210 Q126 207 132 217
+            L140 252 Q140 262 128 269 Q115 276 100 274 Q88 273 87 266Z" fill="#3f3f42"/>
+          <path d="M86 229 Q89 221 96 220 L96 230 Q100 236 110 236
+            Q113 235 114 229 L121 227 Q123 248 108 252 Q95 254 89 243Z"
+            fill="#222225" stroke-width="2.2"/>
+          <path d="M87 259 Q98 267 117 263 Q131 261 138 253" fill="none" stroke-width="2"/>
+          <ellipse cx="128" cy="236" rx="3.4" ry="4.4" transform="rotate(17 128 236)"
+            fill="#6a6a6e" stroke-width="1.6"/>
+          <path d="M95 197 L120 195 L119 218 Q114 220 111 225 Q108 232 112 240
+            Q112 249 105 249 Q98 249 95 242 L91 231 Q90 222 97 218Z" fill="#333336"/>
+          <path d="M62 180 Q103 177 151 177 L150 190 Q149 197 134 202
+            Q109 210 89 205 Q66 202 62 196Z" fill="#3f3f43"/>
+          <path d="M64 185 Q98 194 147 181" fill="none" stroke="#6f6f74" stroke-width="1.8"/>
+          <path d="M68 187 L69 197 M75 188 L76 200 M82 189 L83 202 M90 190 L91 204
+            M99 190 L100 205 M109 189 L110 205 M119 188 L120 203
+            M129 186 L130 200 M139 184 L140 197 M145 183 L145 194"
+            fill="none" stroke-width="1.7"/>
+        </g>
+        <g class="piezo-lead">
+          <path d="M87 266 Q95 251 120 248 Q135 247 140 254 L142 261
+            Q141 269 128 273 Q102 281 88 274Z" fill="#414144"/>
+          <path d="M58 259 L94 258 Q100 258 103 264 L103 270 L61 271Z" fill="#323336"/>
+          <path d="M43 255 L66 258 L65 271 L42 265Z" fill="#545458"/>
+          <path d="M49 258 L48 266 M55 259 L54 268 M61 260 L60 269" fill="none" stroke-width="1.9"/>
+        </g>
+      </g>
+    </g>
+  </svg>
+</template>
+
+  <main id="appShell" class="app-shell">
+
+    <!-- ======================================================================
+         1. BASIC MODE — Frameless Top Bar (Preset + MONO/POLY/AUTO + Speaker + Basic/Pro + Gear)
+         ====================================================================== -->
+    <header class="basic-topbar basic-only">
+      <div class="basic-left-tools">
+        <div id="basicModeStrip" class="mode-capsule" role="group" aria-label="Tuning Mode">
+          <button type="button" class="capsule-item" data-tune-mode="MONO">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M1.5 8c1.6-4.2 3.2-4.2 4.8 0s3.2 4.2 4.8 0 2.4-2.8 3.4 0"/></svg>
+            <span>MONO</span>
+          </button>
+          <button type="button" class="capsule-item" data-tune-mode="POLY">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M3.5 2.5v11M8 2.5v11M12.5 2.5v11"/></svg>
+            <span>POLY</span>
+          </button>
+        </div>
+        <div id="basicMonoOnlyBadge" class="basic-mono-only-pill" hidden>
+          <span class="dot" aria-hidden="true"></span>
+          <span data-i18n="lblMonoOnly">MONO Only</span>
+        </div>
+      </div>
+
+      <div class="basic-util-tools">
+        <button id="btnBasicExtLang" type="button" lang="en" class="ext-util-btn" title="Language" aria-label="Language" aria-haspopup="dialog" aria-controls="languageDialog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>
+          </svg>
+          <span class="ext-util-label">Language</span>
+        </button>
+        <button id="btnBasicExtHelp" type="button" class="ext-util-btn" title="Help" data-i18n-title="btnHelp" aria-label="Help" data-i18n-aria="btnHelp" aria-haspopup="dialog" aria-controls="helpDialog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.1 1.9c-1 .9-1.6 1.1-1.6 2.4M12 16.4h.01"/>
+          </svg>
+          <span class="ext-util-label" data-i18n="btnHelp">Help</span>
+        </button>
+        <button id="btnBasicExtAbout" type="button" class="ext-util-btn is-icon-only" title="App information" data-i18n-title="tipAboutApp" aria-label="App information" data-i18n-aria="tipAboutApp" aria-haspopup="dialog" aria-controls="aboutDialog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="basic-tier-slot">
+        <!-- Enlarged External Basic / Pro Switch -->
+        <div class="mode-capsule is-tier-switch" role="group" aria-label="Tier Mode">
+          <button type="button" class="capsule-item is-active" data-tier-switch="basic">Basic</button>
+          <button type="button" class="capsule-item" data-tier-switch="pro">Pro</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Basic Main Workspace -->
+    <section id="basicWorkspace" class="basic-workspace basic-only" aria-label="Basic Tuner">
+      <button id="basicBassMonoHint" type="button" class="basic-bass-mono-hint" hidden title="Tap to switch to precision MONO mode" data-i18n-title="tipSwitchToMono">
+        <span data-i18n="lblBasicBassMonoRec">⚠ Low Bass · MONO Recommended</span>
+      </button>
+      <div class="basic-screen-zone">
+        <div class="basic-display-housing">
+          <div id="basicCanvasHost" class="basic-canvas-wrap">
+            <canvas id="tunerCanvas" style="display:block; width:100%; height:100%; cursor:ew-resize; touch-action:none;"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <svg class="clip-lead" aria-hidden="true" focusable="false" fill="none" stroke-linecap="round">
+        <defs><path id="clipCableCurve"/></defs>
+        <use href="#clipCableCurve" stroke="#07090b" stroke-width="6" opacity=".32" transform="translate(0,2)"/>
+        <use href="#clipCableCurve" stroke="#131518" stroke-width="5.8"/>
+        <use href="#clipCableCurve" stroke="#43484d" stroke-width="3.5"/>
+        <use href="#clipCableCurve" stroke="#74797d" stroke-width=".85" transform="translate(0,-.8)"/>
+      </svg>
+      <div id="headstockStage" class="headstock-stage">
+        <div id="headstockContainer" class="headstock-anchor"></div>
+      </div>
+
+      <!-- L-1 Bottom-Left Bar-Divided Semitone Stepper (Disabled until a string is locked!) -->
+      <div id="basicPitchControls" class="basic-pitch-controls">
+        <button id="btnBasicResetStrings" type="button" class="mini-action-pill is-reset hidden" title="Reset all strings to default pitch" data-i18n-title="tipBasicResetAll">
+          <span>↺</span><span data-i18n="btnResetStrings">Reset</span>
+        </button>
+        <div id="basicPitchStepper" class="basic-pitch-stepper is-disabled" role="group" aria-label="Single string semitone shift" data-i18n-aria="ariaSingleStrSemi">
+          <button id="btnBasicSemiDown" type="button" class="basic-step-btn is-flat" aria-label="Semitone Down (♭)" data-i18n-aria="btnSemiDown" title="Semitone down (-1 semitone)" data-i18n-title="tipSemiDown">
+            <svg class="basic-step-chev-svg" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.6 3.1L5 7.4l3.4-4.3z" fill="currentColor"/></svg>
+            <svg class="basic-step-acc-svg" viewBox="0 0 15 19" aria-hidden="true"><path d="M4.3 1.2v15.6C6.9 15.2 11.4 12.8 11.4 9.7c0-1.65-1.15-2.65-2.75-2.65-1.45 0-3.05.95-4.35 2.45" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <span class="basic-step-divider" aria-hidden="true"></span>
+          <button id="btnBasicSemiUp" type="button" class="basic-step-btn is-sharp" aria-label="Semitone Up (♯)" data-i18n-aria="btnSemiUp" title="Semitone up (+1 semitone)" data-i18n-title="tipSemiUp">
+            <svg class="basic-step-acc-svg" viewBox="0 0 15 19" aria-hidden="true"><path d="M5.4 2.2v14.8M9.7 1.6v14.8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/><path d="M2.2 7.8l10.6-2.3M2.2 12.8l10.6-2.3" fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round"/></svg>
+            <svg class="basic-step-chev-svg" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.6 6.9L5 2.6l3.4 4.3z" fill="currentColor"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- L-1 Bottom-Right Vertical 2-Stack: 45° Monochrome Stencil Instrument + Label & Frameless Gear -->
+      <div id="basicCornerDock" class="basic-corner-dock">
+        <div style="position:relative; display:flex; justify-content:center;">
+          <button id="btnBasicPresetTrigger" type="button" class="basic-inst-btn" aria-haspopup="true" aria-controls="basicPresetPopover" aria-expanded="false" title="Instrument" data-i18n-title="lblSelectInst">
+            <span id="basicPresetModBadge" class="basic-mod-badge" hidden>MOD</span>
+            <span id="basicPresetIcon" class="basic-inst-icon-slot" aria-hidden="true"></span>
+            <span id="basicPresetLabel" class="basic-inst-sublabel">Guitar</span>
+          </button>
+
+          <div id="basicPresetPopover" class="preset-popover" hidden>
+            <button type="button" class="preset-pop-item" data-basic-preset="basic_gtr_3x3">
+              <span data-basic-pop-icon="basic_gtr_3x3" aria-hidden="true"></span>
+              <span data-basic-pop-lbl="basic_gtr_3x3">Guitar 1</span>
+            </button>
+            <button type="button" class="preset-pop-item" data-basic-preset="basic_gtr_6l">
+              <span data-basic-pop-icon="basic_gtr_6l" aria-hidden="true"></span>
+              <span data-basic-pop-lbl="basic_gtr_6l">Guitar 2</span>
+            </button>
+            <button type="button" class="preset-pop-item" data-basic-preset="basic_bass_4l">
+              <span data-basic-pop-icon="basic_bass_4l" aria-hidden="true"></span>
+              <span data-basic-pop-lbl="basic_bass_4l">Bass</span>
+            </button>
+            <button type="button" class="preset-pop-item" data-basic-preset="basic_uke_2x2">
+              <span data-basic-pop-icon="basic_uke_2x2" aria-hidden="true"></span>
+              <span data-basic-pop-lbl="basic_uke_2x2">Ukulele</span>
+            </button>
+            <button type="button" class="preset-pop-item" data-basic-preset="basic_chromatic">
+              <span data-basic-pop-icon="basic_chromatic" aria-hidden="true"></span>
+              <span data-basic-pop-lbl="basic_chromatic">Chromatic</span>
+            </button>
+          </div>
+        </div>
+
+        <button id="btnBasicGear" type="button" class="basic-gear-btn" title="Settings" data-i18n-title="btnSettingsShort" aria-label="Settings" data-i18n-aria="btnSettingsShort">
+          <svg viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <path fill-rule="evenodd" clip-rule="evenodd" d="M12.3 2.4C11.9 2.4 11.6 2.7 11.5 3.1L11.0 5.4C10.2 5.7 9.5 6.1 8.8 6.7L6.6 5.9C6.2 5.8 5.8 6.0 5.6 6.3L3.9 9.3C3.7 9.7 3.8 10.1 4.1 10.4L5.9 11.9C5.8 12.4 5.8 13.0 5.8 13.5L4.1 15.0C3.8 15.3 3.7 15.7 3.9 16.1L5.6 19.1C5.8 19.4 6.2 19.6 6.6 19.5L8.8 18.7C9.5 19.3 10.2 19.7 11.0 20.0L11.5 22.3C11.6 22.7 11.9 23.0 12.3 23.0H15.7C16.1 23.0 16.4 22.7 16.5 22.3L17.0 20.0C17.8 19.7 18.5 19.3 19.2 18.7L21.4 19.5C21.8 19.6 22.2 19.4 22.4 19.1L24.1 16.1C24.3 15.7 24.2 15.3 23.9 15.0L22.2 13.5C22.2 13.0 22.2 12.4 22.1 11.9L23.9 10.4C24.2 10.1 24.3 9.7 24.1 9.3L22.4 6.3C22.2 6.0 21.8 5.8 21.4 5.9L19.2 6.7C18.5 6.1 17.8 5.7 17.0 5.4L16.5 3.1C16.4 2.7 16.1 2.4 15.7 2.4H12.3ZM14 16.8C16.264 16.8 18.1 14.964 18.1 12.7C18.1 10.436 16.264 8.6 14 8.6C11.736 8.6 9.9 10.436 9.9 12.7C9.9 14.964 11.736 16.8 14 16.8Z" transform="translate(0, 1.3)" fill="currentColor" opacity="0.92"/>
+          </svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         2. PRO MODE — M1-A + S1 Two-Row Deck (External Volume & MONO-Only Capsule)
+         ====================================================================== -->
+    <section class="pro-pedal-stage pro-only" aria-label="Pro Strobe Pedal Console">
+      <div class="pro-rig-shell">
+        <div class="pro-hw-jack is-left" aria-hidden="true">
+          <svg viewBox="0 0 20 54">
+            <defs>
+              <linearGradient id="proJackGradL" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#64748b"/><stop offset="45%" stop-color="#cbd5e1"/><stop offset="75%" stop-color="#475569"/><stop offset="100%" stop-color="#1e293b"/>
+              </linearGradient>
+            </defs>
+            <rect x="12" y="5" width="8" height="44" rx="2.5" fill="#181c24" stroke="rgba(255,255,255,0.18)" stroke-width="1"/>
+            <rect x="6" y="12" width="6" height="30" rx="2" fill="url(#proJackGradL)"/>
+            <rect x="2" y="18" width="4" height="18" rx="1.5" fill="#0f172a" stroke="#64748b" stroke-width="0.8"/>
+          </svg>
+        </div>
+        <div class="pro-hw-jack is-right" aria-hidden="true">
+          <svg viewBox="0 0 20 54">
+            <rect x="12" y="5" width="8" height="44" rx="2.5" fill="#181c24" stroke="rgba(255,255,255,0.18)" stroke-width="1"/>
+            <rect x="6" y="12" width="6" height="30" rx="2" fill="url(#proJackGradL)"/>
+            <rect x="2" y="18" width="4" height="18" rx="1.5" fill="#0f172a" stroke="#64748b" stroke-width="0.8"/>
+          </svg>
+        </div>
+
+        <div class="pedal-chassis">
+          <div class="pedal-top-silk">
+            <div class="pedal-brand">
+              <span class="pedal-model-tag">TUNER 110</span>
+              <span class="pedal-sub-tag">OPTICAL STROBE PEDAL</span>
+            </div>
+            <div class="pedal-silk-right">
+              <button id="btnProExtLang" type="button" lang="en" class="hw-silk-util-btn" title="Language" aria-label="Language" aria-haspopup="dialog" aria-controls="languageDialog">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>
+                </svg>
+                <span class="ext-util-label">Language</span>
+              </button>
+              <button id="btnProExtHelp" type="button" class="hw-silk-util-btn" title="Help" data-i18n-title="btnHelp" aria-label="Help" data-i18n-aria="btnHelp" aria-haspopup="dialog" aria-controls="helpDialog">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.1 1.9c-1 .9-1.6 1.1-1.6 2.4M12 16.4h.01"/>
+                </svg>
+                <span class="ext-util-label" data-i18n="btnHelp">Help</span>
+              </button>
+              <button id="btnProExtAbout" type="button" class="hw-silk-util-btn is-icon-only" title="App information" data-i18n-title="tipAboutApp" aria-label="App information" data-i18n-aria="tipAboutApp" aria-haspopup="dialog" aria-controls="aboutDialog">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>
+                </svg>
+              </button>
+              <!-- Enlarged Top-Right Basic / Pro Switch -->
+              <div class="mode-capsule is-tier-switch" style="background:rgba(0,0,0,0.38); border-color:rgba(255,255,255,0.14);">
+                <button type="button" class="capsule-item" style="color:#cbd5e1;" data-tier-switch="basic">Basic</button>
+                <button type="button" class="capsule-item is-pro-active" data-tier-switch="pro">Pro</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="pro-screen-bezel">
+            <div id="proCanvasHost" class="pro-canvas-wrap">
+              <button id="proScreenMutePill" type="button" class="pro-screen-mute-pill" hidden title="Tap to resume tuning" data-i18n-title="tipTapResume">
+                <span data-i18n="lblInputMutedPill">⏸ INPUT MUTED · Tap to Resume</span>
+              </button>
+              <!-- Dedicated Low-Hz Tier DIRECTLY ABOVE TARGET/DETECTED Hz -->
+              <button id="proLowHzBadge" type="button" class="pro-low-hz-badge" hidden title="Tap to open Input Profile (Mic / Piezo)" data-i18n-title="tipOpenInputProf">
+                <span data-i18n="lblLowHzBadge">⚠ Sub-55Hz · Piezo/Pickup Recommended</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="pro-deck">
+            <!-- Row 1: [Chromatic] + [Instrument & Tuning] + [Settings] -->
+            <div class="pro-deck-row pro-row-preset">
+              <button id="btnProChromatic" type="button" class="hw-btn" style="padding-inline:10px;">
+                <span class="pro-chr-check" aria-hidden="true">✓</span>
+                <span data-i18n="btnChromatic">Chromatic</span>
+              </button>
+
+              <button id="btnOpenProPresets" type="button" class="hw-btn pro-preset-trigger">
+                <span id="proPresetBtnLabel">6-String Guitar · Standard</span>
+                <span class="pro-preset-right-meta">
+                  <span id="proPresetModBadge" class="pro-mod-pill-tag" hidden>MOD</span>
+                  <span class="pro-preset-caret">▾</span>
+                </span>
+              </button>
+
+              <button id="btnProGear" type="button" class="hw-btn pro-gear-wide-btn" title="Settings" data-i18n-title="btnSettingsShort" aria-label="Settings" data-i18n-aria="btnSettingsShort">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M10 2h4l.5 2.7a7 7 0 0 1 1.8 1l2.6-.9 2 3.4-2.1 1.8a8 8 0 0 1 0 2l2.1 1.8-2 3.4-2.6-.9a7 7 0 0 1-1.8 1L14 20h-4l-.5-2.7a7 7 0 0 1-1.8-1l-2.6.9-2-3.4 2.1-1.8a8 8 0 0 1 0-2L3.1 8.2l2-3.4 2.6.9a7 7 0 0 1 1.8-1L10 2z" transform="translate(0 1)" />
+                </svg>
+                <span data-i18n="btnSettingsShort">Settings</span>
+              </button>
+            </div>
+
+            <!-- Middle String & Instant Quick-Custom Bay -->
+            <div id="proStringsPanel" class="pro-strings-panel">
+              <div id="proStringsHead" class="pro-strings-head">
+                <!-- Preset Mode Fixed 4-Slot Controls (Slots 1-3 never move when Slot 4 Reset toggles!) -->
+                <div id="proStrStepper" class="pro-str-stepper" title="Temporarily add or remove strings on current preset (1–49 strings)" data-i18n-title="tipStrStepper">
+                  <button id="btnProStrRemove" type="button" class="pro-str-step-btn" aria-label="Remove string" data-i18n-aria="ariaRemoveStr">&minus;</button>
+                  <button id="btnProStrDirToggle" type="button" class="pro-str-step-cnt pro-str-dir-btn font-mono-num" title="Tap to flip string add/remove end (‹ Left / Right ›)" data-i18n-title="tipFlipAddDir">
+                    <span id="proStrDirLeftIc" class="pro-dir-chev is-on" aria-hidden="true">
+                      <svg viewBox="0 0 8 10" fill="none"><path d="M5.8 1.8L2.2 5L5.8 8.2" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </span>
+                    <span id="proStrCountBadge" class="pro-dir-cnt-txt">6S</span>
+                    <span id="proStrDirRightIc" class="pro-dir-chev is-ghost" aria-hidden="true">
+                      <svg viewBox="0 0 8 10" fill="none"><path d="M2.2 1.8L5.8 5L2.2 8.2" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </span>
+                  </button>
+                  <button id="btnProStrAdd" type="button" class="pro-str-step-btn" aria-label="Add Str" data-i18n-aria="btnChrAddStr">&#43;</button>
+                </div>
+
+                <div id="proQuickSemiWrap" class="pro-quick-semi" role="group" aria-label="Quick semitone shift" data-i18n-aria="ariaQuickSemi">
+                  <button id="btnProQuickSemiDown" type="button" class="pro-quick-semi-btn is-flat" aria-label="Semitone Down (♭)" data-i18n-aria="btnSemiDown" title="Semitone down (-1 semitone)" data-i18n-title="tipSemiDown">
+                    <span class="qs-arrow" aria-hidden="true">▼</span><span>♭</span>
+                  </button>
+                  <button id="btnProQuickSemiUp" type="button" class="pro-quick-semi-btn is-sharp" aria-label="Semitone Up (♯)" data-i18n-aria="btnSemiUp" title="Semitone up (+1 semitone)" data-i18n-title="tipSemiUp">
+                    <span>♯</span><span class="qs-arrow" aria-hidden="true">▲</span>
+                  </button>
+                </div>
+
+                <button id="btnProPitchEdit" type="button" class="pro-slim-pill" title="Open pitch editor for single string or all strings" data-i18n-title="tipOpenPitchEdit">
+                  <span data-i18n="btnPitchEditShort">Pitch…</span>
+                </button>
+
+                <button id="btnProResetStrings" type="button" class="pro-slim-pill is-reset-pill is-icon-slot4 is-slot-invisible" tabindex="-1" aria-hidden="true" aria-label="Reset string count & tuning" data-i18n-aria="tipResetStrAndTuning" title="Reset string count & tuning" data-i18n-title="tipResetStrAndTuning">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
+                  </svg>
+                  <span class="pro-icon-sr-only">↺</span><span class="pro-icon-sr-only" data-i18n="btnResetStrings">Reset</span>
+                </button>
+
+                <button id="btnProSaveFreeCustom" type="button" class="pro-slim-pill is-save-pill is-icon-slot4 hidden" aria-label="Save Free Custom as new preset" data-i18n-aria="tipSaveFreeCustom" title="Save Free Custom as new preset" data-i18n-title="tipSaveFreeCustom">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+                    <polyline points="17 21 17 13 7 13 7 21"/>
+                    <polyline points="7 3 7 8 15 8"/>
+                  </svg>
+                  <span class="pro-icon-sr-only" data-i18n="btnSaveFreeCustom">Save…</span>
+                </button>
+
+                <!-- Chromatic Mode Equal 3-Slot Controls ([+ Add Str] · [- Oct 4 +] · [12 Notes]) -->
+                <button id="btnProChrAddStr" type="button" class="pro-slim-pill is-chr-add-pill hidden" title="Exit Chromatic and enter 1-Str Free Custom" data-i18n-title="tipChrAddStr">
+                  <span class="chr-plus-ic" aria-hidden="true">&#43;</span>
+                  <span data-i18n="btnChrAddStr">Add Str</span>
+                </button>
+
+                <div id="proChrOctAnchor" class="pro-oct-anchor hidden">
+                  <div id="proChrOctControls" class="pro-str-stepper" role="group" aria-label="Adjust reference octave" data-i18n-aria="ariaAdjustOctave">
+                    <button id="btnProChrOctDown" type="button" class="pro-str-step-btn" aria-label="Octave down" data-i18n-aria="ariaOctDown">&minus;</button>
+                    <button id="btnProChrOctCenter" type="button" class="pro-str-step-cnt pro-oct-cnt-btn font-mono-num" aria-expanded="false" aria-haspopup="dialog" title="Tap to select reference octave (Oct 0–8)" data-i18n-title="tipPickOctave">
+                      <span id="proChrOctLabel">Oct 4</span>
+                      <svg class="pro-oct-caret" viewBox="0 0 8 5" aria-hidden="true">
+                        <polygon points="1,0.8 7,0.8 4,4.4" fill="currentColor" />
+                      </svg>
+                    </button>
+                    <button id="btnProChrOctUp" type="button" class="pro-str-step-btn" aria-label="Octave up" data-i18n-aria="ariaOctUp">&#43;</button>
+                  </div>
+                  <div id="proChrOctPopover" class="pro-oct-popover" role="dialog" aria-label="Select Octave" data-i18n-aria="lblSelectOctave" hidden>
+                    <div class="pro-oct-pop-head">
+                      <span id="lblProOctPopTitle" data-i18n="lblSelectOctave">Select Octave</span>
+                      <span class="pro-oct-pop-range font-mono-num">Oct 0–8 · C₀–C₈</span>
+                    </div>
+                    <div id="proChrOctGrid" class="pro-oct-strip"></div>
+                  </div>
+                </div>
+
+                <button id="btnProShow12Bar" type="button" class="pro-slim-pill is-check-pill hidden" aria-pressed="false" title="Show 12-note bar (tap a note to lock, tap again for auto-detect)" data-i18n-title="tipShow12Bar">
+                  <span class="pro-slim-check" aria-hidden="true">✓</span>
+                  <span data-i18n="btnShow12Notes">12 Notes</span>
+                </button>
+              </div>
+
+              <div id="proStringsRow" class="pro-strings-row"></div>
+            </div>
+
+            <!-- S1 Bottom Row A: [MONO | POLY] (or [MONO Only]) + [Ref Tone] -->
+            <div class="pro-deck-row">
+              <div id="proModeStrip" class="hw-mode-strip" role="group" aria-label="Pro Tuning Mode">
+                <button type="button" class="hw-seg" data-tune-mode="MONO">MONO</button>
+                <button type="button" class="hw-seg" data-tune-mode="POLY">POLY</button>
+              </div>
+
+              <div id="proMonoOnlyWell" class="pro-mono-only-well" hidden>
+                <span class="pmo-left">
+                  <span class="pmo-dot" aria-hidden="true"></span>
+                  <span data-i18n="lblMonoOnly">MONO Only</span>
+                </span>
+                <span id="proMonoOnlyReason" class="pmo-reason">Chromatic</span>
+              </div>
+
+              <button id="btnProDrone" type="button" class="hw-btn pro-drone-btn" aria-pressed="false">
+                <span class="drone-face">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                    <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                  </svg>
+                  <span id="proDroneLabel">Ref Tone</span>
+                </span>
+                <span class="drone-sizer" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                    <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                  </svg>
+                  <span id="proDroneSizerText"></span>
+                </span>
+              </button>
+            </div>
+
+            <!-- S1 Bottom Row B: [A4 440.0Hz ▾ | 440 | 442]  +  [🔈 External Volume Slider]  (+ 320px Corner ⚙) -->
+            <div class="pro-deck-row">
+              <div class="a4-stepper-well" role="group" aria-label="Reference Pitch (A4)" data-i18n-aria="lblAdvA4Pitch">
+                <button id="btnProA4Center" type="button" class="a4-seg is-tune-open font-mono-num" title="Tap to open A4 pitch calibration" data-i18n-title="tipOpenA4Cal" aria-label="Open A4 calibration" data-i18n-aria="ariaOpenA4Cal">
+                  <span class="a4-prefix">A4</span>
+                  <span id="lblProA4DeckVal">440.0Hz…</span>
+                </button>
+                <button id="btnProA4Quick440" type="button" class="a4-seg font-mono-num" data-a4-quick="440" aria-pressed="true" title="Standard 440.0 Hz" data-i18n-title="tipA4_440">440</button>
+                <button id="btnProA4Quick442" type="button" class="a4-seg font-mono-num" data-a4-quick="442" aria-pressed="false" title="Ensemble 442.0 Hz" data-i18n-title="tipA4_442">442</button>
+              </div>
+
+              <div id="proDeckVolWell" class="pro-deck-vol-well" title="Ref tone & control sound volume" data-i18n-title="tipDeckVol">
+                <button id="btnProDeckMute" type="button" class="pro-deck-mute-btn" aria-label="Toggle mute" data-i18n-aria="ariaToggleMute" aria-pressed="false">
+                  <svg class="ico-vol-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07"/>
+                  </svg>
+                  <svg class="ico-vol-off hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M11 5L6 9H2v6h4l5 4V5zM22 9l-6 6M16 9l6 6"/>
+                  </svg>
+                </button>
+                <input id="sliderProDeckVol" type="range" min="0" max="100" step="1" value="60" class="pro-deck-vol-slider" aria-label="External volume slider" data-i18n-aria="ariaDeckVolSlider" />
+                <span id="proDeckVolReadout" class="pro-deck-vol-pct font-mono-num">60%</span>
+              </div>
+
+              <button id="btnProGearCorner" type="button" class="hw-btn pro-gear-corner-fallback" title="Settings" data-i18n-title="btnSettingsShort" aria-label="Settings" data-i18n-aria="btnSettingsShort">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M10 2h4l.5 2.7a7 7 0 0 1 1.8 1l2.6-.9 2 3.4-2.1 1.8a8 8 0 0 1 0 2l2.1 1.8-2 3.4-2.6-.9a7 7 0 0 1-1.8 1L14 20h-4l-.5-2.7a7 7 0 0 1-1.8-1l-2.6.9-2-3.4 2.1-1.8a8 8 0 0 1 0-2L3.1 8.2l2-3.4 2.6.9a7 7 0 0 1 1.8-1L10 2z" transform="translate(0 1)" />
+                </svg>
+              </button>
+            </div>
+
+            <!-- P-6 Optional Lower Stomp Footswitch & Twin Perforated Grille Bay -->
+            <div id="proStompBay" class="pro-stomp-bay">
+              <div id="proGrilleLeft" class="pro-perf-grille" aria-hidden="true"></div>
+              <div class="pro-stomp-center">
+                <button id="btnProFootswitch" type="button" class="pro-metal-footswitch" aria-pressed="false" aria-label="Toggle tuner input mute" data-i18n-aria="ariaToggleInputMute" title="Tap to toggle input mute and reference tone mute" data-i18n-title="tipFootswitch"></button>
+                <span id="proStompStatusWrap" class="pro-stomp-status font-mono-num">
+                  <span id="proStompLed" class="pro-stomp-led" aria-hidden="true"></span>
+                  <span id="proStompLabel">TUNING</span>
+                </span>
+              </div>
+              <div id="proGrilleRight" class="pro-perf-grille" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         3. P1 Shared Pitch Edit Dock ([Single String | All Strings] + Touch-Scroll Ruler)
+         ====================================================================== -->
+    <section id="pitchEditDock" class="pitch-edit-dock" role="region" aria-label="Pitch edit bar" data-i18n-aria="ariaPitchEditDock" hidden>
+      <span id="pedCaret" class="ped-caret is-bottom" aria-hidden="true"></span>
+      <div class="ped-head">
+        <button id="btnPedResetAll" type="button" class="ped-action-btn is-reset-all" data-i18n="btnResetAll">↺ Reset All</button>
+
+        <div class="ped-target-badge">
+          <span id="pedStringTitle">#6 · E₂</span>
+          <span id="pedOffsetTag" class="ped-offset-tag font-mono-num">STD</span>
+        </div>
+
+        <div style="display:flex; gap:4px; align-items:center; flex:none;">
+          <button id="btnPedDone" type="button" class="ped-action-btn is-done" data-i18n="btnDone">Done</button>
+          <button id="btnPedCancel" type="button" class="ped-action-btn is-cancel" data-i18n="btnCancel">Cancel</button>
+        </div>
+      </div>
+
+      <!-- P1 Scope Switch: Single String vs All Strings Simultaneous Shift! -->
+      <div id="pedScopeBar" class="ped-scope-bar" role="group" aria-label="Pitch edit scope" data-i18n-aria="ariaPitchEditScope">
+        <button id="btnPedScopeSingle" type="button" class="ped-scope-btn is-on-single">Single (#6 E₂)</button>
+        <button id="btnPedScopeAll" type="button" class="ped-scope-btn">All Strings (6)</button>
+      </div>
+
+      <!-- Touch-Scrollable Chromatic / All-String Scale Ruler -->
+      <div id="pedRulerViewport" class="ped-ruler-viewport" title="Tap a note or swipe left/right to adjust pitch" data-i18n-title="tipPedRuler">
+        <span class="ped-ruler-center-line" aria-hidden="true"></span>
+        <canvas id="pedRulerCanvas" class="ped-ruler-canvas"></canvas>
+      </div>
+
+      <!-- Large Fat-Finger -/+ Buttons (Adapts to Single vs All-String Scope!) -->
+      <div class="ped-btn-row">
+        <button id="btnPedSemitoneDown" type="button" class="ped-big-step is-flat-btn">
+          <span id="lblPedSemiDown">&minus; Semitone Down (♭)</span>
+        </button>
+        <button id="btnPedSemitoneUp" type="button" class="ped-big-step is-sharp-btn">
+          <span id="lblPedSemiUp">&#43; Semitone Up (♯)</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         4. Optional Test Sound / Mic Bar (Hidden by Default)
+         ====================================================================== -->
+    <aside id="testSoundBar" class="test-sound-bar" hidden>
+      <button id="btnSourceSim" type="button" class="test-chip is-on" data-i18n="simBtnSim">Simulator</button>
+      <button id="btnSourceMic" type="button" class="test-chip" data-i18n="simBtnMic">Live Mic</button>
+      <button id="btnSimPluck" type="button" class="test-chip" data-i18n="simBtnPluck">Pluck Note</button>
+      <button id="btnSimStrum" type="button" class="test-chip" data-i18n="simBtnStrum">POLY Strum</button>
+      <button id="btnSimZero" type="button" class="test-chip" style="color:var(--acc-lock);" data-i18n="simBtnZero">0.0¢ In Tune</button>
+      <div class="slider-box" style="flex:1; min-width:110px; --detent-pct:50%;">
+        <input id="sliderSimCent" type="range" min="-48" max="48" step="0.1" value="-5.2" class="clean-slider" aria-label="Simulator pitch offset" data-i18n-aria="ariaSimPitchOffset" />
+        <span class="center-detent-mark"></span>
+      </div>
+      <span id="simCentReadout" class="font-mono-num" style="width:5.2ch; text-align:right; font-weight:800;">-5.2¢</span>
+    </aside>
+
+  </main>
+
+  <!-- ========================================================================
+       DIALOG A: BASIC-ONLY SETTINGS DIALOG (Model 90 Slim Architecture)
+       ======================================================================== -->
+  <dialog id="basicSettingsDialog" class="studio-dialog slim-settings-dlg" aria-labelledby="basicSettingsTitle">
+    <div class="slim-dlg-header">
+      <div class="slim-head-lead">
+        <button id="btnBasicSetBack" type="button" class="slim-icon-btn" aria-label="Back" data-i18n-aria="ariaBack" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <h2 id="basicSettingsTitle">Settings</h2>
+        <button id="btnBasicOpenAdvanced" type="button" class="slim-adv-pill" aria-label="Open advanced settings" data-i18n-aria="ariaOpenAdv">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h9M17 7h3M14 4v6M4 17h3M11 17h9M8 14v6"/>
+          </svg>
+          <span data-i18n="btnAdvHdr">Advanced</span>
+          <span id="basicAdvActiveDot" class="slim-adv-dot" hidden title="Non-default advanced settings are active" data-i18n-title="tipBasicAdvActive"></span>
+        </button>
+      </div>
+      <div class="slim-head-actions">
+        <button id="btnResetBasic" type="button" class="slim-reset-pill" aria-label="Reset Basic settings" data-i18n-aria="ariaResetBasic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
+          </svg>
+          <span data-i18n="btnResetHdr">Reset</span>
+        </button>
+        <button id="btnCloseBasicSettings" type="button" class="slim-icon-btn" aria-label="Close" data-i18n-aria="ariaClose">×</button>
+      </div>
+    </div>
+
+    <!-- Basic Main View (100% Scroll-Free Compact Layout) -->
+    <div id="basicSetMain" class="slim-dlg-body">
+      <div class="slim-inline-row">
+        <span class="slim-row-lbl" data-i18n="lblBasicModel">Model</span>
+        <div class="seg-capsule seg-3" role="group" aria-label="Model" data-i18n-aria="lblBasicModel">
+          <button type="button" class="seg-choice" data-basic-model-btn="smart" data-i18n="mdlSmart">Smart</button>
+          <button type="button" class="seg-choice" data-basic-model-btn="clip-oled" data-i18n="mdlClipOled">Clip OLED</button>
+          <button type="button" class="seg-choice" data-basic-model-btn="clip-lcd" data-i18n="mdlClipLcd">Clip LCD</button>
+        </div>
+      </div>
+
+      <div class="slim-inline-row" title="Choose built-in microphone or connected USB / pickup input" data-i18n-title="tipAudioRoute">
+        <span class="slim-row-lbl" data-i18n="lblAudioInputRoute">Audio Input</span>
+        <div class="seg-capsule seg-2" role="group" aria-label="Audio Input" data-i18n-aria="lblAudioInputRoute">
+          <button type="button" class="seg-choice" data-audio-route="builtin" data-i18n="optRouteBuiltin">Built-in Mic</button>
+          <button type="button" class="seg-choice" data-audio-route="external" data-i18n="optRouteExternal">External (USB)</button>
+        </div>
+      </div>
+
+      <div class="slim-inline-row" data-noise-supp-row title="Choose Strong in loud fan, AC, or noisy room environments" data-i18n-title="tipNoiseSupp">
+        <span class="slim-row-lbl" data-i18n="lblNoiseSupp">Noise Filter</span>
+        <div class="seg-capsule seg-2" role="group" aria-label="Noise Filter" data-i18n-aria="lblNoiseSupp">
+          <button type="button" class="seg-choice" data-noise-supp="standard" data-i18n="optNoiseStd">Standard</button>
+          <button type="button" class="seg-choice" data-noise-supp="strong" data-i18n="optNoiseStrong">Strong</button>
+        </div>
+      </div>
+
+      <div class="slim-inline-row" data-response-mode-row title="Display response & stabilization (remembered separately for Built-in Mic and External Pickup)" data-i18n-title="tipRespMode">
+        <span class="slim-row-lbl" data-i18n="lblBasicResponse">Meter Response</span>
+        <div class="seg-capsule seg-2" role="group" aria-label="Meter Response" data-i18n-aria="lblBasicResponse">
+          <button type="button" class="seg-choice" data-response-mode="standard" data-i18n="optRespStd">Standard</button>
+          <button type="button" class="seg-choice" data-response-mode="stable" data-i18n="optRespStable">Stable</button>
+        </div>
+      </div>
+
+      <div class="slim-toggle-grid">
+        <button id="chkBasicStrNum" type="button" class="slim-cell-toggle" aria-pressed="false" title="Show string number next to note name on display (default OFF)" data-i18n-title="tipBasicStrNum">
+          <span data-i18n="lblBasicStrNumShort">String Number</span>
+          <span class="slim-check" aria-hidden="true"></span>
+        </button>
+
+        <button id="chkBasicOctave" type="button" class="slim-cell-toggle" aria-pressed="false" title="Show octave subscript on headstock string buttons" data-i18n-title="tipBasicOctave">
+          <span data-i18n="lblBasicOctaveShort">String Oct (E₂)</span>
+          <span class="slim-check" aria-hidden="true"></span>
+        </button>
+
+        <button id="chkBasicClick" type="button" class="slim-cell-toggle" aria-pressed="true" title="Control & String Preview Sound" data-i18n-title="lblClickSound">
+          <span data-i18n="lblClickShort">Preview Sound</span>
+          <span class="slim-check" aria-hidden="true"></span>
+        </button>
+      </div>
+
+      <div id="basicVolWell" class="slim-vol-well" title="Control & preview sound volume" data-i18n-title="tipBasicVol">
+        <button id="btnBasicMute" type="button" class="slim-mute-btn" aria-label="Toggle mute" data-i18n-aria="ariaToggleMute" aria-pressed="false">
+          <svg class="ico-vol-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/>
+          </svg>
+          <svg class="ico-vol-off hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6"/>
+          </svg>
+        </button>
+        <span class="slim-vol-tag" data-i18n="lblVolTagBasic">Sound</span>
+        <strong id="basicVolReadout" class="font-mono-num slim-vol-pct">60%</strong>
+        <div class="slim-vol-slider-wrap">
+          <input id="sliderBasicVol" type="range" min="0" max="100" step="1" value="60" class="slim-vol-slider" aria-label="Sound effect volume" data-i18n-aria="ariaBasicVol" />
+        </div>
+      </div>
+
+      <div class="slim-inline-row">
+        <span class="slim-row-lbl" data-i18n="lblBackdrop">Backdrop Brightness</span>
+        <div class="slim-swatches sw-4" role="group" aria-label="Backdrop Brightness" data-i18n-aria="lblBackdrop">
+          <button type="button" class="swatch-cell" data-bg-btn="light" title="Light" aria-label="Light"><span class="swatch-dot" style="--sw:linear-gradient(135deg,#f5f7fa,#cfd6e0);"></span></button>
+          <button type="button" class="swatch-cell" data-bg-btn="mid-light" title="Mid-Light" aria-label="Mid-Light"><span class="swatch-dot" style="--sw:linear-gradient(135deg,#b9c1cd,#848e9d);"></span></button>
+          <button type="button" class="swatch-cell" data-bg-btn="mid-dark" title="Mid-Dark" aria-label="Mid-Dark"><span class="swatch-dot" style="--sw:linear-gradient(135deg,#525965,#2b3038);"></span></button>
+          <button type="button" class="swatch-cell" data-bg-btn="dark" title="Dark" aria-label="Dark"><span class="swatch-dot" style="--sw:linear-gradient(135deg,#252830,#090a0d);"></span></button>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Basic Advanced Settings Subview (Lock Tolerance + Note Naming + Black-Key Accidental Priority + Test Bar) -->
+    <div id="basicSetAdvanced" class="slim-dlg-body" style="display:grid; gap:8.5px;" hidden>
+      <div title="In-tune green lock tolerance in Basic mode" data-i18n-title="tipBasicLockTol">
+        <div class="slim-sec-lbl"><span data-i18n="lblBasicLockTol">In-Tune Window</span></div>
+        <div class="seg-capsule seg-2" role="group" aria-label="Basic in-tune window" data-i18n-aria="ariaBasicLockTol">
+          <button type="button" class="seg-choice" data-basic-tol-btn="normal" aria-pressed="true" data-i18n="optBasicTolNormal">Normal (±3¢)</button>
+          <button type="button" class="seg-choice" data-basic-tol-btn="strict" aria-pressed="false" data-i18n="optBasicTolStrict">Strict (±1.5¢)</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="slim-sec-lbl"><span data-i18n="lblBasicNoteSys">Note Names</span></div>
+        <div class="seg-capsule seg-2" role="group" aria-label="Basic note naming" data-i18n-aria="ariaBasicNaming">
+          <button type="button" class="seg-choice" data-basic-naming-btn="english" aria-pressed="true">C D E</button>
+          <button type="button" class="seg-choice" data-basic-naming-btn="solfege" aria-pressed="false">Do Re Mi</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="slim-sec-lbl"><span data-i18n="lblAdvAccMode">Accidental Priority</span></div>
+        <div class="seg-capsule seg-3" role="group" aria-label="Basic accidental priority" data-i18n-aria="ariaBasicAcc">
+          <button type="button" class="seg-choice" data-basic-acc="auto" data-i18n="optBasicAccAuto">Default</button>
+          <button type="button" class="seg-choice" data-basic-acc="sharp" data-i18n="optBasicAccSharp">♯ Priority</button>
+          <button type="button" class="seg-choice" data-basic-acc="flat" data-i18n="optBasicAccFlat">♭ Priority</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="slim-sec-lbl"><span data-i18n="lblAdvScalePreview">12-Semitone Live Preview</span></div>
+        <div id="basicScalePreviewStrip" class="scale-preview-row"></div>
+        <p id="basicLcdSoHint" data-i18n="txtBasicLcdSoHint" style="margin:6px 0 0; font-size:10.5px; color:var(--fg-muted); line-height:1.42;" hidden>On Clip-LCD, Sol is shown as 2-slot So to fit the segment glass mask.</p>
+      </div>
+
+      <div class="slim-toggle-grid">
+        <button id="chkBasicStrobe" type="button" class="slim-cell-toggle" aria-pressed="false" title="Strobe mode is unavailable on the segment Clip-LCD model" data-i18n-title="tipLcdNoStrobe">
+          <span id="lblBasicStrobeText" data-i18n="lblStrobeMode">Strobe Mode</span>
+          <span class="slim-check" aria-hidden="true"></span>
+        </button>
+
+        <button id="chkBasicTestBar" type="button" class="slim-cell-toggle" aria-pressed="false" title="Show Test Sound / Simulator Bar" data-i18n-title="lblShowTestBar">
+          <span data-i18n="lblTestBarShort">Simulator Bar</span>
+          <span class="slim-check" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Basic Shared Info Subviews (Lang / Help / About) -->
+    <div id="basicSetSub" class="slim-dlg-body" hidden></div>
+  </dialog>
+
+  <!-- ========================================================================
+       DIALOG B: PRO-ONLY SETTINGS DIALOG (Model 90 / 100 Slim Architecture)
+       ======================================================================== -->
+  <dialog id="proSettingsDialog" class="studio-dialog slim-settings-dlg" aria-labelledby="proSettingsTitle">
+    <div class="slim-dlg-header">
+      <div class="slim-head-lead">
+        <button id="btnProSetBack" type="button" class="slim-icon-btn" aria-label="Back" data-i18n-aria="ariaBack" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <h2 id="proSettingsTitle">Settings</h2>
+        <button id="btnProOpenAdvanced" type="button" class="slim-adv-pill" aria-label="Open advanced settings" data-i18n-aria="ariaOpenAdv">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h9M17 7h3M14 4v6M4 17h3M11 17h9M8 14v6"/>
+          </svg>
+          <span data-i18n="btnAdvHdr">Advanced</span>
+          <span id="proAdvActiveDot" class="slim-adv-dot" hidden title="Non-default advanced settings are active" data-i18n-title="tipProAdvActive"></span>
+        </button>
+      </div>
+      <div class="slim-head-actions">
+        <button id="btnResetPro" type="button" class="slim-reset-pill" aria-label="Reset Pro settings" data-i18n-aria="ariaResetPro">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
+          </svg>
+          <span data-i18n="btnResetHdr">Reset</span>
+        </button>
+        <button id="btnCloseProSettings" type="button" class="slim-icon-btn" aria-label="Close" data-i18n-aria="ariaClose">×</button>
+      </div>
+    </div>
+
+    <!-- Pro Main View (Clean 2-Column Slim Architecture) -->
+    <div id="proSetMain" class="slim-dlg-body">
+      <!-- Top 2x2 Slider Card Grid -->
+      <div class="pro-set-2col-grid">
+        <div class="slim-angle-box" title="Strobe arc angle (0°–360° in 15° steps, default 75°)" data-i18n-title="tipStrobeAngle">
+          <div class="slim-angle-head">
+            <span class="slim-row-lbl" data-i18n="lblStrobeAngle">Strobe Angle</span>
+            <strong id="lblProAngleVal" class="font-mono-num slim-card-val">75°</strong>
+          </div>
+          <div class="slider-box">
+            <input id="sliderProStrobeAngle" type="range" min="0" max="360" step="15" value="75" class="clean-slider" aria-label="Strobe display angle (15-degree steps)" data-i18n-aria="ariaStrobeAngle" />
+          </div>
+        </div>
+
+        <div class="slim-angle-box" title="In-tune green highlight threshold (OFF or ±0.1¢ to ±2.0¢)" data-i18n-title="tipProLockRange">
+          <div class="slim-angle-head">
+            <span class="slim-row-lbl" data-i18n="lblProLockRange">In-Tune Color</span>
+            <strong id="lblProLockRangeVal" class="font-mono-num slim-card-val">±1.0¢</strong>
+          </div>
+          <div class="slider-box">
+            <input id="sliderProLockRange" type="range" min="0" max="6" step="1" value="4" class="clean-slider" aria-label="In-Tune Color" data-i18n-aria="lblProLockRange" />
+          </div>
+        </div>
+
+        <div class="slim-angle-box" title="Maximum outer pedal height in portrait layout" data-i18n-title="tipPedalMaxLen">
+          <div class="slim-angle-head">
+            <span class="slim-row-lbl" data-i18n="lblPedalMaxLen">Max Pedal Len</span>
+            <strong id="lblProPedalMaxVal" class="font-mono-num slim-card-val">780px</strong>
+          </div>
+          <div class="slider-box">
+            <input id="sliderProPedalMaxH" type="range" min="620" max="920" step="20" value="780" class="clean-slider" aria-label="Max Pedal Len" data-i18n-aria="lblPedalMaxLen" />
+          </div>
+        </div>
+
+        <div class="slim-angle-box" title="Maximum strobe screen height-to-width ratio (50%–Max, default 75%)" data-i18n-title="tipScrMaxLen">
+          <div class="slim-angle-head">
+            <span class="slim-row-lbl" data-i18n="lblScreenMaxLen">Max Screen Len</span>
+            <strong id="lblProScrRatioVal" class="font-mono-num slim-card-val">75%</strong>
+          </div>
+          <div class="slider-box">
+            <input id="sliderProScrRatio" type="range" min="0.50" max="1.45" step="0.05" value="0.75" class="clean-slider" aria-label="Max Screen Len" data-i18n-aria="lblScreenMaxLen" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Middle 2-Column Segment Cards: [Display Precision | String Order] -->
+      <div class="pro-set-2col-grid is-prec-order">
+        <div class="slim-angle-box" title="Cent readout decimal precision on Pro display" data-i18n-title="tipCentPrec">
+          <div class="slim-angle-head">
+            <span class="slim-row-lbl" data-i18n="lblCentPrec">Display Precision</span>
+          </div>
+          <div class="seg-capsule seg-2" role="group" aria-label="Display Precision" data-i18n-aria="lblCentPrec">
+            <button type="button" class="seg-choice font-mono-num" data-cent-prec="0.1">0.1¢</button>
+            <button type="button" class="seg-choice font-mono-num" data-cent-prec="0.01">0.01¢</button>
+          </div>
+        </div>
+
+        <div class="slim-angle-box" title="Left-to-right string slot display order" data-i18n-title="tipStrOrder">
+          <div class="slim-angle-head">
+            <span class="slim-row-lbl" data-i18n="lblStrOrder">String Order</span>
+          </div>
+          <div class="seg-capsule seg-2" role="group" aria-label="String Order" data-i18n-aria="lblStrOrder">
+            <button type="button" class="seg-choice" data-str-order="lowFirst" data-i18n="optOrderLow">Last #N 1st</button>
+            <button type="button" class="seg-choice" data-str-order="numFirst" data-i18n="optOrderNum">#1 Str 1st</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="slim-inline-row" title="Display all 4 harmonics (1f–4f) or pure octaves (1f·2f·4f without 3f)" data-i18n-title="tipStrobeBands">
+        <span class="slim-row-lbl" data-i18n="lblStrobeBands">Strobe Bands</span>
+        <div class="seg-capsule seg-2" role="group" aria-label="Strobe Bands" data-i18n-aria="lblStrobeBands">
+          <button type="button" class="seg-choice font-mono-num" data-strobe-bands="4band" data-i18n="optBands4">4-Band (1f–4f)</button>
+          <button type="button" class="seg-choice font-mono-num" data-strobe-bands="3oct" data-i18n="optBands3Oct">3-Oct (1f·2f·4f)</button>
+        </div>
+      </div>
+
+      <div class="slim-inline-row" title="End where strings are added or removed with [−/+]" data-i18n-title="tipAddDir">
+        <span class="slim-row-lbl" data-i18n="lblAddDir">Add/Rem Side</span>
+        <div class="seg-capsule seg-2" role="group" aria-label="Add/Rem Side" data-i18n-aria="lblAddDir">
+          <button type="button" class="seg-choice" data-add-dir="low" data-i18n="optAddLow">Last (#N) Side</button>
+          <button type="button" class="seg-choice" data-add-dir="high" data-i18n="optAddHigh">#1 String Side</button>
+        </div>
+      </div>
+
+      <div class="slim-inline-row" title="Choose built-in microphone or connected USB / pickup input" data-i18n-title="tipAudioRoute">
+        <span class="slim-row-lbl" data-i18n="lblAudioInputRoute">Audio Input</span>
+        <div class="seg-capsule seg-2" role="group" aria-label="Audio Input" data-i18n-aria="lblAudioInputRoute">
+          <button type="button" class="seg-choice" data-audio-route="builtin" data-i18n="optRouteBuiltin">Built-in Mic</button>
+          <button type="button" class="seg-choice" data-audio-route="external" data-i18n="optRouteExternal">External (USB)</button>
+        </div>
+      </div>
+
+      <div class="slim-inline-row" data-noise-supp-row title="Choose Strong in loud fan, AC, or noisy room environments" data-i18n-title="tipNoiseSupp">
+        <span class="slim-row-lbl" data-i18n="lblNoiseSupp">Noise Filter</span>
+        <div class="seg-capsule seg-2" role="group" aria-label="Noise Filter" data-i18n-aria="lblNoiseSupp">
+          <button type="button" class="seg-choice" data-noise-supp="standard" data-i18n="optNoiseStd">Standard</button>
+          <button type="button" class="seg-choice" data-noise-supp="strong" data-i18n="optNoiseStrong">Strong</button>
+        </div>
+      </div>
+
+      <div class="slim-inline-row" data-response-mode-row title="Display response & stabilization (remembered separately for Built-in Mic and External Pickup)" data-i18n-title="tipRespMode">
+        <span class="slim-row-lbl" data-i18n="lblAdvResponse">Strobe Response</span>
+        <div class="seg-capsule seg-3" role="group" aria-label="Strobe Response" data-i18n-aria="lblAdvResponse">
+          <button type="button" class="seg-choice" data-response-mode="fast" data-i18n="optRespFast">Fast</button>
+          <button type="button" class="seg-choice" data-response-mode="standard" data-i18n="optRespStd">Standard</button>
+          <button type="button" class="seg-choice" data-response-mode="stable" data-i18n="optRespStable">Stable</button>
+        </div>
+      </div>
+
+      <div class="slim-toggle-grid">
+        <button id="chkProStompBay" type="button" class="slim-cell-toggle" aria-pressed="true" title="Show bottom metal MUTE footswitch and speaker grilles" data-i18n-title="tipStompBay">
+          <span data-i18n="lblStompBay">Footswitch · Grille</span>
+          <span class="slim-check" aria-hidden="true"></span>
+        </button>
+
+        <button id="chkProClick" type="button" class="slim-cell-toggle" aria-pressed="true" title="Control & String Preview Sound" data-i18n-title="lblClickSound">
+          <span data-i18n="lblClickShort">Preview Sound</span>
+          <span class="slim-check" aria-hidden="true"></span>
+        </button>
+      </div>
+
+      <div id="proVolWell" class="slim-vol-well" title="Ref tone & sound effect volume" data-i18n-title="tipProVol">
+        <button id="btnProMute" type="button" class="slim-mute-btn" aria-label="Toggle mute" data-i18n-aria="ariaToggleMute" aria-pressed="false">
+          <svg class="ico-vol-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/>
+          </svg>
+          <svg class="ico-vol-off hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6"/>
+          </svg>
+        </button>
+        <span class="slim-vol-tag" data-i18n="lblVolTagPro">Volume</span>
+        <strong id="proVolReadout" class="font-mono-num slim-vol-pct">60%</strong>
+        <div class="slim-vol-slider-wrap">
+          <input id="sliderProVol" type="range" min="0" max="100" step="1" value="60" class="slim-vol-slider" aria-label="Pro reference tone volume" data-i18n-aria="ariaProVol" />
+        </div>
+      </div>
+
+      <div class="slim-inline-row">
+        <span class="slim-row-lbl" data-i18n="lblScreenShort">Screen</span>
+        <div class="slim-swatches sw-5" role="group" aria-label="4-Stage Strobe Screen Theme" data-i18n-aria="lblScreenColor">
+          <button type="button" class="swatch-cell" data-scr-btn="cyan" title="Cyan Dark" aria-label="Cyan Dark"><span class="swatch-dot" style="--sw:linear-gradient(135deg,#38bdf8 55%,#fbbf24);"></span></button>
+          <button type="button" class="swatch-cell" data-scr-btn="emerald" title="Emerald Dark" aria-label="Emerald Dark"><span class="swatch-dot" style="--sw:linear-gradient(135deg,#34d399 55%,#fbbf24);"></span></button>
+          <button type="button" class="swatch-cell" data-scr-btn="violet" title="Violet Dark" aria-label="Violet Dark"><span class="swatch-dot" style="--sw:linear-gradient(135deg,#c084fc 55%,#fbbf24);"></span></button>
+          <button type="button" class="swatch-cell" data-scr-btn="lightcolor" title="Colorful Light LCD" aria-label="Colorful Light LCD"><span class="swatch-dot" style="--sw:linear-gradient(135deg,#0284c7 55%,#ea580c); border-color:#94a3b8;"></span></button>
+          <button type="button" class="swatch-cell" data-scr-btn="paper" title="Monochrome White LCD" aria-label="Monochrome White LCD"><span class="swatch-dot" style="--sw:linear-gradient(135deg,#f8fafc,#1e293b);"></span></button>
+        </div>
+      </div>
+
+      <div class="slim-inline-row">
+        <span class="slim-row-lbl" data-i18n="lblBodyShort">Body Color</span>
+        <div class="slim-swatches sw-6" role="group" aria-label="Pedal Finish" data-i18n-aria="lblPedalBody">
+          <button type="button" class="swatch-cell" data-body-btn="black" title="Matte Black" aria-label="Matte Black"><span class="swatch-dot" style="--sw:#1f232c;"></span></button>
+          <button type="button" class="swatch-cell" data-body-btn="titanium" title="Titanium" aria-label="Titanium"><span class="swatch-dot" style="--sw:#949086;"></span></button>
+          <button type="button" class="swatch-cell" data-body-btn="silver" title="Brushed Silver" aria-label="Brushed Silver"><span class="swatch-dot" style="--sw:#cbd5e1;"></span></button>
+          <button type="button" class="swatch-cell" data-body-btn="navy" title="Midnight Navy" aria-label="Midnight Navy"><span class="swatch-dot" style="--sw:#243854;"></span></button>
+          <button type="button" class="swatch-cell" data-body-btn="gold" title="Champagne Gold" aria-label="Champagne Gold"><span class="swatch-dot" style="--sw:#cbb994;"></span></button>
+          <button type="button" class="swatch-cell" data-body-btn="walnut" title="Walnut" aria-label="Walnut"><span class="swatch-dot" style="--sw:#784a24;"></span></button>
+        </div>
+      </div>
+
+      <div class="slim-inline-row">
+        <span class="slim-row-lbl" data-i18n="lblBackdrop">Backdrop Brightness</span>
+        <div class="slim-swatches sw-4" role="group" aria-label="Backdrop Brightness" data-i18n-aria="lblBackdrop">
+          <button type="button" class="swatch-cell" data-bg-btn="light" title="Light" aria-label="Light"><span class="swatch-dot" style="--sw:linear-gradient(135deg,#f5f7fa,#cfd6e0);"></span></button>
+          <button type="button" class="swatch-cell" data-bg-btn="mid-light" title="Mid-Light" aria-label="Mid-Light"><span class="swatch-dot" style="--sw:linear-gradient(135deg,#b9c1cd,#848e9d);"></span></button>
+          <button type="button" class="swatch-cell" data-bg-btn="mid-dark" title="Mid-Dark" aria-label="Mid-Dark"><span class="swatch-dot" style="--sw:linear-gradient(135deg,#525965,#2b3038);"></span></button>
+          <button type="button" class="swatch-cell" data-bg-btn="dark" title="Dark" aria-label="Dark"><span class="swatch-dot" style="--sw:linear-gradient(135deg,#252830,#090a0d);"></span></button>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Responsive P-C (Wide) <-> P-A (Narrow) Advanced Settings Workspace -->
+    <div id="proAdvWorkspace" class="pro-adv-workspace" hidden>
+    <div id="proAdvTabs" class="adv-tab-dock" role="tablist" aria-label="Pro advanced settings tabs" data-i18n-aria="ariaProAdvTabs" hidden>
+      <button type="button" class="adv-tab-btn" role="tab" data-pro-adv-tab="dsp" data-i18n="advTabDsp">A4 · Input</button>
+      <button type="button" class="adv-tab-btn" role="tab" data-pro-adv-tab="notation" data-i18n="advTabNotation">Notation</button>
+      <button type="button" class="adv-tab-btn" role="tab" data-pro-adv-tab="wind" data-i18n="advTabWind">Wind · Just</button>
+    </div>
+
+    <!-- Pro Unified Advanced Settings Subview (3 Zero-Scroll Panes!) -->
+    <div id="proSetAdvanced" class="slim-dlg-body" hidden>
+      <!-- Tab 1: A4 Calibration & Input DSP -->
+      <div id="proSetDsp" class="slim-adv-pane" style="display:grid; gap:6.5px;">
+        <div class="slim-inline-row">
+          <span class="slim-row-lbl" data-i18n="lblAdvA4Pitch">Reference Pitch (A4)</span>
+          <div class="a4-direct-wrap" title="390.0 ~ 490.0 Hz">
+            <input id="inputProA4Direct" type="number" min="390" max="490" step="0.1" value="440.0" class="a4-direct-input font-mono-num" aria-label="A4 Hz" />
+            <span id="dlgA4Readout" class="font-mono-num" style="font-size:11px; color:var(--fg-sub);">Hz</span>
+          </div>
+        </div>
+
+        <div class="slim-a4-presets">
+          <button type="button" class="slim-a4-pill font-mono-num" data-a4-preset="392">392</button>
+          <button type="button" class="slim-a4-pill font-mono-num" data-a4-preset="415">415</button>
+          <button type="button" class="slim-a4-pill font-mono-num" data-a4-preset="432">432</button>
+          <button type="button" class="slim-a4-pill font-mono-num" data-a4-preset="440">440</button>
+          <button type="button" class="slim-a4-pill font-mono-num" data-a4-preset="442">442</button>
+          <button type="button" class="slim-a4-pill font-mono-num" data-a4-preset="466">466</button>
+        </div>
+
+        <div>
+          <div class="slim-sec-lbl" style="margin-bottom:1px;">
+            <span data-i18n="lblAdvA4Coarse">Coarse (1 Hz Step)</span>
+            <strong id="lblA4CoarseVal" class="font-mono-num" style="color:var(--fg-main);">440 Hz</strong>
+          </div>
+          <div class="slider-box" style="--detent-t:0.5;">
+            <input id="sliderProA4" type="range" min="390" max="490" step="1" value="440" class="clean-slider" aria-label="A4 1Hz Coarse" />
+            <span class="center-detent-mark" title="440 Hz"></span>
+          </div>
+          <div id="a4CoarseTicks" class="slider-ruler-ticks font-mono-num" aria-hidden="true">
+            <span style="--t:0;" data-coarse-tick="390">390</span>
+            <span style="--t:0.2;" data-coarse-tick="410">410</span>
+            <span style="--t:0.4;" data-coarse-tick="430">430</span>
+            <span class="is-std" style="--t:0.5;" data-coarse-tick="440">440</span>
+            <span style="--t:0.6;" data-coarse-tick="450">450</span>
+            <span style="--t:0.8;" data-coarse-tick="470">470</span>
+            <span style="--t:1;" data-coarse-tick="490">490</span>
+          </div>
+        </div>
+
+        <div>
+          <div class="slim-sec-lbl" style="margin-bottom:1px;">
+            <span data-i18n="lblAdvA4Fine">Fine (.0 ~ .9 Decimal)</span>
+            <strong id="lblA4FineVal" class="font-mono-num" style="color:var(--acc-pri);">.0 Hz</strong>
+          </div>
+          <div class="a4-fine-compact-wrap">
+            <div class="slider-box">
+              <input id="sliderProA4Fine" type="range" min="0" max="9" step="1" value="0" class="clean-slider" aria-label="A4 0.1Hz Fine" />
+            </div>
+            <div id="a4FineTicks" class="slider-ruler-ticks font-mono-num" aria-hidden="true">
+              <span class="is-std" style="--t:0;" data-fine-tick="0">.0</span>
+              <span style="--t:0.111111;" data-fine-tick="1">.1</span>
+              <span style="--t:0.222222;" data-fine-tick="2">.2</span>
+              <span style="--t:0.333333;" data-fine-tick="3">.3</span>
+              <span style="--t:0.444444;" data-fine-tick="4">.4</span>
+              <span style="--t:0.555556;" data-fine-tick="5">.5</span>
+              <span style="--t:0.666667;" data-fine-tick="6">.6</span>
+              <span style="--t:0.777778;" data-fine-tick="7">.7</span>
+              <span style="--t:0.888889;" data-fine-tick="8">.8</span>
+              <span style="--t:1;" data-fine-tick="9">.9</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="slim-inline-row">
+          <span class="slim-row-lbl" data-i18n="lblAdvInputProf">Input Profile</span>
+          <div class="seg-capsule seg-2">
+            <button type="button" class="seg-choice" data-input-prof="mic" data-i18n="optInputMic">Mic (MIC)</button>
+            <button type="button" class="seg-choice" data-input-prof="pickup" data-i18n="optInputPickup">Piezo · Pickup</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="slim-sec-lbl" style="margin-bottom:1px;">
+            <span data-i18n="lblAdvNoiseGate">Noise Gate (Default -66 dB)</span>
+            <strong id="dlgNoiseVal" class="font-mono-num" style="color:var(--acc-pri);">-66 dB</strong>
+          </div>
+          <div class="slider-box" style="--detent-t:0.18;">
+            <input id="sliderNoiseGate" type="range" min="-75" max="-25" step="1" value="-66" class="clean-slider" aria-label="Noise Gate" />
+            <span class="center-detent-mark" title="-66 dB"></span>
+          </div>
+        </div>
+
+        <div class="slim-toggle-grid">
+          <button id="chkProLowHzWarn" type="button" class="slim-cell-toggle" aria-pressed="true" title="Show piezo/pickup recommendation when tuning sub-55Hz strings via mic" data-i18n-title="tipLowHzWarn">
+            <span data-i18n="lblLowHzWarn">Low-Hz Piezo Tip</span>
+            <span class="slim-check" aria-hidden="true"></span>
+          </button>
+
+          <button id="chkProTestBar" type="button" class="slim-cell-toggle" aria-pressed="false" title="Show Test Sound / Simulator Bar" data-i18n-title="lblShowTestBar">
+            <span data-i18n="lblTestBarShort">Simulator Bar</span>
+            <span class="slim-check" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Tab 2: Notation & Enharmonics (Column-Aligned # & b + Mutual Exclusion) -->
+      <div id="proSetNotation" class="slim-adv-pane" style="display:grid; gap:8px;" hidden>
+        <div>
+          <div class="slim-sec-lbl"><span data-i18n="lblAdvNoteSys">Note Naming System</span></div>
+          <div class="seg-capsule seg-3">
+            <button type="button" class="seg-choice" data-naming="english">English (C–B)</button>
+            <button type="button" class="seg-choice" data-naming="solfege">Solfège (Do–Si)</button>
+            <button type="button" class="seg-choice" data-naming="german">Deutsch (C–H)</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="slim-sec-lbl"><span data-i18n="lblAdvAccMode">Accidental Priority</span></div>
+          <div class="seg-capsule seg-3">
+            <button type="button" class="seg-choice" data-acc="auto" data-i18n="optAccAuto">Default (C♯/E♭)</button>
+            <button type="button" class="seg-choice" data-acc="sharp" data-i18n="optAccSharp">♯ Only</button>
+            <button type="button" class="seg-choice" data-acc="flat" data-i18n="optAccFlat">♭ Only</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="slim-sec-lbl"><span data-i18n="lblAdvWhiteMode">White-Key Enharmonics</span></div>
+          <div class="seg-capsule seg-3">
+            <button type="button" class="seg-choice" data-white="off" data-i18n="optWhiteOff">Standard</button>
+            <button id="btnWhiteSharp" type="button" class="seg-choice" data-white="sharp_es_bs">F→E♯·C→B♯</button>
+            <button id="btnWhiteFlat" type="button" class="seg-choice" data-white="flat_cb_fb">E→F♭·B→C♭</button>
+          </div>
+        </div>
+
+        <div class="slim-toggle-grid">
+          <button id="chkProCFMarkers" type="button" class="slim-cell-toggle" aria-pressed="false" title="Highlight C-family (red) and F-family (blue) strings for harp/gayageum" data-i18n-title="tipCFMarkers">
+            <span data-i18n="lblCFMarkers">C·F String Marks</span>
+            <span class="slim-check" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <div>
+          <div class="slim-sec-lbl"><span data-i18n="lblAdvScalePreview">12-Semitone Live Preview</span></div>
+          <div id="scalePreviewStrip" class="scale-preview-row"></div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Wind Transposition & Just 3rds -->
+      <div id="proSetWind" class="slim-adv-pane" style="display:grid; gap:8px;" hidden>
+        <div>
+          <div class="slim-sec-lbl"><span data-i18n="lblAdvTranspose">Wind Transposition Key (Chromatic)</span></div>
+          <div class="seg-capsule seg-2" style="gap:4px;">
+            <button type="button" class="seg-choice" data-transpose="C" data-i18n="optTransC">Key of C (Concert)</button>
+            <button type="button" class="seg-choice" data-transpose="Bb" data-i18n="optTransBb">Key of B♭ (Trumpet · Tenor)</button>
+            <button type="button" class="seg-choice" data-transpose="Eb" data-i18n="optTransEb">Key of E♭ (Alto · Bari)</button>
+            <button type="button" class="seg-choice" data-transpose="F" data-i18n="optTransF">Key of F (French Horn)</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="slim-sec-lbl"><span data-i18n="lblAdvAuxScale">Auxiliary Cent Scale (Top Linear Bar)</span></div>
+          <div class="pro-aux-u3-group">
+            <div class="seg-capsule seg-3" role="group" aria-label="Auxiliary cent scale mode" data-i18n-aria="ariaAuxScale">
+              <button type="button" class="seg-choice" data-aux-scale="off" aria-pressed="true" data-i18n="optAuxOff">Off</button>
+              <button type="button" class="seg-choice" data-aux-scale="linear" aria-pressed="false" data-i18n="optAuxLinear">Linear (±50¢)</button>
+              <button type="button" class="seg-choice" data-aux-scale="zoom" aria-pressed="false" data-i18n="optAuxZoom">Center Zoom</button>
+            </div>
+            <div class="pro-aux-child-row">
+              <span class="pro-aux-elbow" aria-hidden="true">└</span>
+              <button id="chkJustThirds" type="button" class="slim-cell-toggle" aria-pressed="false" disabled style="height:33px;">
+                <span data-i18n="optJustThirds">Just Major (-13.7¢) & Minor (+15.6¢) 3rd Color Ticks</span>
+                <span class="slim-check" aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <p data-i18n="txtWindHint" style="margin:0; font-size:11px; color:var(--fg-muted); line-height:1.45;">When enabled, displays a top horizontal cent scale with a live pointer and unlocks beatless Just 3rd color ticks (M3 / m3).</p>
+      </div>
+    </div>
+
+    </div>
+
+    <!-- Pro Shared Info Subview (Lang / Help / About) -->
+    <div id="proSetSub" class="slim-dlg-body" hidden></div>
+  </dialog>
+
+  <!-- ========================================================================
+       DIALOG C: PRO PRESET SELECTOR (P-C3 Left Rail + A-1 Header Done/Cancel) & CUSTOM BUILDER
+       ======================================================================== -->
+  <dialog id="proPresetDialog" class="studio-dialog wide-dialog" aria-labelledby="proPresetDlgTitle">
+    <div class="dlg-header">
+      <div class="dlg-head-left">
+        <button id="btnPresetBuilderBack" type="button" class="slim-icon-btn" aria-label="Back to list" data-i18n-aria="ariaBackToList" hidden>←</button>
+        <h2 id="proPresetDlgTitle" data-i18n="dlgPresetTitle">Instrument Preset</h2>
+      </div>
+      <div id="proPresetHdrActions" class="preset-hdr-actions">
+        <button id="btnProPresetDone" type="button" class="preset-hdr-done" data-i18n="btnDone">Done</button>
+        <button id="btnProPresetCancel" type="button" class="preset-hdr-cancel" data-i18n="btnCancel">Cancel</button>
+      </div>
+      <button id="btnCloseProPresetBuilder" type="button" class="slim-icon-btn" aria-label="Close" data-i18n-aria="ariaClose" hidden>×</button>
+    </div>
+
+    <div id="proPresetDraftBar" class="preset-draft-bar">
+      <div id="proDraftReadout" class="preset-draft-readout">
+        <span class="draft-inst-part">6-String Guitar</span>
+        <span class="draft-sep-arrow" aria-hidden="true">›</span>
+        <span class="draft-tune-part">Standard</span>
+      </div>
+      <span id="proDraftStatusTag" class="preset-draft-status">Active</span>
+    </div>
+
+    <div id="presetBrowserView" class="preset-pc3-shell">
+      <div id="proCatTabs" class="preset-side-rail" role="tablist" aria-label="Instrument categories" data-i18n-aria="ariaInstCategories">
+        <button type="button" class="preset-rail-tab is-active" role="tab" data-pro-cat="chromatic">
+          <span class="rail-lbl" data-i18n="catChromatic">Chromatic</span><span class="rail-sel-dot" hidden></span>
+        </button>
+        <button type="button" class="preset-rail-tab" role="tab" data-pro-cat="guitar">
+          <span class="rail-lbl" data-i18n="catGuitar">Guitar</span><span class="rail-sel-dot" hidden></span>
+        </button>
+        <button type="button" class="preset-rail-tab" role="tab" data-pro-cat="bass">
+          <span class="rail-lbl" data-i18n="catBass">Bass</span><span class="rail-sel-dot" hidden></span>
+        </button>
+        <button type="button" class="preset-rail-tab" role="tab" data-pro-cat="bowed">
+          <span class="rail-lbl" data-i18n="catBowed">Bowed</span><span class="rail-sel-dot" hidden></span>
+        </button>
+        <button type="button" class="preset-rail-tab" role="tab" data-pro-cat="plucked">
+          <span class="rail-lbl" data-i18n="catPlucked">Plucked·Harp</span><span class="rail-sel-dot" hidden></span>
+        </button>
+        <button type="button" class="preset-rail-tab" role="tab" data-pro-cat="idiophone">
+          <span class="rail-lbl" data-i18n="catIdiophone">Idiophone</span><span class="rail-sel-dot" hidden></span>
+        </button>
+        <button type="button" class="preset-rail-tab" role="tab" data-pro-cat="custom" id="proCatCustomBtn">
+          <span id="proCatCustomLbl" class="rail-lbl">Custom(2)</span><span class="rail-sel-dot" hidden></span>
+        </button>
+      </div>
+
+      <div id="proPresetRightPane" class="preset-right-pane">
+        <!-- Custom Tab Exclusive Action Bar (+ New Custom & Reset Customs) -->
+        <div id="proCustomTabToolbar" class="custom-tab-bar" hidden>
+          <span id="proCustomCountLabel" style="font-size:11px; font-weight:800; color:var(--fg-sub);">Saved Customs (2)</span>
+          <div style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">
+            <button id="btnStartNewCustom" type="button" class="custom-new-btn" data-i18n="btnNewCustom">+ New Custom</button>
+            <button id="btnAskResetCustoms" type="button" class="slim-reset-pill" data-i18n="btnResetCustoms">↺ Reset Customs</button>
+          </div>
+        </div>
+
+        <div id="proCustomResetConfirm" class="custom-reset-confirm" hidden>
+          <span data-i18n="msgConfirmResetCustoms">Reset custom presets back to the 2 default starters?</span>
+          <div style="display:inline-flex; gap:5px; flex:none;">
+            <button id="btnCancelResetCustoms" type="button" class="preset-hdr-cancel" style="height:25px; padding:0 8px; font-size:10.5px;" data-i18n="btnCancel">Cancel</button>
+            <button id="btnConfirmResetCustoms" type="button" class="slim-reset-pill" style="height:25px; background:#e11d48; color:#fff; border-color:transparent;" data-i18n="btnConfirmResetExec">Reset Now</button>
+          </div>
+        </div>
+
+        <div>
+          <div id="proInstSecHdr" class="set-group-lbl"><span data-i18n="lblSelectInst">Instrument</span></div>
+          <div id="proInstGrid" class="preset-pc3-grid"></div>
+        </div>
+
+        <div id="proTuningSection" style="display:grid; gap:5px;">
+          <div class="set-group-lbl">
+            <span id="lblProTuningSecTitle" data-i18n="lblSubTuning">Tuning</span>
+          </div>
+          <div id="proTuningGrid" class="preset-pc3-grid"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="presetBuilderView" class="dlg-body" hidden>
+      <div class="grid-2">
+        <div>
+          <div class="set-group-lbl"><span data-i18n="lblBuilderPresetName">Preset Name</span></div>
+          <input id="inputCustomName" type="text" maxlength="36" value="Custom Tuning" class="studio-field" />
+        </div>
+        <div>
+          <div class="set-group-lbl"><span data-i18n="lblBuilderNotationLink">Linked Note Notation</span></div>
+          <select id="selectCustomNotation" class="studio-field">
+            <option value="auto" data-i18n="optBuilderNotAuto">Default (C♯ / E♭)</option>
+            <option value="sharp" data-i18n="optBuilderNotSharp">♯ Only (D♯ · A♯)</option>
+            <option value="flat" data-i18n="optBuilderNotFlat">♭ Only (D♭ · G♭)</option>
+            <option value="sharp_es_bs" data-i18n="optBuilderNotSharpWhite">♯ Only + E♯ · B♯</option>
+            <option value="flat_cb_fb" data-i18n="optBuilderNotFlatWhite">♭ Only + F♭ · C♭</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <div class="set-group-lbl">
+          <span data-i18n="lblBuilderStrList">String List (Low → High)</span>
+          <button id="btnAddCustomStr" type="button" class="test-chip" data-i18n="btnBuilderAddStr">+ Add String</button>
+        </div>
+        <div id="customStringsEditor" style="display:grid; gap:5px; max-height:210px; overflow-y:auto;"></div>
+      </div>
+
+      <div style="padding-top:6px; border-top:1px solid var(--ghost-border);">
+        <div class="set-group-lbl">
+          <span data-i18n="lblBuilderImportJson">Import from JSON</span>
+          <button id="btnApplyCustomJson" type="button" class="test-chip" data-i18n="btnBuilderApplyJson">Apply</button>
+        </div>
+        <input id="inputCustomJson" type="text" placeholder='{"name":"Custom","notation":"flat_cb_fb","strings":[...]}' class="studio-field font-mono-num" />
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:6px;">
+        <button id="btnCancelCustomBuilder" type="button" class="choice-btn" style="padding-inline:14px;" data-i18n="btnCancel">Cancel</button>
+        <button id="btnSaveCustomBuilder" type="button" class="choice-btn" style="padding-inline:16px; background:var(--acc-pri); color:#fff; border-color:transparent;" data-i18n="btnSaveCustom">Save</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ========================================================================
+       DIALOG D: MODEL 90 NON-CLOSING LANGUAGE DIALOG
+       ======================================================================== -->
+  <dialog id="languageDialog" class="studio-dialog slim-settings-dlg m90-lang-dlg" aria-labelledby="languageTitle">
+    <div class="slim-dlg-header">
+      <div class="slim-head-lead">
+        <h2 id="languageTitle" lang="en">Language</h2>
+      </div>
+      <div class="slim-head-actions">
+        <button id="btnCloseLanguageDlg" type="button" class="slim-icon-btn" aria-label="Close">×</button>
+      </div>
+    </div>
+    <div class="m90-lang-toolbar" lang="en" dir="ltr">
+      <label class="m90-eng-toggle" for="chkShowLangEnglish">
+        <input type="checkbox" id="chkShowLangEnglish" autocomplete="off" />
+        <span>Show in English</span>
+      </label>
+    </div>
+    <div class="slim-dlg-body">
+      <div id="languageList" class="m90-language-list">
+        <button type="button" class="m90-lang-choice" lang="en" data-language="en" data-native="English" data-english="English" aria-pressed="true">English</button>
+        <button type="button" class="m90-lang-choice" lang="ko" data-language="ko" data-native="한국어" data-english="Korean" aria-pressed="false">한국어</button>
+        <button type="button" class="m90-lang-choice" lang="ja" data-language="ja" data-native="日本語" data-english="Japanese" aria-pressed="false" disabled>日本語</button>
+        <button type="button" class="m90-lang-choice" lang="zh-Hans" data-language="zh-Hans" data-native="简体中文" data-english="Chinese (Simplified)" aria-pressed="false" disabled>简体中文</button>
+        <button type="button" class="m90-lang-choice" lang="zh-Hant" data-language="zh-Hant" data-native="繁體中文" data-english="Chinese (Traditional)" aria-pressed="false" disabled>繁體中文</button>
+        <button type="button" class="m90-lang-choice" lang="es" data-language="es" data-native="Español" data-english="Spanish" aria-pressed="false" disabled>Español</button>
+        <button type="button" class="m90-lang-choice" lang="pt" data-language="pt" data-native="Português" data-english="Portuguese" aria-pressed="false" disabled>Português</button>
+        <button type="button" class="m90-lang-choice" lang="fr" data-language="fr" data-native="Français" data-english="French" aria-pressed="false" disabled>Français</button>
+        <button type="button" class="m90-lang-choice" lang="de" data-language="de" data-native="Deutsch" data-english="German" aria-pressed="false" disabled>Deutsch</button>
+        <button type="button" class="m90-lang-choice" lang="it" data-language="it" data-native="Italiano" data-english="Italian" aria-pressed="false" disabled>Italiano</button>
+        <button type="button" class="m90-lang-choice" lang="ru" data-language="ru" data-native="Русский" data-english="Russian" aria-pressed="false" disabled>Русский</button>
+        <button type="button" class="m90-lang-choice" lang="id" data-language="id" data-native="Bahasa Indonesia" data-english="Indonesian" aria-pressed="false" disabled>Bahasa Indonesia</button>
+        <button type="button" class="m90-lang-choice" lang="vi" data-language="vi" data-native="Tiếng Việt" data-english="Vietnamese" aria-pressed="false" disabled>Tiếng Việt</button>
+        <button type="button" class="m90-lang-choice" lang="th" data-language="th" data-native="ไทย" data-english="Thai" aria-pressed="false" disabled>ไทย</button>
+        <button type="button" class="m90-lang-choice" lang="tr" data-language="tr" data-native="Türkçe" data-english="Turkish" aria-pressed="false" disabled>Türkçe</button>
+        <button type="button" class="m90-lang-choice" lang="pl" data-language="pl" data-native="Polski" data-english="Polish" aria-pressed="false" disabled>Polski</button>
+        <button type="button" class="m90-lang-choice" lang="nl" data-language="nl" data-native="Nederlands" data-english="Dutch" aria-pressed="false" disabled>Nederlands</button>
+        <button type="button" class="m90-lang-choice" lang="hi" data-language="hi" data-native="हिन्दी" data-english="Hindi" aria-pressed="false" disabled>हिन्दी</button>
+        <button type="button" class="m90-lang-choice" lang="ar" dir="rtl" data-language="ar" data-native="العربية" data-english="Arabic" aria-pressed="false" disabled>العربية</button>
+        <button type="button" class="m90-lang-choice" lang="fil" data-language="fil" data-native="Filipino" data-english="Filipino" aria-pressed="false" disabled>Filipino</button>
+        <button type="button" class="m90-lang-choice" lang="ms" data-language="ms" data-native="Bahasa Melayu" data-english="Malay" aria-pressed="false" disabled>Bahasa Melayu</button>
+        <button type="button" class="m90-lang-choice" lang="uk" data-language="uk" data-native="Українська" data-english="Ukrainian" aria-pressed="false" disabled>Українська</button>
+        <button type="button" class="m90-lang-choice" lang="sv" data-language="sv" data-native="Svenska" data-english="Swedish" aria-pressed="false" disabled>Svenska</button>
+        <button type="button" class="m90-lang-choice" lang="cs" data-language="cs" data-native="Čeština" data-english="Czech" aria-pressed="false" disabled>Čeština</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ========================================================================
+       DIALOG E: EXTERNAL STANDALONE HELP DIALOG
+       ======================================================================== -->
+  <dialog id="helpDialog" class="studio-dialog slim-settings-dlg" aria-labelledby="helpDialogTitle">
+    <div class="slim-dlg-header">
+      <div class="slim-head-lead">
+        <h2 id="helpDialogTitle" data-i18n="btnHelp">Help</h2>
+      </div>
+      <div class="slim-head-actions">
+        <button id="btnCloseHelpDlg" type="button" class="slim-icon-btn" aria-label="Close" data-i18n-aria="ariaClose">×</button>
+      </div>
+    </div>
+    <div id="helpDialogBody" class="slim-dlg-body" style="line-height:1.52;"></div>
+  </dialog>
+
+  <!-- ========================================================================
+       DIALOG F: EXTERNAL STANDALONE ABOUT DIALOG (Metronome 90 Family Style)
+       ======================================================================== -->
+  <dialog id="aboutDialog" class="studio-dialog slim-settings-dlg m90-about-dlg" aria-labelledby="aboutDialogTitle">
+    <div class="slim-dlg-header">
+      <div class="slim-head-lead">
+        <button id="btnAboutBack" type="button" class="slim-icon-btn" aria-label="Back" data-i18n-aria="ariaBack" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <h2 id="aboutDialogTitle">Instrument Tuner 110</h2>
+      </div>
+      <div class="slim-head-actions">
+        <button id="btnCloseAboutDlg" type="button" class="slim-icon-btn" aria-label="Close" data-i18n-aria="ariaClose">×</button>
+      </div>
+    </div>
+    <div id="aboutDialogBody" class="slim-dlg-body">
+      <div id="aboutMainView">
+        <div class="m90-about-summary">
+          <div>
+            <p id="aboutLeadDesc" class="m90-about-lead" data-i18n="aboutLeadDesc">An everyday and precision instrument tuner.</p>
+            <p id="aboutSubDesc" class="m90-about-sub" data-i18n="aboutSubDesc">Tune quickly and easily on a clean, clear screen.</p>
+          </div>
+          <span class="m90-version-pill font-mono-num">v0.0.1</span>
+        </div>
+        <div class="m90-about-divider"></div>
+        <div class="m90-about-actions">
+          <button id="btnOpenVersionHistory" type="button" class="m90-about-nav-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+            </svg>
+            <span id="lblBtnVersionHistory" data-i18n="aboutHistoryTitle">Version History</span>
+          </button>
+          <button id="btnOpenPrivacyPolicy" type="button" class="m90-about-nav-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z"/>
+            </svg>
+            <span id="lblBtnPrivacyPolicy" data-i18n="aboutPrivacyTitle">Privacy Policy</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="aboutHistoryView" hidden>
+        <div class="m90-changelog-entry">
+          <span class="m90-changelog-ver font-mono-num">v0.0.1</span>
+          <ul class="m90-changelog-list">
+            <li data-i18n="changelog001_1">Initial working build</li>
+            <li data-i18n="changelog001_2">Optical strobe and polyphonic (POLY) tuning</li>
+            <li data-i18n="changelog001_3">Built-in mic and USB / piezo external input</li>
+          </ul>
+        </div>
+      </div>
+
+      <div id="aboutPrivacyView" hidden>
+        <p id="lblPrivacyBody" data-i18n="aboutPrivacyBody" style="margin:0; font-size:12.5px; line-height:1.56;">This app never collects, stores, or transmits any personal data or microphone audio, and contains zero ads or analytics SDKs.</p>
+      </div>
+    </div>
+   </dialog>
+
+  <!-- ========================================================================
+       DIALOG G: EXTERNAL USB / PICKUP AUDIO INPUT PROMPT (Pro=A, Basic=B, + C)
+       ======================================================================== -->
+  <dialog id="externalAudioDialog" class="studio-dialog slim-settings-dlg ext-audio-dlg" aria-labelledby="extAudioDialogTitle">
+    <div class="slim-dlg-header">
+      <div class="slim-head-lead">
+        <h2 id="extAudioDialogTitle">External Audio Input Detected</h2>
+      </div>
+      <div class="slim-head-actions">
+        <button id="btnCloseExtAudioDlg" type="button" class="slim-icon-btn" aria-label="Close" data-i18n-aria="ariaClose">×</button>
+      </div>
+    </div>
+    <div class="slim-dlg-body" style="display:grid; gap:10px;">
+      <div id="extAudioDeviceBadgeRow" style="display:flex; align-items:center; justify-content:space-between; gap:8px;" hidden>
+        <span id="extAudioDeviceBadge" class="ext-dev-badge">USB Audio</span>
+      </div>
+
+      <!-- Pro Mode View: Candidate A (Clean Studio 2-Button) -->
+      <div id="extAudioProView" style="display:grid; gap:10px;" hidden>
+        <p id="extAudioProLead" class="ext-pro-lead"></p>
+        <div class="ext-btn-stack">
+          <button id="btnExtProUseExternal" type="button" class="ext-pro-choice is-primary" data-i18n="extBtnProExternal">Tune with External Input (Pickup · ADC)</button>
+          <button id="btnExtProKeepBuiltin" type="button" class="ext-pro-choice" data-i18n="extBtnProBuiltin">Keep Built-in Mic (Earphones · Headphones)</button>
+        </div>
+      </div>
+
+      <!-- Basic Mode View: Candidate B (User-Scenario Cards) -->
+      <div id="extAudioBasicView" style="display:grid; gap:8px;" hidden>
+        <button id="btnExtBasicUseExternal" type="button" class="ext-basic-card is-pickup">
+          <span id="lblExtBasicCard1Title" class="ext-card-title" data-i18n="extCard1Title">Instrument Pickup · Audio Interface</span>
+          <span id="lblExtBasicCard1Sub" class="ext-card-sub" data-i18n="extCard1Sub">Tunes using the external signal (blocks room noise)</span>
+        </button>
+        <button id="btnExtBasicKeepBuiltin" type="button" class="ext-basic-card">
+          <span id="lblExtBasicCard2Title" class="ext-card-title" data-i18n="extCard2Title">Earphones · Headphones</span>
+          <span id="lblExtBasicCard2Sub" class="ext-card-sub" data-i18n="extCard2Sub">Tunes with phone built-in mic (audio output only)</span>
+        </button>
+      </div>
+
+      <!-- Candidate C: Per-Device Remember Checkbox -->
+      <label class="ext-remember-row" for="chkRememberExtDevice">
+        <input id="chkRememberExtDevice" type="checkbox" />
+        <span id="lblRememberExtDevice" data-i18n="extRememberStatic">Remember my choice for this device</span>
+      </label>
+
+      <p id="lblExtAudioFootNote" class="ext-foot-note" data-i18n="extFootNote">You can change this anytime in Settings (⚙️) &gt; Audio Input.</p>
+    </div>
+  </dialog>
+
+
+  <script src="presets.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

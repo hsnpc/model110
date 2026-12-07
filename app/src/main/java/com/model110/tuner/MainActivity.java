@@ -1,0 +1,412 @@
+package com.model110.tuner;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+
+public class MainActivity extends Activity {
+
+    static {
+        System.loadLibrary("tuner110");
+    }
+
+    private static final int REQ_RECORD_AUDIO = 1101;
+
+    private FrameLayout rootContainer;
+    private WebView webView;
+    private AudioManager audioManager;
+    private AudioDeviceCallback deviceCallback;
+    private volatile boolean interceptBack = false;
+    private volatile boolean tunerWantedByUi = false;
+    private volatile boolean preferBuiltInMic = true;
+    private int activeDeviceId = 0;
+    private boolean lastExternalPresent = false;
+    private String lastExternalKey = "";
+    private OnBackInvokedCallback backInvokedCallback;
+
+    // JNI bindings implemented in android_jni_bridge.cpp
+    private static native boolean nativeStart(int preferredDeviceId, int selectedChannel);
+    private static native void nativeStop();
+    private static native void nativeUpdateConfig(String configJson);
+    private static native void nativeSetMuted(boolean muted);
+    private static native String nativePollFrame();
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        Window window = getWindow();
+        window.setStatusBarColor(Color.parseColor("#090A0D"));
+        window.setNavigationBarColor(Color.parseColor("#090A0D"));
+
+        rootContainer = new FrameLayout(this);
+        rootContainer.setBackgroundColor(Color.parseColor("#090A0D"));
+
+        webView = new WebView(this);
+        webView.setBackgroundColor(Color.parseColor("#090A0D"));
+        rootContainer.addView(webView, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        setContentView(rootContainer);
+
+        // Apply system bar & camera cutout safe-area padding cleanly across Portrait & Landscape
+        rootContainer.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                );
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            } else {
+                v.setPadding(
+                    insets.getSystemWindowInsetLeft(),
+                    insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(),
+                    insets.getSystemWindowInsetBottom()
+                );
+            }
+            return insets;
+        });
+
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        settings.setTextZoom(100);
+
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                notifyExternalInputState(true);
+            }
+        });
+        webView.setWebChromeClient(new WebChromeClient());
+        webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
+
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (audioManager != null) {
+            deviceCallback = new AudioDeviceCallback() {
+                @Override
+                public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+                    rebindInputDeviceIfChanged();
+                }
+
+                @Override
+                public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+                    rebindInputDeviceIfChanged();
+                }
+            };
+            audioManager.registerAudioDeviceCallback(deviceCallback, new Handler(Looper.getMainLooper()));
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backInvokedCallback = this::dispatchBackToWebView;
+        }
+
+        webView.loadUrl("file:///android_asset/index.html");
+    }
+
+    private AudioDeviceInfo findExternalInputDevice() {
+        if (audioManager == null) return null;
+        AudioDeviceInfo[] inputs = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS);
+        // Priority 1: Dedicated USB audio interface / ADC (TYPE_USB_DEVICE)
+        for (AudioDeviceInfo dev : inputs) {
+            if (dev.getType() == AudioDeviceInfo.TYPE_USB_DEVICE) {
+                return dev;
+            }
+        }
+        // Priority 2: Compact USB-C ADC dongle / TRRS piezo adapter (TYPE_USB_HEADSET / LINE)
+        for (AudioDeviceInfo dev : inputs) {
+            int type = dev.getType();
+            if (type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                type == AudioDeviceInfo.TYPE_LINE_ANALOG ||
+                type == AudioDeviceInfo.TYPE_AUX_LINE) {
+                return dev;
+            }
+        }
+        return null;
+    }
+
+    private int resolvePreferredInputDeviceId() {
+        if (preferBuiltInMic) return 0;
+        AudioDeviceInfo ext = findExternalInputDevice();
+        return (ext != null) ? ext.getId() : 0;
+    }
+
+    private void notifyExternalInputState(boolean forceEmit) {
+        AudioDeviceInfo ext = findExternalInputDevice();
+        boolean present = (ext != null);
+        String prod = (ext != null && ext.getProductName() != null)
+            ? ext.getProductName().toString().replace("\"", "").replace("'", "").replace("\\", "").trim()
+            : "";
+        String devKey = (ext != null) ? (ext.getType() + ":" + prod) : "";
+        if (!forceEmit && present == lastExternalPresent && devKey.equals(lastExternalKey)) return;
+        lastExternalPresent = present;
+        lastExternalKey = devKey;
+        if (!present) {
+            preferBuiltInMic = true;
+        }
+        final String safeName = prod;
+        final String safeKey = devKey;
+        if (webView != null) {
+            webView.post(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                        "window.__tuner110OnExternalAudioInput && window.__tuner110OnExternalAudioInput("
+                        + present + ", '" + safeName + "', '" + safeKey + "');",
+                        null
+                    );
+                }
+            });
+        }
+    }
+
+    private void rebindInputDeviceIfChanged() {
+        notifyExternalInputState(false);
+        if (!tunerWantedByUi || !hasRecordPermission()) return;
+        int preferred = resolvePreferredInputDeviceId();
+        if (preferred != activeDeviceId) {
+            activeDeviceId = preferred;
+            nativeStart(activeDeviceId, 0);
+        }
+    }
+
+    private boolean hasRecordPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_RECORD_AUDIO) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (webView != null) {
+                webView.post(() -> webView.evaluateJavascript(
+                    "window.__tuner110OnAudioPermission && window.__tuner110OnAudioPermission(" + granted + ");",
+                    null
+                ));
+            }
+        }
+    }
+
+    private void dispatchBackToWebView() {
+        if (webView == null) {
+            finish();
+            return;
+        }
+        webView.evaluateJavascript(
+            "(function(){ return Boolean(window.__tuner110HandleBack && window.__tuner110HandleBack()); })();",
+            result -> {
+                if (!"true".equals(result)) {
+                    finish();
+                }
+            }
+        );
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (interceptBack && webView != null) {
+            dispatchBackToWebView();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.onResume();
+        }
+        if (tunerWantedByUi && hasRecordPermission()) {
+            activeDeviceId = resolvePreferredInputDeviceId();
+            nativeStart(activeDeviceId, 0);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        nativeStop();
+        if (webView != null) {
+            webView.onPause();
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (audioManager != null && deviceCallback != null) {
+            audioManager.unregisterAudioDeviceCallback(deviceCallback);
+        }
+        nativeStop();
+        if (webView != null) {
+            webView.removeJavascriptInterface("AndroidBridge");
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+
+    private void syncBackDispatcherRegistration(boolean shouldIntercept) {
+        interceptBack = shouldIntercept;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backInvokedCallback != null) {
+            OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
+            dispatcher.unregisterOnBackInvokedCallback(backInvokedCallback);
+            if (shouldIntercept) {
+                dispatcher.registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    backInvokedCallback
+                );
+            }
+        }
+    }
+
+    private void applySystemBarAppearance(boolean lightBars) {
+        Window window = getWindow();
+        int barColor = lightBars ? Color.parseColor("#EEF2F6") : Color.parseColor("#090A0D");
+        window.setStatusBarColor(barColor);
+        window.setNavigationBarColor(barColor);
+        if (rootContainer != null) {
+            rootContainer.setBackgroundColor(barColor);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController ctrl = window.getInsetsController();
+            if (ctrl != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ctrl.setSystemBarsAppearance(lightBars ? mask : 0, mask);
+            }
+        }
+    }
+
+    public final class AndroidBridge {
+
+        @JavascriptInterface
+        public boolean startTuner() {
+            tunerWantedByUi = true;
+            if (!hasRecordPermission()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    runOnUiThread(() -> requestPermissions(
+                        new String[]{Manifest.permission.RECORD_AUDIO},
+                        REQ_RECORD_AUDIO
+                    ));
+                }
+                return false;
+            }
+            activeDeviceId = resolvePreferredInputDeviceId();
+            return nativeStart(activeDeviceId, 0);
+        }
+
+        @JavascriptInterface
+        public void stopTuner() {
+            tunerWantedByUi = false;
+            nativeStop();
+        }
+
+        @JavascriptInterface
+        public void updateTunerConfig(String configJson) {
+            if (configJson != null) {
+                nativeUpdateConfig(configJson);
+            }
+        }
+
+        @JavascriptInterface
+        public void setTunerMuted(boolean muted) {
+            nativeSetMuted(muted);
+        }
+
+        @JavascriptInterface
+        public String pollTunerFrame() {
+            return nativePollFrame();
+        }
+
+        @JavascriptInterface
+        public boolean hasExternalInput() {
+            return findExternalInputDevice() != null;
+        }
+
+        @JavascriptInterface
+        public void setPreferBuiltInMic(boolean preferMic) {
+            if (preferBuiltInMic == preferMic) return;
+            preferBuiltInMic = preferMic;
+            runOnUiThread(MainActivity.this::rebindInputDeviceIfChanged);
+        }
+
+        @JavascriptInterface
+        public void setKeepScreenOn(boolean keepOn) {
+            runOnUiThread(() -> {
+                if (keepOn) {
+                    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void setStageTheme(String theme) {
+            final boolean isLight = "light".equalsIgnoreCase(theme);
+            runOnUiThread(() -> applySystemBarAppearance(isLight));
+        }
+
+        @JavascriptInterface
+        public void setBackIntercept(boolean intercept) {
+            runOnUiThread(() -> syncBackDispatcherRegistration(intercept));
+        }
+
+        @JavascriptInterface
+        public boolean isSystemDarkMode() {
+            int mask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            return mask == Configuration.UI_MODE_NIGHT_YES;
+        }
+
+        @JavascriptInterface
+        public void copyToClipboard(String text) {
+            if (text == null) return;
+            runOnUiThread(() -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("Tuner 110", text));
+                }
+            });
+        }
+    }
+}
