@@ -736,6 +736,11 @@
           <span class="slim-check" aria-hidden="true"></span>
         </button>
 
+        <button id="chkBasicIdleNeedle" type="button" class="slim-cell-toggle" aria-pressed="false" title="Show needle at center even when no note is detected (default OFF)" data-i18n-title="tipBasicIdleNeedle">
+          <span data-i18n="lblBasicIdleNeedle">Show Idle Needle</span>
+          <span class="slim-check" aria-hidden="true"></span>
+        </button>
+
         <button id="chkBasicGreenStr" type="button" class="slim-cell-toggle" aria-pressed="true" title="Highlight tuned strings in green on the headstock" data-i18n-title="tipBasicGreenStr">
           <span data-i18n="lblGreenStrShort">Tuned String Green</span>
           <span class="slim-check" aria-hidden="true"></span>
@@ -1428,7 +1433,7 @@
             <p id="aboutLeadDesc" class="m90-about-lead" data-i18n="aboutLeadDesc">An everyday and precision instrument tuner.</p>
             <p id="aboutSubDesc" class="m90-about-sub" data-i18n="aboutSubDesc">Tune quickly and easily on a clean, clear screen.</p>
           </div>
-          <span class="m90-version-pill font-mono-num">v0.0.2</span>
+          <span class="m90-version-pill font-mono-num">v0.0.3</span>
         </div>
         <div class="m90-about-divider"></div>
         <div class="m90-about-actions">
@@ -1448,6 +1453,14 @@
       </div>
 
       <div id="aboutHistoryView" hidden>
+        <div class="m90-changelog-entry">
+          <span class="m90-changelog-ver font-mono-num">v0.0.3</span>
+          <ul class="m90-changelog-list">
+            <li data-i18n="changelog003_1">Improved tuning responsiveness during sustain and decay</li>
+            <li data-i18n="changelog003_2">Enhanced low-frequency sensitivity, accuracy, and harmonic strobe sync</li>
+            <li data-i18n="changelog003_3">Improved 50/60 Hz mains-hum rejection, chromatic CPU optimization, and more</li>
+          </ul>
+        </div>
         <div class="m90-changelog-entry">
           <span class="m90-changelog-ver font-mono-num">v0.0.2</span>
           <ul class="m90-changelog-list">
