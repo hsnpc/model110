@@ -422,12 +422,13 @@
 
           <div class="pro-screen-bezel">
             <div id="proCanvasHost" class="pro-canvas-wrap">
+              <button id="btnProHudMuteToggle" type="button" class="pro-hud-mute-hit" aria-label="Toggle tuner input mute" data-i18n-aria="ariaToggleInputMute" title="Tap MIC / LINE status to toggle mute" data-i18n-title="tipHudMuteToggle"></button>
               <button id="proScreenMutePill" type="button" class="pro-screen-mute-pill" hidden title="Tap to resume tuning" data-i18n-title="tipTapResume">
                 <span data-i18n="lblInputMutedPill">⏸ INPUT MUTED · Tap to Resume</span>
               </button>
               <!-- Dedicated Low-Hz Tier DIRECTLY ABOVE TARGET/DETECTED Hz -->
-              <button id="proLowHzBadge" type="button" class="pro-low-hz-badge" hidden title="Tap to open Input Profile (Mic / Piezo)" data-i18n-title="tipOpenInputProf">
-                <span data-i18n="lblLowHzBadge">⚠ Sub-55Hz · Piezo/Pickup Recommended</span>
+              <button id="proLowHzBadge" type="button" class="pro-low-hz-badge" hidden title="Tap to open Input Profile (MIC / LINE)" data-i18n-title="tipOpenInputProf">
+                <span data-i18n="lblLowHzBadge">⚠ Sub-55Hz · Line / Pickup Recommended</span>
               </button>
             </div>
           </div>
@@ -539,7 +540,7 @@
               <div id="proStringsRow" class="pro-strings-row"></div>
             </div>
 
-            <!-- S1 Bottom Row A: [MONO | POLY] (or [MONO Only]) + [Ref Tone] -->
+            <!-- S1 Bottom Row A: [MONO | POLY] (or [MONO Only]) + [Guide Tone] -->
             <div class="pro-deck-row">
               <div id="proModeStrip" class="hw-mode-strip" role="group" aria-label="Pro Tuning Mode">
                 <button type="button" class="hw-seg" data-tune-mode="MONO">MONO</button>
@@ -560,7 +561,7 @@
                     <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
                     <path d="M15.5 8.5a5 5 0 0 1 0 7" />
                   </svg>
-                  <span id="proDroneLabel">Ref Tone</span>
+                  <span id="proDroneLabel">Guide Tone</span>
                 </span>
                 <span class="drone-sizer" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -583,7 +584,7 @@
                 <button id="btnProA4Quick442" type="button" class="a4-seg font-mono-num" data-a4-quick="442" aria-pressed="false" title="Ensemble 442.0 Hz" data-i18n-title="tipA4_442">442</button>
               </div>
 
-              <div id="proDeckVolWell" class="pro-deck-vol-well" title="Ref tone & control sound volume" data-i18n-title="tipDeckVol">
+              <div id="proDeckVolWell" class="pro-deck-vol-well" title="Guide tone & click sound volume" data-i18n-title="tipDeckVol">
                 <button id="btnProDeckMute" type="button" class="pro-deck-mute-btn" aria-label="Toggle mute" data-i18n-aria="ariaToggleMute" aria-pressed="false">
                   <svg class="ico-vol-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07"/>
@@ -608,7 +609,7 @@
             <div id="proStompBay" class="pro-stomp-bay">
               <div id="proGrilleLeft" class="pro-perf-grille" aria-hidden="true"></div>
               <div class="pro-stomp-center">
-                <button id="btnProFootswitch" type="button" class="pro-metal-footswitch" aria-pressed="false" aria-label="Toggle tuner input mute" data-i18n-aria="ariaToggleInputMute" title="Tap to toggle input mute and reference tone mute" data-i18n-title="tipFootswitch"></button>
+                <button id="btnProFootswitch" type="button" class="pro-metal-footswitch" aria-pressed="false" aria-label="Toggle tuner input mute" data-i18n-aria="ariaToggleInputMute" title="Tap to toggle input mute and guide tone mute" data-i18n-title="tipFootswitch"></button>
                 <span id="proStompStatusWrap" class="pro-stomp-status font-mono-num">
                   <span id="proStompLed" class="pro-stomp-led" aria-hidden="true"></span>
                   <span id="proStompLabel">TUNING</span>
@@ -721,31 +722,25 @@
         </div>
       </div>
 
-      <div class="slim-inline-row" title="Choose built-in microphone or connected USB / pickup input" data-i18n-title="tipAudioRoute">
+      <div class="slim-inline-row" title="Choose built-in microphone or connected external line / USB input" data-i18n-title="tipAudioRoute">
         <span class="slim-row-lbl" data-i18n="lblAudioInputRoute">Audio Input</span>
         <div class="seg-capsule seg-2" role="group" aria-label="Audio Input" data-i18n-aria="lblAudioInputRoute">
           <button type="button" class="seg-choice" data-audio-route="builtin" data-i18n="optRouteBuiltin">Built-in Mic</button>
-          <button type="button" class="seg-choice" data-audio-route="external" data-i18n="optRouteExternal">External (USB)</button>
-        </div>
-      </div>
-
-      <div class="slim-inline-row" data-noise-supp-row title="Choose Strong in loud fan, AC, or noisy room environments" data-i18n-title="tipNoiseSupp">
-        <span class="slim-row-lbl" data-i18n="lblNoiseSupp">Noise Filter</span>
-        <div class="seg-capsule seg-2" role="group" aria-label="Noise Filter" data-i18n-aria="lblNoiseSupp">
-          <button type="button" class="seg-choice" data-noise-supp="standard" data-i18n="optNoiseStd">Standard</button>
-          <button type="button" class="seg-choice" data-noise-supp="strong" data-i18n="optNoiseStrong">Strong</button>
-        </div>
-      </div>
-
-      <div class="slim-inline-row" data-response-mode-row title="Display response & stabilization (remembered separately for Built-in Mic and External Pickup)" data-i18n-title="tipRespMode">
-        <span class="slim-row-lbl" data-i18n="lblBasicResponse">Meter Response</span>
-        <div class="seg-capsule seg-2" role="group" aria-label="Meter Response" data-i18n-aria="lblBasicResponse">
-          <button type="button" class="seg-choice" data-response-mode="standard" data-i18n="optRespStd">Standard</button>
-          <button type="button" class="seg-choice" data-response-mode="stable" data-i18n="optRespStable">Stable</button>
+          <button type="button" class="seg-choice" data-audio-route="external" data-i18n="optRouteExternal">External (Line)</button>
         </div>
       </div>
 
       <div class="slim-toggle-grid">
+        <button id="chkBasicNeedleSnap" type="button" class="slim-cell-toggle" aria-pressed="true" title="Smoothly pull needle to 0 when pitch enters the in-tune window" data-i18n-title="tipBasicNeedleSnap">
+          <span data-i18n="lblBasicNeedleSnap">Needle Snap</span>
+          <span class="slim-check" aria-hidden="true"></span>
+        </button>
+
+        <button id="chkBasicGreenStr" type="button" class="slim-cell-toggle" aria-pressed="true" title="Highlight tuned strings in green on the headstock" data-i18n-title="tipBasicGreenStr">
+          <span data-i18n="lblGreenStrShort">Tuned String Green</span>
+          <span class="slim-check" aria-hidden="true"></span>
+        </button>
+
         <button id="chkBasicStrNum" type="button" class="slim-cell-toggle" aria-pressed="false" title="Show string number next to note name on display (default OFF)" data-i18n-title="tipBasicStrNum">
           <span data-i18n="lblBasicStrNumShort">String Number</span>
           <span class="slim-check" aria-hidden="true"></span>
@@ -756,13 +751,13 @@
           <span class="slim-check" aria-hidden="true"></span>
         </button>
 
-        <button id="chkBasicClick" type="button" class="slim-cell-toggle" aria-pressed="true" title="Control & String Preview Sound" data-i18n-title="lblClickSound">
-          <span data-i18n="lblClickShort">Preview Sound</span>
+        <button id="chkBasicClick" type="button" class="slim-cell-toggle" aria-pressed="true" title="Play subtle click sound on button taps" data-i18n-title="lblClickSound">
+          <span data-i18n="lblClickShort">Control Click</span>
           <span class="slim-check" aria-hidden="true"></span>
         </button>
       </div>
 
-      <div id="basicVolWell" class="slim-vol-well" title="Control & preview sound volume" data-i18n-title="tipBasicVol">
+      <div id="basicVolWell" class="slim-vol-well" title="Control click sound volume" data-i18n-title="tipBasicVol">
         <button id="btnBasicMute" type="button" class="slim-mute-btn" aria-label="Toggle mute" data-i18n-aria="ariaToggleMute" aria-pressed="false">
           <svg class="ico-vol-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/>
@@ -883,13 +878,13 @@
           </div>
         </div>
 
-        <div class="slim-angle-box" title="In-tune green highlight threshold (OFF or ±0.1¢ to ±2.0¢)" data-i18n-title="tipProLockRange">
+        <div class="slim-angle-box" title="In-tune green highlight threshold (OFF by default, or ±0.1¢ to ±2.0¢)" data-i18n-title="tipProLockRange">
           <div class="slim-angle-head">
             <span class="slim-row-lbl" data-i18n="lblProLockRange">In-Tune Color</span>
-            <strong id="lblProLockRangeVal" class="font-mono-num slim-card-val">±1.0¢</strong>
+            <strong id="lblProLockRangeVal" class="font-mono-num slim-card-val">OFF</strong>
           </div>
           <div class="slider-box">
-            <input id="sliderProLockRange" type="range" min="0" max="6" step="1" value="4" class="clean-slider" aria-label="In-Tune Color" data-i18n-aria="lblProLockRange" />
+            <input id="sliderProLockRange" type="range" min="0" max="6" step="1" value="0" class="clean-slider" aria-label="In-Tune Color" data-i18n-aria="lblProLockRange" />
           </div>
         </div>
 
@@ -916,11 +911,12 @@
 
       <!-- Middle 2-Column Segment Cards: [Display Precision | String Order] -->
       <div class="pro-set-2col-grid is-prec-order">
-        <div class="slim-angle-box" title="Cent readout decimal precision on Pro display" data-i18n-title="tipCentPrec">
+        <div id="proCentPrecCard" class="slim-angle-box" title="Cent readout precision (0.01¢ unlocks on LINE input)" data-i18n-title="tipCentPrec">
           <div class="slim-angle-head">
             <span class="slim-row-lbl" data-i18n="lblCentPrec">Display Precision</span>
           </div>
-          <div class="seg-capsule seg-2" role="group" aria-label="Display Precision" data-i18n-aria="lblCentPrec">
+          <div class="seg-capsule seg-3" role="group" aria-label="Display Precision" data-i18n-aria="lblCentPrec">
+            <button type="button" class="seg-choice font-mono-num" data-cent-prec="1">1¢</button>
             <button type="button" class="seg-choice font-mono-num" data-cent-prec="0.1">0.1¢</button>
             <button type="button" class="seg-choice font-mono-num" data-cent-prec="0.01">0.01¢</button>
           </div>
@@ -953,28 +949,19 @@
         </div>
       </div>
 
-      <div class="slim-inline-row" title="Choose built-in microphone or connected USB / pickup input" data-i18n-title="tipAudioRoute">
+      <div class="slim-inline-row" title="Choose built-in microphone or connected external line / USB input" data-i18n-title="tipAudioRoute">
         <span class="slim-row-lbl" data-i18n="lblAudioInputRoute">Audio Input</span>
         <div class="seg-capsule seg-2" role="group" aria-label="Audio Input" data-i18n-aria="lblAudioInputRoute">
           <button type="button" class="seg-choice" data-audio-route="builtin" data-i18n="optRouteBuiltin">Built-in Mic</button>
-          <button type="button" class="seg-choice" data-audio-route="external" data-i18n="optRouteExternal">External (USB)</button>
+          <button type="button" class="seg-choice" data-audio-route="external" data-i18n="optRouteExternal">External (Line)</button>
         </div>
       </div>
 
-      <div class="slim-inline-row" data-noise-supp-row title="Choose Strong in loud fan, AC, or noisy room environments" data-i18n-title="tipNoiseSupp">
+      <div id="proNoiseSuppRow" class="slim-inline-row" data-noise-supp-row title="Choose Strong in loud fan, AC, or noisy room environments" data-i18n-title="tipNoiseSupp">
         <span class="slim-row-lbl" data-i18n="lblNoiseSupp">Noise Filter</span>
         <div class="seg-capsule seg-2" role="group" aria-label="Noise Filter" data-i18n-aria="lblNoiseSupp">
           <button type="button" class="seg-choice" data-noise-supp="standard" data-i18n="optNoiseStd">Standard</button>
           <button type="button" class="seg-choice" data-noise-supp="strong" data-i18n="optNoiseStrong">Strong</button>
-        </div>
-      </div>
-
-      <div class="slim-inline-row" data-response-mode-row title="Display response & stabilization (remembered separately for Built-in Mic and External Pickup)" data-i18n-title="tipRespMode">
-        <span class="slim-row-lbl" data-i18n="lblAdvResponse">Strobe Response</span>
-        <div class="seg-capsule seg-3" role="group" aria-label="Strobe Response" data-i18n-aria="lblAdvResponse">
-          <button type="button" class="seg-choice" data-response-mode="fast" data-i18n="optRespFast">Fast</button>
-          <button type="button" class="seg-choice" data-response-mode="standard" data-i18n="optRespStd">Standard</button>
-          <button type="button" class="seg-choice" data-response-mode="stable" data-i18n="optRespStable">Stable</button>
         </div>
       </div>
 
@@ -984,13 +971,18 @@
           <span class="slim-check" aria-hidden="true"></span>
         </button>
 
-        <button id="chkProClick" type="button" class="slim-cell-toggle" aria-pressed="true" title="Control & String Preview Sound" data-i18n-title="lblClickSound">
-          <span data-i18n="lblClickShort">Preview Sound</span>
+        <button id="chkProGreenStr" type="button" class="slim-cell-toggle" aria-pressed="false" title="Highlight tuned string buttons in green when pitch settles in tune (default OFF)" data-i18n-title="tipProGreenStr">
+          <span data-i18n="lblGreenStrShort">Tuned String Green</span>
+          <span class="slim-check" aria-hidden="true"></span>
+        </button>
+
+        <button id="chkProClick" type="button" class="slim-cell-toggle" aria-pressed="true" title="Play subtle click sound on button taps" data-i18n-title="lblClickSound">
+          <span data-i18n="lblClickShort">Control Click</span>
           <span class="slim-check" aria-hidden="true"></span>
         </button>
       </div>
 
-      <div id="proVolWell" class="slim-vol-well" title="Ref tone & sound effect volume" data-i18n-title="tipProVol">
+      <div id="proVolWell" class="slim-vol-well" title="Guide tone & click sound volume" data-i18n-title="tipProVol">
         <button id="btnProMute" type="button" class="slim-mute-btn" aria-label="Toggle mute" data-i18n-aria="ariaToggleMute" aria-pressed="false">
           <svg class="ico-vol-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/>
@@ -1002,7 +994,7 @@
         <span class="slim-vol-tag" data-i18n="lblVolTagPro">Volume</span>
         <strong id="proVolReadout" class="font-mono-num slim-vol-pct">60%</strong>
         <div class="slim-vol-slider-wrap">
-          <input id="sliderProVol" type="range" min="0" max="100" step="1" value="60" class="slim-vol-slider" aria-label="Pro reference tone volume" data-i18n-aria="ariaProVol" />
+          <input id="sliderProVol" type="range" min="0" max="100" step="1" value="60" class="slim-vol-slider" aria-label="Pro guide tone volume" data-i18n-aria="ariaProVol" />
         </div>
       </div>
 
@@ -1118,7 +1110,7 @@
           <span class="slim-row-lbl" data-i18n="lblAdvInputProf">Input Profile</span>
           <div class="seg-capsule seg-2">
             <button type="button" class="seg-choice" data-input-prof="mic" data-i18n="optInputMic">Mic (MIC)</button>
-            <button type="button" class="seg-choice" data-input-prof="pickup" data-i18n="optInputPickup">Piezo · Pickup</button>
+            <button type="button" class="seg-choice" data-input-prof="pickup" data-i18n="optInputPickup">Line · Pickup (LINE)</button>
           </div>
         </div>
 
@@ -1134,8 +1126,8 @@
         </div>
 
         <div class="slim-toggle-grid">
-          <button id="chkProLowHzWarn" type="button" class="slim-cell-toggle" aria-pressed="true" title="Show piezo/pickup recommendation when tuning sub-55Hz strings via mic" data-i18n-title="tipLowHzWarn">
-            <span data-i18n="lblLowHzWarn">Low-Hz Piezo Tip</span>
+          <button id="chkProLowHzWarn" type="button" class="slim-cell-toggle" aria-pressed="true" title="Show line/pickup recommendation when tuning sub-55Hz strings via mic" data-i18n-title="tipLowHzWarn">
+            <span data-i18n="lblLowHzWarn">Low-Hz Line Tip</span>
             <span class="slim-check" aria-hidden="true"></span>
           </button>
 
@@ -1436,7 +1428,7 @@
             <p id="aboutLeadDesc" class="m90-about-lead" data-i18n="aboutLeadDesc">An everyday and precision instrument tuner.</p>
             <p id="aboutSubDesc" class="m90-about-sub" data-i18n="aboutSubDesc">Tune quickly and easily on a clean, clear screen.</p>
           </div>
-          <span class="m90-version-pill font-mono-num">v0.0.1</span>
+          <span class="m90-version-pill font-mono-num">v0.0.2</span>
         </div>
         <div class="m90-about-divider"></div>
         <div class="m90-about-actions">
@@ -1457,11 +1449,19 @@
 
       <div id="aboutHistoryView" hidden>
         <div class="m90-changelog-entry">
+          <span class="m90-changelog-ver font-mono-num">v0.0.2</span>
+          <ul class="m90-changelog-list">
+            <li data-i18n="changelog002_1">Improved low-frequency tracking accuracy and ambient noise suppression</li>
+            <li data-i18n="changelog002_2">Optimized performance and UI responsiveness</li>
+            <li data-i18n="changelog002_3">Improved settings options and UI</li>
+          </ul>
+        </div>
+        <div class="m90-changelog-entry">
           <span class="m90-changelog-ver font-mono-num">v0.0.1</span>
           <ul class="m90-changelog-list">
             <li data-i18n="changelog001_1">Initial working build</li>
             <li data-i18n="changelog001_2">Optical strobe and polyphonic (POLY) tuning</li>
-            <li data-i18n="changelog001_3">Built-in mic and USB / piezo external input</li>
+            <li data-i18n="changelog001_3">Built-in mic and external USB / line input</li>
           </ul>
         </div>
       </div>
@@ -1473,50 +1473,83 @@
    </dialog>
 
   <!-- ========================================================================
-       DIALOG G: EXTERNAL USB / PICKUP AUDIO INPUT PROMPT (Pro=A, Basic=B, + C)
+       DIALOG G: UNIFIED USB / EXTERNAL AUDIO ROUTING PROMPT
        ======================================================================== -->
   <dialog id="externalAudioDialog" class="studio-dialog slim-settings-dlg ext-audio-dlg" aria-labelledby="extAudioDialogTitle">
     <div class="slim-dlg-header">
       <div class="slim-head-lead">
-        <h2 id="extAudioDialogTitle">External Audio Input Detected</h2>
+        <h2 id="extAudioDialogTitle">USB Audio Device Connected</h2>
       </div>
       <div class="slim-head-actions">
         <button id="btnCloseExtAudioDlg" type="button" class="slim-icon-btn" aria-label="Close" data-i18n-aria="ariaClose">×</button>
       </div>
     </div>
-    <div class="slim-dlg-body" style="display:grid; gap:10px;">
-      <div id="extAudioDeviceBadgeRow" style="display:flex; align-items:center; justify-content:space-between; gap:8px;" hidden>
-        <span id="extAudioDeviceBadge" class="ext-dev-badge">USB Audio</span>
-      </div>
-
-      <!-- Pro Mode View: Candidate A (Clean Studio 2-Button) -->
-      <div id="extAudioProView" style="display:grid; gap:10px;" hidden>
-        <p id="extAudioProLead" class="ext-pro-lead"></p>
-        <div class="ext-btn-stack">
-          <button id="btnExtProUseExternal" type="button" class="ext-pro-choice is-primary" data-i18n="extBtnProExternal">Tune with External Input (Pickup · ADC)</button>
-          <button id="btnExtProKeepBuiltin" type="button" class="ext-pro-choice" data-i18n="extBtnProBuiltin">Keep Built-in Mic (Earphones · Headphones)</button>
+    <div class="slim-dlg-body ext-unified-body">
+      <div class="ext-device-banner">
+        <span class="ext-usb-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v15M8 6l4-4 4 4M7 13l5 4M17 11l-5 4"/><circle cx="7" cy="11.5" r="1.6"/><rect x="15.4" y="8" width="3.2" height="3.2" rx="0.6"/><circle cx="12" cy="19.2" r="2.2"/>
+          </svg>
+        </span>
+        <div class="ext-device-meta">
+          <span id="extAudioDeviceBadge" class="ext-dev-name">USB Audio Device</span>
+          <span id="extAudioLead" class="ext-dev-prompt" data-i18n="extDlgLeadUnified">Choose which audio input to use for tuning.</span>
         </div>
       </div>
 
-      <!-- Basic Mode View: Candidate B (User-Scenario Cards) -->
-      <div id="extAudioBasicView" style="display:grid; gap:8px;" hidden>
-        <button id="btnExtBasicUseExternal" type="button" class="ext-basic-card is-pickup">
-          <span id="lblExtBasicCard1Title" class="ext-card-title" data-i18n="extCard1Title">Instrument Pickup · Audio Interface</span>
-          <span id="lblExtBasicCard1Sub" class="ext-card-sub" data-i18n="extCard1Sub">Tunes using the external signal (blocks room noise)</span>
+      <div class="ext-route-cards">
+        <button id="btnExtUseExternal" type="button" class="ext-route-card is-external">
+          <span class="ext-route-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-6 6v3"/><path d="M9 12h6"/>
+            </svg>
+          </span>
+          <span class="ext-route-copy">
+            <span id="lblExtCardExternalTitle" class="ext-card-title" data-i18n="extCardExternalTitle">Tune with Connected Device</span>
+            <span id="lblExtCardExternalSub" class="ext-card-sub" data-i18n="extCardExternalSub">Pickup, audio interface, or external USB mic input</span>
+          </span>
         </button>
-        <button id="btnExtBasicKeepBuiltin" type="button" class="ext-basic-card">
-          <span id="lblExtBasicCard2Title" class="ext-card-title" data-i18n="extCard2Title">Earphones · Headphones</span>
-          <span id="lblExtBasicCard2Sub" class="ext-card-sub" data-i18n="extCard2Sub">Tunes with phone built-in mic (audio output only)</span>
+
+        <button id="btnExtKeepBuiltin" type="button" class="ext-route-card is-builtin">
+          <span class="ext-route-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/>
+            </svg>
+          </span>
+          <span class="ext-route-copy">
+            <span id="lblExtCardBuiltinTitle" class="ext-card-title" data-i18n="extCardBuiltinTitle">Keep Built-in Microphone</span>
+            <span id="lblExtCardBuiltinSub" class="ext-card-sub" data-i18n="extCardBuiltinSub">Tune via phone mic (for DACs, speakers, headphones, etc.)</span>
+          </span>
         </button>
       </div>
 
-      <!-- Candidate C: Per-Device Remember Checkbox -->
       <label class="ext-remember-row" for="chkRememberExtDevice">
         <input id="chkRememberExtDevice" type="checkbox" />
-        <span id="lblRememberExtDevice" data-i18n="extRememberStatic">Remember my choice for this device</span>
+        <span id="lblRememberExtDevice" data-i18n="extRememberStatic">Don't ask again for this device</span>
       </label>
 
-      <p id="lblExtAudioFootNote" class="ext-foot-note" data-i18n="extFootNote">You can change this anytime in Settings (⚙️) &gt; Audio Input.</p>
+      <p id="lblExtAudioFootNote" class="ext-foot-note" data-i18n="extFootNote">You can switch anytime in Settings &gt; Audio Input.</p>
+    </div>
+  </dialog>
+
+  <!-- ========================================================================
+       DIALOG H: SHARED DESTRUCTIVE ACTION CONFIRMATION DIALOG
+       ======================================================================== -->
+  <dialog id="confirmActionDialog" class="studio-dialog slim-settings-dlg confirm-action-dlg" aria-labelledby="confirmActionTitle">
+    <div class="slim-dlg-header">
+      <div class="slim-head-lead">
+        <h2 id="confirmActionTitle">Confirm</h2>
+      </div>
+      <div class="slim-head-actions">
+        <button id="btnCloseConfirmActionDlg" type="button" class="slim-icon-btn" aria-label="Close" data-i18n-aria="ariaClose">×</button>
+      </div>
+    </div>
+    <div class="slim-dlg-body confirm-action-body">
+      <p id="confirmActionBody" class="confirm-action-msg"></p>
+      <div class="confirm-action-btns">
+        <button id="btnConfirmActionCancel" type="button" class="confirm-btn is-cancel" data-i18n="btnCancel">Cancel</button>
+        <button id="btnConfirmActionExec" type="button" class="confirm-btn is-danger">Reset</button>
+      </div>
     </div>
   </dialog>
 

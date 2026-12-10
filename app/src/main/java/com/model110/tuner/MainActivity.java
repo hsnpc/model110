@@ -44,10 +44,11 @@ public class MainActivity extends Activity {
     private WebView webView;
     private AudioManager audioManager;
     private AudioDeviceCallback deviceCallback;
+    private final Object streamLock = new Object();
     private volatile boolean interceptBack = false;
     private volatile boolean tunerWantedByUi = false;
     private volatile boolean preferBuiltInMic = true;
-    private int activeDeviceId = 0;
+    private volatile int activeDeviceId = -1;
     private boolean lastExternalPresent = false;
     private String lastExternalKey = "";
     private OnBackInvokedCallback backInvokedCallback;
@@ -58,6 +59,9 @@ public class MainActivity extends Activity {
     private static native void nativeUpdateConfig(String configJson);
     private static native void nativeSetMuted(boolean muted);
     private static native String nativePollFrame();
+    private static native void nativeSetOutputVolume(float volume01, boolean muted);
+    private static native void nativeSetGuideTone(boolean active, double freqHz);
+    private static native void nativeTriggerUiSound(int kind);
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -150,7 +154,7 @@ public class MainActivity extends Activity {
                 return dev;
             }
         }
-        // Priority 2: Compact USB-C ADC dongle / TRRS piezo adapter (TYPE_USB_HEADSET / LINE)
+        // Priority 2: Compact USB-C ADC dongle / TRRS line adapter (TYPE_USB_HEADSET / LINE)
         for (AudioDeviceInfo dev : inputs) {
             int type = dev.getType();
             if (type == AudioDeviceInfo.TYPE_USB_HEADSET ||
@@ -198,11 +202,13 @@ public class MainActivity extends Activity {
 
     private void rebindInputDeviceIfChanged() {
         notifyExternalInputState(false);
-        if (!tunerWantedByUi || !hasRecordPermission()) return;
-        int preferred = resolvePreferredInputDeviceId();
-        if (preferred != activeDeviceId) {
-            activeDeviceId = preferred;
-            nativeStart(activeDeviceId, 0);
+        synchronized (streamLock) {
+            if (!tunerWantedByUi || !hasRecordPermission()) return;
+            int preferred = resolvePreferredInputDeviceId();
+            if (preferred != activeDeviceId) {
+                activeDeviceId = preferred;
+                nativeStart(activeDeviceId, 0);
+            }
         }
     }
 
@@ -256,15 +262,27 @@ public class MainActivity extends Activity {
         if (webView != null) {
             webView.onResume();
         }
-        if (tunerWantedByUi && hasRecordPermission()) {
-            activeDeviceId = resolvePreferredInputDeviceId();
-            nativeStart(activeDeviceId, 0);
+        synchronized (streamLock) {
+            if (tunerWantedByUi && hasRecordPermission()) {
+                activeDeviceId = resolvePreferredInputDeviceId();
+                nativeStart(activeDeviceId, 0);
+            }
         }
     }
 
     @Override
     protected void onPause() {
-        nativeStop();
+        if (webView != null) {
+            webView.evaluateJavascript(
+                "window.__tuner110OnAppPaused && window.__tuner110OnAppPaused();",
+                null
+            );
+        }
+        synchronized (streamLock) {
+            activeDeviceId = -1;
+            nativeSetGuideTone(false, 440.0);
+            nativeStop();
+        }
         if (webView != null) {
             webView.onPause();
         }
@@ -276,6 +294,7 @@ public class MainActivity extends Activity {
         if (audioManager != null && deviceCallback != null) {
             audioManager.unregisterAudioDeviceCallback(deviceCallback);
         }
+        nativeSetGuideTone(false, 440.0);
         nativeStop();
         if (webView != null) {
             webView.removeJavascriptInterface("AndroidBridge");
@@ -331,14 +350,19 @@ public class MainActivity extends Activity {
                 }
                 return false;
             }
-            activeDeviceId = resolvePreferredInputDeviceId();
-            return nativeStart(activeDeviceId, 0);
+            synchronized (streamLock) {
+                activeDeviceId = resolvePreferredInputDeviceId();
+                return nativeStart(activeDeviceId, 0);
+            }
         }
 
         @JavascriptInterface
         public void stopTuner() {
-            tunerWantedByUi = false;
-            nativeStop();
+            synchronized (streamLock) {
+                tunerWantedByUi = false;
+                activeDeviceId = -1;
+                nativeStop();
+            }
         }
 
         @JavascriptInterface
@@ -356,6 +380,23 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String pollTunerFrame() {
             return nativePollFrame();
+        }
+
+        @JavascriptInterface
+        public void setOutputVolume(double volume01, boolean muted) {
+            float safeVol = (float) Math.max(0.0, Math.min(1.0, volume01));
+            nativeSetOutputVolume(safeVol, muted);
+        }
+
+        @JavascriptInterface
+        public void setGuideTone(boolean active, double freqHz) {
+            double safeHz = Math.max(16.0, Math.min(4800.0, freqHz));
+            nativeSetGuideTone(active, safeHz);
+        }
+
+        @JavascriptInterface
+        public void triggerUiSound(int kind) {
+            nativeTriggerUiSound(kind);
         }
 
         @JavascriptInterface

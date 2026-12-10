@@ -21,7 +21,7 @@ constexpr std::size_t shortSize = 1024;
 constexpr std::size_t middleSize = 2048;
 constexpr std::size_t longSize = 4096;
 constexpr std::size_t ultraSize = 8192;
-constexpr std::size_t maxHarmonics = 16;
+constexpr std::size_t maxHarmonics = 20;
 
 double cents(double hz, double target) {
     return 1200.0 * std::log2(hz / target);
@@ -46,6 +46,7 @@ struct Peak {
     double amplitude = 0.0;
     double snr = 1.0;        // Narrowband local prominence (amplitude / harmonic-safe noise floor).
     double coherence = 0.65; // Frame-to-frame phase-advance predictability in [0, 1] (tones ~0.9, noise/bumps <0.4).
+    double sharpness = 0.85; // Hann mainlobe Q-curvature in [0, 1] (high-Q tone ~0.95, low-Q body/Helmholtz formant <0.35).
 };
 
 struct PeakFrame {
@@ -58,6 +59,92 @@ struct PeakFrame {
     double onsetFluxRms;     // Half-wave rectified narrowband positive spectral flux (>= 95 Hz).
     double bgNoiseRatio;     // Broadband background bin RMS / rawSpectralRms in [0, 1].
     double maxSnr;
+    double musicalStrongest = 0.0; // Clean strongest peak >= 65 Hz (immune to 25-52 Hz room standing waves)
+    double musicalRms = 0.0;       // Clean spectral RMS >= 65 Hz
+    const std::vector<double>* cleanBins = nullptr;
+    const std::vector<double>* floorBins = nullptr;
+    const std::vector<double>* prefixCleanPower = nullptr;
+    std::size_t cleanBinCount = 0;
+    double liveWinFrac = 1.0;
+
+    // Fast O(1) clean L2 spectral RMS over [fLow, fHigh] for band-matched SWIPE' normalization
+    double bandCleanRms(double fLow, double fHigh) const noexcept {
+        if (!prefixCleanPower || cleanBinCount < 4 || bin <= 0.0 || fHigh <= fLow) return spectralRms;
+        const std::size_t b0 = std::clamp<std::size_t>(static_cast<std::size_t>(std::floor(std::max(bin * 2.0, fLow) / bin)), 2, cleanBinCount - 1);
+        const std::size_t b1 = std::clamp<std::size_t>(static_cast<std::size_t>(std::ceil(fHigh / bin)), b0, cleanBinCount - 1);
+        const double pDiff = std::max(0.0, (*prefixCleanPower)[b1] - (*prefixCleanPower)[b0 - 1]);
+        return std::sqrt(pDiff);
+    }
+
+    // Maximum learned stationary background floor inside [fLow, fHigh] (detects 60Hz/motor spurs inside PLL passband!)
+    double maxFloorInBand(double fLow, double fHigh) const noexcept {
+        if (!floorBins || cleanBinCount < 6 || bin <= 0.0 || fHigh < fLow) return 0.0;
+        const std::size_t b0 = std::clamp<std::size_t>(
+            static_cast<std::size_t>(std::floor(std::max(bin, fLow) / bin)), 1, cleanBinCount - 1);
+        const std::size_t b1 = std::clamp<std::size_t>(
+            static_cast<std::size_t>(std::ceil(std::max(bin, fHigh) / bin)), b0, cleanBinCount - 1);
+        double hi = 0.0;
+        for (std::size_t b = b0; b <= b1; ++b) {
+            hi = std::max(hi, (*floorBins)[b]);
+        }
+        return hi;
+    }
+
+    // Fast order-statistic background noise bin amplitude around centerHz (for narrowband PLL CNR)
+    double rawFloorNearHz(double centerHz) const noexcept {
+        if (!floorBins || cleanBinCount < 8 || bin <= 0.0 || centerHz <= 0.0) return 1e-7;
+        const int cBin = std::clamp(static_cast<int>(std::lround(centerHz / bin)), 2, static_cast<int>(cleanBinCount) - 2);
+        std::array<double, 16> ringVals{};
+        std::size_t cnt = 0;
+        for (int d = -8; d <= 8; ++d) {
+            if (d >= -1 && d <= 1) continue;
+            const int b = cBin + d;
+            if (b >= 2 && b < static_cast<int>(cleanBinCount) && cnt < ringVals.size()) {
+                ringVals[cnt++] = (*floorBins)[static_cast<std::size_t>(b)];
+            }
+        }
+        if (cnt == 0) return (*floorBins)[static_cast<std::size_t>(cBin)];
+        const std::size_t qIdx = (cnt * 40) / 100;
+        std::nth_element(ringVals.begin(), ringVals.begin() + static_cast<std::ptrdiff_t>(qIdx),
+                         ringVals.begin() + static_cast<std::ptrdiff_t>(cnt));
+        return std::max(1e-8, ringVals[qIdx]);
+    }
+
+    // Fast O(1) peak whitened amplitude lookup within +-relTol around centerHz (for SWIPE' valley lobes)
+    double cleanAmpNearHz(double centerHz, double relTol = 0.018) const noexcept {
+        if (!cleanBins || cleanBinCount < 4 || bin <= 0.0 || centerHz <= 0.0) return 0.0;
+        const double f0 = std::max(bin, centerHz * (1.0 - relTol) - 0.5 * bin);
+        const double f1 = centerHz * (1.0 + relTol) + 0.5 * bin;
+        const std::size_t b0 = std::clamp<std::size_t>(static_cast<std::size_t>(std::floor(f0 / bin)), 1, cleanBinCount - 1);
+        const std::size_t b1 = std::clamp<std::size_t>(static_cast<std::size_t>(std::ceil(f1 / bin)), b0, cleanBinCount - 1);
+        double best = 0.0;
+        for (std::size_t b = b0; b <= b1; ++b) {
+            best = std::max(best, (*cleanBins)[b]);
+        }
+        return best;
+    }
+
+    // Order-Statistic CFAR (35th-percentile Rayleigh-unbiased continuum, scale = E[R]/Q_0.35(R) = 1.3503):
+    // Immune to neighboring chord strings' discrete harmonic lines while capturing broadband friction & formant skirts.
+    double continuumAroundHz(double centerHz, double halfSpanHz) const noexcept {
+        if (!cleanBins || cleanBinCount < 6 || bin <= 0.0) return spectralRms;
+        const double f0 = std::max(bin * 2.0, centerHz - std::max(bin * 3.0, halfSpanHz));
+        const double f1 = centerHz + std::max(bin * 3.0, halfSpanHz);
+        const std::size_t b0 = std::clamp<std::size_t>(static_cast<std::size_t>(std::floor(f0 / bin)), 2, cleanBinCount - 2);
+        const std::size_t b1 = std::clamp<std::size_t>(static_cast<std::size_t>(std::ceil(f1 / bin)), b0, cleanBinCount - 2);
+        const std::size_t span = b1 - b0 + 1;
+        std::array<double, 48> sample{};
+        std::size_t cnt = 0;
+        const std::size_t stride = std::max<std::size_t>(1, (span + 47) / 48);
+        for (std::size_t b = b0; b <= b1 && cnt < sample.size(); b += stride) {
+            sample[cnt++] = (*cleanBins)[b];
+        }
+        if (cnt == 0) return 1e-8;
+        const std::size_t qIdx = (cnt * 35) / 100;
+        std::nth_element(sample.begin(), sample.begin() + static_cast<std::ptrdiff_t>(qIdx),
+                         sample.begin() + static_cast<std::ptrdiff_t>(cnt));
+        return std::max(1e-9, sample[qIdx] * 1.35026);
+    }
 };
 
 class Spectrum {
@@ -66,7 +153,7 @@ public:
         : size_(size), reverse_(size), window_(size), real_(size), imag_(size),
           cosine_(size / 2), sine_(size / 2), amplitude_(size / 2), cleanAmp_(size / 2),
           envAmp_(size / 2, 0.0), floorAmp_(size / 2, 0.0), prevCleanAmp_(size / 2, 0.0),
-          prefixCleanAmp_(size / 2 + 1), previousPhase_(size / 2),
+          prefixCleanAmp_(size / 2 + 1), prefixCleanPower_(size / 2 + 1), previousPhase_(size / 2),
           frozenBin_(size / 2, 0) {
         peaks_.reserve(size / 2);
         for (std::size_t i = 0; i < size; ++i) {
@@ -82,6 +169,7 @@ public:
     void reset() noexcept {
         previousEnd_ = 0;
         floorSeeded_ = false;
+        ambientCalibrated_ = false;
         bootSettleHops_ = 0;
         std::fill(envAmp_.begin(), envAmp_.end(), 0.0);
         std::fill(floorAmp_.begin(), floorAmp_.end(), 0.0);
@@ -94,20 +182,23 @@ public:
     const std::vector<double>& floorAmp() const noexcept { return floorAmp_; }
 
     void seedFloorFrom(const Spectrum& other) noexcept {
-        if (floorSeeded_ || !other.floorSeeded_) return;
+        if (ambientCalibrated_ || !other.ambientCalibrated_) return;
         const std::size_t dstHalf = size_ / 2;
         const std::size_t srcHalf = other.size_ / 2;
         if (dstHalf == 0 || srcHalf == 0) return;
-        // Compromise factor between narrowband tone (1.0) and broadband density (sqrt(src/dst)):
-        const double scale = std::clamp(std::pow(static_cast<double>(other.size_) / static_cast<double>(size_), 0.35), 0.65, 1.45);
+        const double broadbandDensityScale = std::clamp(
+            std::pow(static_cast<double>(other.size_) / static_cast<double>(size_), 0.35), 0.65, 1.45);
         for (std::size_t k = 0; k < dstHalf; ++k) {
             const double srcPos = static_cast<double>(k) * static_cast<double>(srcHalf) / static_cast<double>(dstHalf);
             const std::size_t idx = std::min(srcHalf - 1, static_cast<std::size_t>(std::lround(srcPos)));
-            floorAmp_[k] = other.floorAmp_[idx] * scale;
+            const double localCont = multiOffsetContinuumFloor(other.floorAmp_, idx, srcHalf, other.floorAmp_[idx]);
+            const bool isNarrowSpur = (other.floorAmp_[idx] > std::max(1e-12, localCont) * 1.85);
+            floorAmp_[k] = other.floorAmp_[idx] * (isNarrowSpur ? 1.0 : broadbandDensityScale);
             envAmp_[k] = floorAmp_[k];
         }
         floorSeeded_ = true;
-        bootSettleHops_ = 2;
+        ambientCalibrated_ = (other.size_ >= size_);
+        bootSettleHops_ = (other.size_ >= size_) ? 4 : 8;
     }
 
     PeakFrame analyse(const std::array<float, ringSize>& ring, std::uint64_t end,
@@ -127,14 +218,16 @@ public:
             }
             previousEnd_ = prevEnd;
         }
-        loadZeroMeanWindow(ring, end);
+        const double liveWinFrac = loadZeroMeanWindow(ring, end);
         transform();
 
         const std::size_t half = size_ / 2;
         const double rumbleCutHz = std::clamp(lowerHz * 0.76, 12.0, 46.0);
         const std::size_t rumbleCutBin = std::max<std::size_t>(2, static_cast<std::size_t>(std::ceil(rumbleCutHz / bin)));
+        const std::size_t musicalStartBin = std::max<std::size_t>(2, static_cast<std::size_t>(std::ceil(65.0 / bin)));
         const std::size_t highStartBin = std::max<std::size_t>(2, static_cast<std::size_t>(std::ceil(185.0 / bin)));
-        const double fluxLowHz = std::clamp(lowerHz * 0.85, 28.0, 95.0);
+        const double minFluxHz = (inputProfile == InputProfile::mic && lowerHz < 58.0) ? 68.0 : 28.0;
+        const double fluxLowHz = std::clamp(lowerHz * 0.85, minFluxHz, 95.0);
         const std::size_t fluxStartBin = std::max<std::size_t>(2, static_cast<std::size_t>(std::ceil(fluxLowHz / bin)));
         const std::size_t fluxEndBin = std::min<std::size_t>(half - 1, static_cast<std::size_t>(std::ceil(2800.0 / bin)));
 
@@ -181,7 +274,7 @@ public:
         for (std::size_t v = 0; v < freeze.count; ++v) {
             const double f0 = freeze.hz[v];
             if (f0 <= 0.0) continue;
-            for (int h = 1; h <= 12; ++h) {
+            for (int h = 1; h <= 16; ++h) {
                 const double fh = f0 * static_cast<double>(h);
                 if (fh >= rate * 0.48) break;
                 const int center = static_cast<int>(std::lround(fh / bin));
@@ -195,21 +288,47 @@ public:
         }
 
         const bool strongMode = (nsMode == NoiseSuppression::strong);
-        if (!floorSeeded_) {
-            if (bgNoiseRatio >= 0.30) {
+        const bool deadSilence = (liveWinFrac < 0.18 || rawSpectralRms < 1e-6);
+        const double fillComp = 1.0 / std::max(0.14, liveWinFrac);
+        if (deadSilence) {
+            // Hardware DMA / screen-recorder digital zero warmup: never calibrate ambient floor to 0.0!
+        } else if (!floorSeeded_) {
+            const bool micAmbientBoot = (inputProfile == InputProfile::mic && !onsetActive &&
+                                         (bgNoiseRatio >= 0.10 || rawSpectralRms * fillComp < baseGate * 11.0));
+            if (micAmbientBoot || bgNoiseRatio >= 0.30) {
                 for (std::size_t k = 1; k < half; ++k) {
-                    envAmp_[k] = amplitude_[k];
-                    floorAmp_[k] = frozenBin_[k] ? bgMeanAmp : (amplitude_[k] * 0.92);
+                    const double compA = amplitude_[k] * fillComp;
+                    envAmp_[k] = compA;
+                    floorAmp_[k] = frozenBin_[k] ? (bgMeanAmp * fillComp) : (compA * 0.98);
                 }
                 bootSettleHops_ = 10;
+                ambientCalibrated_ = (liveWinFrac >= 0.96);
             } else {
                 for (std::size_t k = 1; k < half; ++k) {
                     envAmp_[k] = amplitude_[k];
                     floorAmp_[k] = std::min(amplitude_[k], bgMeanAmp);
                 }
                 bootSettleHops_ = 0;
+                ambientCalibrated_ = false;
             }
             floorSeeded_ = true;
+        } else if (!ambientCalibrated_ && !onsetActive && freeze.count == 0 &&
+                   ((inputProfile == InputProfile::mic &&
+                     (bgNoiseRatio >= 0.065 || rawSpectralRms * fillComp < baseGate * 1.45) &&
+                     rawSpectralRms * fillComp < baseGate * 8.5) ||
+                    bgNoiseRatio >= 0.30)) {
+            // Deferred / stream-wake ambient calibration (compensates partial Hann fill right as mic stream opens!)
+            for (std::size_t k = 1; k < half; ++k) {
+                const double compA = amplitude_[k] * fillComp;
+                envAmp_[k] = compA;
+                if (liveWinFrac >= 0.96) {
+                    floorAmp_[k] = 0.30 * floorAmp_[k] + 0.70 * (compA * 0.98);
+                } else {
+                    floorAmp_[k] = std::max(floorAmp_[k] * 0.92, compA * 0.96);
+                }
+            }
+            bootSettleHops_ = 10;
+            if (liveWinFrac >= 0.96) ambientCalibrated_ = true;
         } else {
             const bool ultraCleanSignal = (bgNoiseRatio < 0.18);
             const bool settling = (bootSettleHops_ > 0 && !onsetActive && freeze.count == 0);
@@ -222,16 +341,15 @@ public:
                 const double prevEnv = envAmp_[k];
                 envAmp_[k] = prevEnv * 0.70 + a * 0.30;
                 const double targetEnv = envAmp_[k];
-                const double localRef = (k > 6 && k + 6 < half)
-                    ? std::min(floorAmp_[k - 6], floorAmp_[k + 6])
-                    : bgMeanAmp;
+                const double localRef = multiOffsetContinuumFloor(floorAmp_, k, half, bgMeanAmp);
                 // Do not absorb actively swelling narrowband musical entrances (flute/bowed fade-in)!
                 const bool swellingEntrance = (!settling && targetEnv > prevEnv * 1.035 && targetEnv > localRef * 2.2);
                 if (!frozenBin_[k]) {
                     if (targetEnv < floorAmp_[k]) {
                         floorAmp_[k] += alphaDown * (targetEnv - floorAmp_[k]);
                     } else if (!onsetActive && !swellingEntrance) {
-                        const double effAlpha = (ultraCleanSignal && a > bgMeanAmp * 6.0) ? 0.005 : baseAlphaUp;
+                        const bool sub55RoomBin = (inputProfile == InputProfile::mic && (k * bin) < 55.0);
+                        const double effAlpha = (ultraCleanSignal && !sub55RoomBin && a > bgMeanAmp * 6.0) ? 0.005 : baseAlphaUp;
                         floorAmp_[k] += effAlpha * (targetEnv - floorAmp_[k]);
                     }
                 }
@@ -246,43 +364,56 @@ public:
             floorPowerSum += (floorAmp_[k] * floorAmp_[k]) / 3.0;
         }
         const double floorRms = std::sqrt(floorPowerSum);
-        const double quietScale = std::clamp((floorRms - baseGate * 0.72) / std::max(1e-7, baseGate * 1.65), 0.06, 1.0);
+        const double quietScale = strongMode
+            ? std::clamp((floorRms - baseGate * 0.72) / std::max(1e-7, baseGate * 1.38), 0.06, 1.0)
+            : std::clamp((floorRms - baseGate * 0.72) / std::max(1e-7, baseGate * 1.65), 0.06, 1.0);
         const double broadbandScale = (inputProfile == InputProfile::pickup)
-            ? (strongMode ? std::min(0.38, quietScale) : 0.06)
+            ? 0.06
             : quietScale;
-        const double fullBeta = strongMode ? 1.80 : 1.50;
+        const double fullBeta = (inputProfile == InputProfile::pickup) ? 1.50 : (strongMode ? 1.80 : 1.50);
         double strongest = 0.0;
+        double musicalStrongest = 0.0;
         double cleanPowerSum = 0.0;
+        double musicalPowerSum = 0.0;
         double highPowerSum = 0.0;
         double fluxPowerSum = 0.0;
         cleanAmp_[0] = 0.0;
         prefixCleanAmp_[0] = 0.0;
+        prefixCleanPower_[0] = 0.0;
 
+        const double spurBeta = strongMode ? 1.80 : 1.50;
         for (std::size_t k = 1; k < half; ++k) {
             const double nbFloor = std::max({
                 floorAmp_[k],
                 (k > 1) ? floorAmp_[k - 1] * 0.78 : 0.0,
                 (k + 1 < half) ? floorAmp_[k + 1] * 0.78 : 0.0
             });
-            const double localRef = (k > 6 && k + 6 < half)
-                ? std::min(floorAmp_[k - 6], floorAmp_[k + 6])
-                : bgMeanAmp;
-            const bool isStationarySpur = (!frozenBin_[k] && nbFloor > std::max(1e-12, localRef) * 2.10 && floorRms > baseGate * 0.25);
-            const double effScale = (inputProfile == InputProfile::pickup && isStationarySpur)
-                ? 1.0
-                : broadbandScale;
-            const double sub = (fullBeta * effScale) * nbFloor;
+            const double localRef = multiOffsetContinuumFloor(floorAmp_, k, half, bgMeanAmp);
+            // Full-spectrum narrowband stationary spur notch (covers 30/60 Hz appliance harmonics at 120, 181.6, 243.2, 303.2 Hz!):
+            // Keeps subtracting pre-learned room spurs even when frozenBin_[k] freezes floor updates during an active note!
+            const bool isStationarySpur = (nbFloor > std::max(1e-12, localRef) * 1.95) &&
+                                          (nbFloor > baseGate * 0.030 || floorRms > baseGate * 0.18);
+            const double sub = isStationarySpur
+                ? (spurBeta * nbFloor)
+                : ((fullBeta * broadbandScale) * nbFloor);
             const double c = std::max(0.0, amplitude_[k] - sub);
             cleanAmp_[k] = c;
             prefixCleanAmp_[k] = prefixCleanAmp_[k - 1] + c;
+            const double binPow = (k >= 2) ? ((c * c) / 3.0) : 0.0;
+            prefixCleanPower_[k] = prefixCleanPower_[k - 1] + binPow;
             if (k >= 2) {
                 strongest = std::max(strongest, c);
-                const double p = (c * c) / 3.0;
+                const double p = binPow;
                 cleanPowerSum += p;
+                if (k >= musicalStartBin) {
+                    musicalStrongest = std::max(musicalStrongest, c);
+                    musicalPowerSum += p;
+                }
                 if (k >= highStartBin) highPowerSum += p;
                 if (k >= fluxStartBin && k <= fluxEndBin) {
                     const double prevC = prevCleanAmp_[k];
-                    if (c > prevC * 1.42 && c > floorAmp_[k] * 0.45) {
+                    const double fluxStepReq = (size_ >= 4096) ? 1.18 : 1.36;
+                    if (c > prevC * fluxStepReq && c > floorAmp_[k] * 0.45) {
                         fluxPowerSum += (c * c - prevC * prevC) / 3.0;
                     }
                 }
@@ -290,8 +421,10 @@ public:
             prevCleanAmp_[k] = c;
         }
         prefixCleanAmp_[half] = prefixCleanAmp_[half - 1];
+        prefixCleanPower_[half] = prefixCleanPower_[half - 1];
 
         const double spectralRms = std::sqrt(cleanPowerSum);
+        const double musicalRms = std::sqrt(musicalPowerSum);
         const double highBandRms = std::sqrt(highPowerSum);
         const double onsetFluxRms = std::sqrt(fluxPowerSum);
 
@@ -307,9 +440,35 @@ public:
             const double cleanA = cleanAmp_[k];
             if (k > 1 && k + 2 < half && cleanA >= absFloor &&
                 cleanA >= cleanAmp_[k - 1] && cleanA > cleanAmp_[k + 1]) {
-                const std::size_t guard = 3;
-                const std::size_t span = 15;
-                const std::size_t minFloorBin = (k > rumbleCutBin + guard + 3) ? rumbleCutBin : 1;
+                const double roughBinHz = k * bin;
+                const std::size_t guard = (bin <= 2.20 || roughBinHz < 65.0) ? 2 : 3;
+                const std::size_t span = 14;
+                // Below 95 Hz on MIC, include sub-rumble bins down to bin 2 so 1/f room air pressure
+                // is measured on the low side rather than dividing 35-60 Hz bumps by quiet 70-110 Hz bins.
+                const std::size_t minFloorBin = (inputProfile == InputProfile::mic && roughBinHz < 95.0)
+                    ? 2
+                    : ((k > rumbleCutBin + guard + 3) ? rumbleCutBin : 1);
+
+                // Order-Statistic CFAR (42nd-percentile Rayleigh-calibrated continuum, E[R]/Q_0.42(R) = 1.201):
+                // Matches arithmetic mean on broadband & 1/f room noise while preventing closely-spaced
+                // low-bass harmonics (C0 16.35 Hz, B0 30.87 Hz, 6E2 82.41 Hz) from masking each other's SNR!
+                auto wingOrderFloor = [&](std::size_t b0, std::size_t b1) noexcept -> double {
+                    std::array<double, 16> wing{};
+                    std::size_t cnt = 0;
+                    for (std::size_t b = b0; b <= b1 && cnt < wing.size(); ++b) {
+                        wing[cnt++] = cleanAmp_[b];
+                    }
+                    if (cnt == 0) return -1.0;
+                    if (cnt <= 3) {
+                        double s = 0.0;
+                        for (std::size_t i = 0; i < cnt; ++i) s += wing[i];
+                        return s / static_cast<double>(cnt);
+                    }
+                    const std::size_t qIdx = (cnt * 42) / 100;
+                    std::nth_element(wing.begin(), wing.begin() + static_cast<std::ptrdiff_t>(qIdx),
+                                     wing.begin() + static_cast<std::ptrdiff_t>(cnt));
+                    return wing[qIdx] * 1.201;
+                };
 
                 double leftMean = -1.0;
                 std::size_t lCnt = 0;
@@ -318,7 +477,7 @@ public:
                     const std::size_t l0 = (l1 > minFloorBin + span) ? (l1 - span) : minFloorBin;
                     if (l1 > l0) {
                         lCnt = l1 - l0;
-                        leftMean = (prefixCleanAmp_[l1 - 1] - prefixCleanAmp_[l0 - 1]) / static_cast<double>(lCnt);
+                        leftMean = wingOrderFloor(l0, l1 - 1);
                     }
                 }
 
@@ -329,7 +488,7 @@ public:
                     const std::size_t r1 = std::min(half - 1, r0 + span - 1);
                     if (r1 >= r0) {
                         rCnt = r1 - r0 + 1;
-                        rightMean = (prefixCleanAmp_[r1] - prefixCleanAmp_[r0 - 1]) / static_cast<double>(rCnt);
+                        rightMean = wingOrderFloor(r0, r1);
                     }
                 }
 
@@ -337,18 +496,27 @@ public:
                 if (lCnt >= 4 && rCnt >= 4) {
                     const double avgBoth = (leftMean * static_cast<double>(lCnt) + rightMean * static_cast<double>(rCnt))
                                            / static_cast<double>(lCnt + rCnt);
-                    localFloor = std::min(avgBoth, std::min(leftMean, rightMean) * 1.14);
+                    if (inputProfile == InputProfile::mic && roughBinHz < 95.0) {
+                        localFloor = std::max(avgBoth, leftMean * 0.90);
+                    } else {
+                        localFloor = std::min(avgBoth, std::min(leftMean, rightMean) * 1.14);
+                    }
                 } else if (lCnt > 0 && rCnt > 0) {
-                    localFloor = (leftMean * static_cast<double>(lCnt) + rightMean * static_cast<double>(rCnt))
-                                 / static_cast<double>(lCnt + rCnt);
+                    const double avgBoth = (leftMean * static_cast<double>(lCnt) + rightMean * static_cast<double>(rCnt))
+                                           / static_cast<double>(lCnt + rCnt);
+                    localFloor = (inputProfile == InputProfile::mic && roughBinHz < 95.0 && lCnt >= 2)
+                        ? std::max(avgBoth, leftMean * 0.88)
+                        : avgBoth;
                 } else if (rCnt > 0) {
-                    localFloor = rightMean;
+                    localFloor = (inputProfile == InputProfile::mic && roughBinHz < 72.0)
+                        ? (rightMean * 1.35)
+                        : rightMean;
                 } else if (lCnt > 0) {
                     localFloor = leftMean;
                 }
-                // Rayleigh variance guard prevents isolated noise speckles from producing artificial high SNR
+                // Rayleigh variance + -53 dB Hann-sidelobe dynamic-range guard
                 const double floorGuardScale = (bgNoiseRatio >= 0.28) ? 1.0 : std::max(0.22, broadbandScale);
-                localFloor = std::max({1e-9, localFloor, floorAmp_[k] * rayleighFactor * floorGuardScale});
+                localFloor = std::max({1e-9, strongest * 0.0022, localFloor, floorAmp_[k] * rayleighFactor * floorGuardScale});
 
                 // Compute frequency offset from gently-debiased mainlobe so neither flank clips to zero!
                 const double debias = 0.85 * broadbandScale;
@@ -361,6 +529,24 @@ public:
                 const double offset = (denom < -1e-12) ? std::clamp(0.5 * (left - right) / denom, -0.5, 0.5) : 0.0;
                 const double trueAmp = cleanA * std::exp(std::clamp(-0.25 * (left - right) * offset, 0.0, 0.45));
                 const double snr = trueAmp / localFloor;
+
+                // Hann mainlobe Q-curvature invariant:
+                // Ideal Hann sinusoid has -(left + right) in [1.386, 1.610] and +-2-bin skirt/peak <= 0.114,
+                // whereas damped low-Q (Q ~ 8-15) guitar-body / soundhole Helmholtz formants exhibit wide skirts.
+                const double curv = -denom;
+                const double curvScore = std::clamp((curv - 0.38) / 0.84, 0.0, 1.0);
+                double skirtScore = curvScore;
+                if (k >= 3 && k + 2 < half) {
+                    const double gentleL2 = std::max(1e-12, amplitude_[k - 2] - debias * floorAmp_[k - 2]);
+                    const double gentleR2 = std::max(1e-12, amplitude_[k + 2] - debias * floorAmp_[k + 2]);
+                    const double skirt2 = (roughBinHz < 55.0)
+                        ? std::min(gentleL2, gentleR2)
+                        : (0.5 * (gentleL2 + gentleR2));
+                    const double skirtRatio = skirt2 / gentleC;
+                    skirtScore = std::clamp((0.36 - skirtRatio) / 0.23, 0.0, 1.0);
+                }
+                const double peakSharpness = std::clamp(0.54 * curvScore + 0.46 * skirtScore, 0.0, 1.0);
+
                 if (trueAmp >= strongest * 0.0020 || snr >= 2.40) {
                     const double interpHz = (k + offset) * bin;
                     double hz = interpHz;
@@ -375,8 +561,8 @@ public:
                         }
                     }
                     if (hz >= minAnalysisHz * 0.92) {
-                        peaks_.push_back({hz, trueAmp, snr, coh});
-                        if (hz >= 28.0) maxSnr = std::max(maxSnr, snr);
+                        peaks_.push_back({hz, trueAmp, snr, coh, peakSharpness});
+                        if (hz >= std::max(14.8, lowerHz * 0.94)) maxSnr = std::max(maxSnr, snr);
                     }
                 }
             }
@@ -384,21 +570,112 @@ public:
         }
         previousEnd_ = end;
         std::sort(peaks_.begin(), peaks_.end(), [](const Peak& a, const Peak& b) { return a.hz < b.hz; });
-        return {peaks_, bin, strongest, spectralRms, rawSpectralRms, highBandRms, onsetFluxRms, bgNoiseRatio, maxSnr};
+        return {peaks_, bin, strongest, spectralRms, rawSpectralRms, highBandRms, onsetFluxRms, bgNoiseRatio, maxSnr, musicalStrongest, musicalRms, &cleanAmp_, &floorAmp_, &prefixCleanPower_, half, liveWinFrac};
+    }
+
+    // Calibrates ambient background & stationary appliance spurs during pre-gate silence (rms < effectiveGate)
+    void learnIdleFloor(const std::array<float, ringSize>& ring,
+                        std::uint64_t end,
+                        NoiseSuppression nsMode) noexcept {
+        if (end < size_) return;
+        const double liveWinFrac = loadZeroMeanWindow(ring, end);
+        if (liveWinFrac < 0.18) return; // Ignore hardware digital-zero silence!
+        transform();
+        const std::size_t half = size_ / 2;
+        double ampSum = 0.0;
+        double powSum = 0.0;
+        for (std::size_t k = 1; k < half; ++k) {
+            amplitude_[k] = std::hypot(real_[k], imag_[k]) * 4.0 / size_;
+            ampSum += amplitude_[k];
+            if (k >= 2) powSum += (amplitude_[k] * amplitude_[k]) / 3.0;
+        }
+        if (std::sqrt(powSum) < 1e-6) return; // Ignore digital-zero silence (< -120 dBFS)
+        const double fillComp = 1.0 / std::max(0.14, liveWinFrac);
+        const double meanA = (half > 1) ? (ampSum / static_cast<double>(half - 1)) : 0.0;
+        if (!floorSeeded_ || !ambientCalibrated_) {
+            for (std::size_t k = 1; k < half; ++k) {
+                const double compA = amplitude_[k] * fillComp;
+                envAmp_[k] = compA;
+                floorAmp_[k] = std::max(floorAmp_[k] * 0.92, compA * 0.95);
+            }
+            bootSettleHops_ = 8;
+            floorSeeded_ = true;
+            if (liveWinFrac >= 0.96) ambientCalibrated_ = true;
+            return;
+        }
+        const bool strongMode = (nsMode == NoiseSuppression::strong);
+        const double alphaUp = (bootSettleHops_ > 0) ? 0.22 : (strongMode ? 0.090 : 0.065);
+        const double alphaDown = 0.055;
+        if (bootSettleHops_ > 0) --bootSettleHops_;
+        for (std::size_t k = 1; k < half; ++k) {
+            const double a = amplitude_[k];
+            envAmp_[k] = envAmp_[k] * 0.65 + a * 0.35;
+            const double tEnv = envAmp_[k];
+            const double alpha = (tEnv < floorAmp_[k]) ? alphaDown : alphaUp;
+            floorAmp_[k] += alpha * (tEnv - floorAmp_[k]);
+            (void)meanA;
+        }
     }
 
 private:
-    void loadZeroMeanWindow(const std::array<float, ringSize>& ring, std::uint64_t end) noexcept {
+    // Evaluates minimum floor across coprime bin offsets {3, 4, 7, 9} so 30/60 Hz harmonic combs
+    // (spaced ~5.2 bins apart at 2048/12kHz) never land on adjacent spurs at k+-6 simultaneously!
+    static double multiOffsetContinuumFloor(const std::vector<double>& fl,
+                                            std::size_t k,
+                                            std::size_t half,
+                                            double fallback) noexcept {
+        double lo = 1e30;
+        bool any = false;
+        for (std::size_t d : {std::size_t(3), std::size_t(4), std::size_t(7), std::size_t(9)}) {
+            if (k > d + 1) { lo = std::min(lo, fl[k - d]); any = true; }
+            if (k + d < half) { lo = std::min(lo, fl[k + d]); any = true; }
+        }
+        return any ? lo : fallback;
+    }
+
+    double loadZeroMeanWindow(const std::array<float, ringSize>& ring, std::uint64_t end) noexcept {
+        constexpr std::size_t kBlk = 16;
+        std::size_t liveCount = 0;
         double sum = 0.0;
-        for (std::size_t i = 0; i < size_; ++i) {
-            sum += ring[(end - size_ + i) & (ringSize - 1)];
+        double liveWinSum = 0.0;
+        for (std::size_t b = 0; b < size_; b += kBlk) {
+            float blkMax = 0.0f;
+            for (std::size_t j = 0; j < kBlk && (b + j) < size_; ++j) {
+                blkMax = std::max(blkMax, std::abs(ring[(end - size_ + b + j) & (ringSize - 1)]));
+            }
+            if (blkMax > 5e-7f) {
+                for (std::size_t j = 0; j < kBlk && (b + j) < size_; ++j) {
+                    sum += ring[(end - size_ + b + j) & (ringSize - 1)];
+                    liveWinSum += window_[b + j];
+                    ++liveCount;
+                }
+            }
         }
-        const double mean = sum / static_cast<double>(size_);
-        for (std::size_t i = 0; i < size_; ++i) {
-            const double centered = ring[(end - size_ + i) & (ringSize - 1)] - mean;
-            real_[reverse_[i]] = centered * window_[i];
-            imag_[reverse_[i]] = 0.0;
+        if (liveCount == 0) {
+            std::fill(real_.begin(), real_.end(), 0.0);
+            std::fill(imag_.begin(), imag_.end(), 0.0);
+            return 0.0;
         }
+        const double mean = sum / static_cast<double>(liveCount);
+        for (std::size_t b = 0; b < size_; b += kBlk) {
+            float blkMax = 0.0f;
+            for (std::size_t j = 0; j < kBlk && (b + j) < size_; ++j) {
+                blkMax = std::max(blkMax, std::abs(ring[(end - size_ + b + j) & (ringSize - 1)]));
+            }
+            const bool live = (blkMax > 5e-7f);
+            for (std::size_t j = 0; j < kBlk && (b + j) < size_; ++j) {
+                const std::size_t i = b + j;
+                if (!live) {
+                    real_[reverse_[i]] = 0.0;
+                    imag_[reverse_[i]] = 0.0;
+                } else {
+                    const double centered = ring[(end - size_ + i) & (ringSize - 1)] - mean;
+                    real_[reverse_[i]] = centered * window_[i];
+                    imag_[reverse_[i]] = 0.0;
+                }
+            }
+        }
+        return std::clamp(liveWinSum / (0.5 * static_cast<double>(size_)), 0.0, 1.0);
     }
 
     void transform() {
@@ -422,11 +699,12 @@ private:
     std::size_t size_;
     std::vector<std::size_t> reverse_;
     std::vector<double> window_, real_, imag_, cosine_, sine_;
-    std::vector<double> amplitude_, cleanAmp_, envAmp_, floorAmp_, prevCleanAmp_, prefixCleanAmp_, previousPhase_;
+    std::vector<double> amplitude_, cleanAmp_, envAmp_, floorAmp_, prevCleanAmp_, prefixCleanAmp_, prefixCleanPower_, previousPhase_;
     std::vector<std::uint8_t> frozenBin_;
     std::vector<Peak> peaks_;
     std::uint64_t previousEnd_ = 0;
     bool floorSeeded_ = false;
+    bool ambientCalibrated_ = false;
     unsigned bootSettleHops_ = 0;
 };
 
@@ -441,6 +719,8 @@ struct NsdfKeyMax {
     double lag = 0.0;
     double hz = 0.0;
     double clarity = 0.0;
+    double hnrDb = 0.0;
+    double periodRetention = 1.0;
 };
 
 struct NsdfResult {
@@ -480,6 +760,8 @@ public:
     void reset() noexcept {
         seeded2048_ = false;
         seeded4096_ = false;
+        ambientCal2048_ = false;
+        ambientCal4096_ = false;
         settleHops2048_ = 0;
         settleHops4096_ = 0;
         std::fill(env2048_.begin(), env2048_.end(), 0.0);
@@ -500,7 +782,8 @@ public:
                        InputProfile inputProfile = InputProfile::mic,
                        double baseGate = 0.0005,
                        bool allowInfrasonic = false,
-                       bool upperHarmonicBandOnly = false) {
+                       bool upperHarmonicBandOnly = false,
+                       double customHpHz = 0.0) {
         NsdfResult out;
         const std::size_t W = std::min(winSize, maxW_);
         if (W < 256 || end < W) return out;
@@ -509,10 +792,10 @@ public:
         // 4th-order Butterworth High-Pass Filter removes room/desk/VBUS infrasonic rumble BEFORE NSDF.
         // When upperHarmonicBandOnly is active, cuts <142 Hz low-frequency fan/compressor roar so 6E2/5A2/Bass
         // overtones (2f..8f) recover clean T0 periodicity without 50-130 Hz rumble inflating m(tau)!
-        const double minHpFloor = (allowInfrasonic || inputProfile == InputProfile::pickup) ? 11.0 : 25.5;
-        const double hpHz = upperHarmonicBandOnly
-            ? 142.0
-            : std::clamp(lowerHz * 0.72, minHpFloor, 54.0);
+        const double minHpFloor = (allowInfrasonic || inputProfile == InputProfile::pickup) ? 11.0 : 14.5;
+        const double hpHz = (customHpHz > 0.0)
+            ? customHpHz
+            : (upperHarmonicBandOnly ? 142.0 : std::clamp(lowerHz * 0.72, minHpFloor, 54.0));
         const double w0 = tau * hpHz / rate;
         const double cosW0 = std::cos(w0);
         const double alpha = std::sin(w0) / 1.4142135623730951;
@@ -548,6 +831,15 @@ public:
 
         double mean = 0.0;
         const std::uint64_t startIdx = end - W;
+        constexpr std::size_t kBlk = 16;
+        std::size_t liveSamples = 0;
+        for (std::size_t b = 0; b < W; b += kBlk) {
+            double blkMax = 0.0;
+            for (std::size_t j = 0; j < kBlk && (b + j) < W; ++j) {
+                blkMax = std::max(blkMax, std::abs(static_cast<double>(ring[(startIdx + b + j) & (ringSize - 1)])));
+            }
+            if (blkMax > 5e-7) liveSamples += std::min<std::size_t>(kBlk, W - b);
+        }
         for (std::size_t i = 0; i < W; ++i) {
             const double raw = ring[(startIdx + i) & (ringSize - 1)];
             const double h = s2.step(s1.step(raw, b0, b1, b2, a1, a2), b0, b1, b2, a1, a2);
@@ -555,6 +847,7 @@ public:
             buf_[i] = lpState;
             mean += lpState;
         }
+        const double nsdfLiveFrac = std::clamp(static_cast<double>(liveSamples) / static_cast<double>(W), 0.0, 1.0);
         mean /= static_cast<double>(W);
 
         double rawSqSum = 0.0;
@@ -579,22 +872,25 @@ public:
             auto& envVec = (N == 8192) ? env4096_ : env2048_;
             auto& floorVec = (N == 8192) ? floor4096_ : floor2048_;
             bool& seeded = (N == 8192) ? seeded4096_ : seeded2048_;
+            bool& ambientCal = (N == 8192) ? ambientCal4096_ : ambientCal2048_;
             unsigned& settleHops = (N == 8192) ? settleHops4096_ : settleHops2048_;
-            if (!seeded) {
-                if (N == 8192 && seeded2048_) {
+            if (!ambientCal && !upperHarmonicBandOnly) {
+                if (!seeded && N == 8192 && seeded2048_ && ambientCal2048_) {
                     for (std::size_t k = 0; k <= 4096; ++k) {
                         floor4096_[k] = floor2048_[k / 2] * 1.55;
                         env4096_[k] = floor4096_[k];
                     }
                     seeded = true;
-                    settleHops = 2;
-                } else if (N == 4096 && seeded4096_) {
+                    ambientCal = false;
+                    settleHops = 8;
+                } else if (N == 4096 && seeded4096_ && ambientCal4096_) {
                     for (std::size_t k = 0; k <= 2048; ++k) {
                         floor2048_[k] = floor4096_[k * 2] * 0.65;
                         env2048_[k] = floor2048_[k];
                     }
                     seeded = true;
-                    settleHops = 2;
+                    ambientCal = true;
+                    settleHops = 4;
                 }
             }
 
@@ -657,23 +953,48 @@ public:
             }
 
             const bool strongMode = (nsMode == NoiseSuppression::strong);
-            if (upperHarmonicBandOnly && seeded) {
+            const double rawTimeRms = std::sqrt(std::max(0.0, rawSqSum) / static_cast<double>(W));
+            const double nsdfFillComp = 1.0 / std::max(0.14, nsdfLiveFrac);
+            if (nsdfLiveFrac < 0.18 || rawTimeRms < 1e-6) {
+                // Ignore dead digital-zero warmup frames
+            } else if (upperHarmonicBandOnly && seeded) {
                 // Read-only floor usage on auxiliary upper-band pass so wideband floor state is never altered
             } else if (!seeded) {
-                if (bgNoiseRatio >= 0.30) {
+                const bool micAmbientBoot = (inputProfile == InputProfile::mic && !onsetActive &&
+                                             (bgNoiseRatio >= 0.10 || rawTimeRms * nsdfFillComp < baseGate * 11.0));
+                if (micAmbientBoot || bgNoiseRatio >= 0.30) {
                     for (std::size_t k = 0; k <= half; ++k) {
-                        envVec[k] = powerScratch_[k];
-                        floorVec[k] = frozenBin_[k] ? bgMeanMag : (powerScratch_[k] * 0.92);
+                        const double compM = powerScratch_[k] * nsdfFillComp;
+                        envVec[k] = compM;
+                        floorVec[k] = frozenBin_[k] ? (bgMeanMag * nsdfFillComp) : (compM * 0.98);
                     }
                     settleHops = 10;
+                    ambientCal = (nsdfLiveFrac >= 0.96);
                 } else {
                     for (std::size_t k = 0; k <= half; ++k) {
                         envVec[k] = powerScratch_[k];
                         floorVec[k] = std::min(powerScratch_[k], bgMeanMag);
                     }
                     settleHops = 0;
+                    ambientCal = false;
                 }
                 seeded = true;
+            } else if (!ambientCal && !upperHarmonicBandOnly && !onsetActive && freeze.count == 0 &&
+                       ((inputProfile == InputProfile::mic &&
+                         (bgNoiseRatio >= 0.065 || rawTimeRms * nsdfFillComp < baseGate * 1.35) &&
+                         rawTimeRms * nsdfFillComp < baseGate * 8.5) ||
+                        bgNoiseRatio >= 0.30)) {
+                for (std::size_t k = 0; k <= half; ++k) {
+                    const double compM = powerScratch_[k] * nsdfFillComp;
+                    envVec[k] = compM;
+                    if (nsdfLiveFrac >= 0.96) {
+                        floorVec[k] = 0.30 * floorVec[k] + 0.70 * (compM * 0.98);
+                    } else {
+                        floorVec[k] = std::max(floorVec[k] * 0.92, compM * 0.96);
+                    }
+                }
+                settleHops = 10;
+                if (nsdfLiveFrac >= 0.96) ambientCal = true;
             } else {
                 const bool ultraClean = (bgNoiseRatio < 0.18);
                 const bool settling = (settleHops > 0 && !onsetActive && freeze.count == 0);
@@ -685,9 +1006,13 @@ public:
                     const double prevEnv = envVec[k];
                     envVec[k] = prevEnv * 0.70 + m * 0.30;
                     const double targetEnv = envVec[k];
-                    const double localRef = (k > 8 && k + 8 <= half)
-                        ? std::min(floorVec[k - 8], floorVec[k + 8])
-                        : bgMeanMag;
+                    double localRef = 1e30;
+                    bool anyRef = false;
+                    for (std::size_t d : {std::size_t(6), std::size_t(8), std::size_t(13), std::size_t(17)}) {
+                        if (k > d + 1) { localRef = std::min(localRef, floorVec[k - d]); anyRef = true; }
+                        if (k + d <= half) { localRef = std::min(localRef, floorVec[k + d]); anyRef = true; }
+                    }
+                    if (!anyRef) localRef = bgMeanMag;
                     const bool swellingEntrance = (!settling && targetEnv > prevEnv * 1.035 && targetEnv > localRef * 2.2);
                     if (!frozenBin_[k]) {
                         if (targetEnv < floorVec[k]) {
@@ -707,17 +1032,20 @@ public:
                 floorBandPow += floorVec[k] * floorVec[k];
             }
             const double floorTimeRms = std::sqrt((2.0 * floorBandPow) / (static_cast<double>(N) * static_cast<double>(W)));
-            const double quietScale = std::clamp((floorTimeRms - baseGate * 0.72) / std::max(1e-7, baseGate * 1.65), 0.06, 1.0);
+            const double quietScale = strongMode
+                ? std::clamp((floorTimeRms - baseGate * 0.72) / std::max(1e-7, baseGate * 1.38), 0.06, 1.0)
+                : std::clamp((floorTimeRms - baseGate * 0.72) / std::max(1e-7, baseGate * 1.65), 0.06, 1.0);
             const double broadbandScale = (inputProfile == InputProfile::pickup)
-                ? (strongMode ? std::min(0.38, quietScale) : 0.06)
+                ? 0.06
                 : quietScale;
-            const double fullSubBeta = strongMode ? 1.78 : 1.52;
+            const double fullSubBeta = (inputProfile == InputProfile::pickup) ? 1.52 : (strongMode ? 1.78 : 1.52);
             const double minBroadbandG = strongMode ? 0.11 : 0.13;
             const double broadbandFloorG = 1.0 - broadbandScale * (1.0 - minBroadbandG);
             specRe_[0] = 0.0;
             specIm_[0] = 0.0;
             specRe_[half] = 0.0;
             specIm_[half] = 0.0;
+            const double spurSubBeta = strongMode ? 1.78 : 1.52;
             for (std::size_t k = 1; k < half; ++k) {
                 const double mag = powerScratch_[k];
                 const double nbFloor = std::max({
@@ -725,14 +1053,18 @@ public:
                     floorVec[k - 1] * 0.78,
                     (k + 1 <= half) ? floorVec[k + 1] * 0.78 : 0.0
                 });
-                const double localBase = (k > 8 && k + 8 <= half)
-                    ? std::min(floorVec[k - 8], floorVec[k + 8])
-                    : bgMeanMag;
-                const bool isStationaryToneBin = (nbFloor > std::max(1e-12, localBase) * 1.95 && floorTimeRms > baseGate * 0.32);
-                const double effScale = isStationaryToneBin
-                    ? ((inputProfile == InputProfile::pickup) ? std::max(broadbandScale, strongMode ? 0.90 : 0.58) : std::max(0.55, quietScale))
-                    : broadbandScale;
-                const double sub = (fullSubBeta * effScale) * nbFloor;
+                double localBase = 1e30;
+                bool anyBase = false;
+                for (std::size_t d : {std::size_t(6), std::size_t(8), std::size_t(13), std::size_t(17)}) {
+                    if (k > d + 1) { localBase = std::min(localBase, floorVec[k - d]); anyBase = true; }
+                    if (k + d <= half) { localBase = std::min(localBase, floorVec[k + d]); anyBase = true; }
+                }
+                if (!anyBase) localBase = bgMeanMag;
+                const bool isStationaryToneBin = (nbFloor > std::max(1e-12, localBase) * 1.95) &&
+                                                 (floorTimeRms > baseGate * 0.14 || nbFloor > bgMeanMag * 2.3);
+                const double sub = isStationaryToneBin
+                    ? (spurSubBeta * nbFloor)
+                    : ((fullSubBeta * broadbandScale) * nbFloor);
                 const double rawG = (mag > sub && mag > 1e-15) ? ((mag - sub) / mag) : 0.0;
                 const double g = isStationaryToneBin ? rawG : std::max(broadbandFloorG, rawG);
                 const double re = real_[k] * g;
@@ -826,14 +1158,14 @@ public:
                     bestValInLobe = v;
                 }
             } else if (inPositiveLobe) {
-                recordKeyMax(bestLagInLobe, minLag, maxLag, rate, out);
+                recordKeyMax(bestLagInLobe, minLag, maxLag, W, invN, totalSq, rate, out);
                 inPositiveLobe = false;
             }
         }
         if (inPositiveLobe && bestLagInLobe > 0 && bestLagInLobe < maxLag &&
             nsdf_[bestLagInLobe] >= nsdf_[bestLagInLobe - 1] &&
             nsdf_[bestLagInLobe] >= nsdf_[bestLagInLobe + 1]) {
-            recordKeyMax(bestLagInLobe, minLag, maxLag, rate, out);
+            recordKeyMax(bestLagInLobe, minLag, maxLag, W, invN, totalSq, rate, out);
         }
 
         if (out.maxima.empty()) return out;
@@ -851,7 +1183,7 @@ public:
         return out;
     }
 
-    // Direct clarity lookup near a specific expected fundamental (used for sustaining continuity lock!)
+    // Direct clarity lookup near a specific expected fundamental
     double clarityNearHz(const NsdfResult& res, double targetHz, double maxCentsTol = 58.0) const noexcept {
         double best = 0.0;
         for (const auto& km : res.maxima) {
@@ -860,6 +1192,17 @@ public:
             }
         }
         return best;
+    }
+
+    // Two-period correlation retention r'(2*tau0)/r'(tau0) lookup near targetHz
+    double retentionNearHz(const NsdfResult& res, double targetHz, double maxCentsTol = 58.0) const noexcept {
+        double best = -1.0;
+        for (const auto& km : res.maxima) {
+            if (std::abs(cents(km.hz, targetHz)) <= maxCentsTol) {
+                best = std::max(best, km.periodRetention);
+            }
+        }
+        return (best >= 0.0) ? best : 0.90;
     }
 
 private:
@@ -891,7 +1234,21 @@ private:
         }
     }
 
-    void recordKeyMax(std::size_t pk, std::size_t minLag, std::size_t maxLag, double rate, NsdfResult& out) const {
+    double evalNsdfAtLag(std::size_t W, double invN, double totalSq, double lagF) const noexcept {
+        if (lagF < 1.0) return 1.0;
+        const std::size_t idx = static_cast<std::size_t>(std::floor(lagF));
+        if (idx + 1 >= W) return 0.0;
+        const double frac = lagF - static_cast<double>(idx);
+        const double m0 = prefixSq_[W - idx] + (totalSq - prefixSq_[idx]);
+        const double n0 = (m0 > 1e-18) ? std::clamp(2.0 * (real_[idx] * invN) / m0, -1.0, 1.0) : 0.0;
+        const double m1 = prefixSq_[W - (idx + 1)] + (totalSq - prefixSq_[idx + 1]);
+        const double n1 = (m1 > 1e-18) ? std::clamp(2.0 * (real_[idx + 1] * invN) / m1, -1.0, 1.0) : 0.0;
+        return (1.0 - frac) * n0 + frac * n1;
+    }
+
+    void recordKeyMax(std::size_t pk, std::size_t minLag, std::size_t maxLag,
+                      std::size_t W, double invN, double totalSq,
+                      double rate, NsdfResult& out) const {
         if (pk < minLag || pk > maxLag) return;
         const double y1 = nsdf_[pk - 1];
         const double y2 = nsdf_[pk];
@@ -906,7 +1263,21 @@ private:
         const double refinedLag = static_cast<double>(pk) + delta;
         if (refinedLag <= 0.0) return;
         const double hz = rate / refinedLag;
-        out.maxima.push_back({refinedLag, hz, peakVal});
+
+        const double rClamped = std::clamp(peakVal, 1e-4, 0.9995);
+        const double hnrDb = 10.0 * std::log10(rClamped / (1.0 - rClamped));
+
+        double retention = 0.95;
+        const double lag2 = refinedLag * 2.0;
+        if (lag2 + 2.0 < static_cast<double>((W * 7) / 8)) {
+            const double n2 = std::max({
+                evalNsdfAtLag(W, invN, totalSq, lag2 - 1.0),
+                evalNsdfAtLag(W, invN, totalSq, lag2),
+                evalNsdfAtLag(W, invN, totalSq, lag2 + 1.0)
+            });
+            retention = (peakVal > 0.05) ? std::clamp(n2 / peakVal, 0.0, 1.05) : 0.0;
+        }
+        out.maxima.push_back({refinedLag, hz, peakVal, hnrDb, retention});
         out.maxClarity = std::max(out.maxClarity, peakVal);
     }
 
@@ -919,6 +1290,8 @@ private:
     std::vector<std::uint8_t> frozenBin_;
     bool seeded2048_ = false;
     bool seeded4096_ = false;
+    bool ambientCal2048_ = false;
+    bool ambientCal4096_ = false;
     unsigned settleHops2048_ = 0;
     unsigned settleHops4096_ = 0;
 };
@@ -935,8 +1308,12 @@ const Peak* nearestPeak(const PeakFrame& frame, double hz, double tolerance) {
 }
 
 const Peak* nearestStiffPeak(const PeakFrame& frame, double expected, double harmonic) {
-    const double lowTol = std::max(0.68 * frame.bin, expected * 0.0045);
-    const double highTol = std::max(0.68 * frame.bin, expected * (0.0038 + 0.00024 * harmonic * harmonic));
+    const double f0 = expected / std::max(1.0, harmonic);
+    if (harmonic >= 2.0 && frame.bin > 0.28 * f0) return nullptr;
+    const double lowTol = std::min(0.14 * f0, std::max(0.62 * frame.bin, expected * 0.0048));
+    const double stiffSlope = (f0 < 68.0) ? 0.00026 : ((f0 < 155.0) ? 0.00084 : 0.00042);
+    const double highTol = std::min(0.30 * f0, std::max(0.62 * frame.bin,
+        expected * std::min(0.042, 0.0045 + stiffSlope * std::max(0.0, harmonic * harmonic - 1.0))));
     const double minHz = expected - lowTol;
     const double maxHz = expected + highTol;
     const auto& peaks = frame.peaks;
@@ -970,7 +1347,7 @@ bool hasUnitHarmonicGcd(unsigned evidence) noexcept {
     if (evidence & 1u) return true;
     int g = 0;
     int cnt = 0;
-    for (int h = 2; h <= 14; ++h) {
+    for (int h = 2; h <= static_cast<int>(maxHarmonics); ++h) {
         if (evidence & (1u << (h - 1))) {
             ++cnt;
             g = (g == 0) ? h : std::gcd(g, h);
@@ -993,6 +1370,7 @@ Fit fitAt(double hz, const PeakFrame& frame, std::size_t count) {
         if (!peak) continue;
         if ((peak->amplitude > frame.strongest * 0.024 && peak->snr >= 3.2) ||
             (peak->snr >= 2.75 && peak->coherence >= 0.68 && peak->amplitude > frame.strongest * 0.018) ||
+            (peak->snr >= 3.00 && peak->sharpness >= 0.44 && peak->coherence >= 0.50) ||
             peak->snr >= 4.4) {
             evidence |= 1u << i;
         }
@@ -1024,7 +1402,7 @@ Fit fitAt(double hz, const PeakFrame& frame, std::size_t count) {
             if (((i + 1) % static_cast<std::size_t>(subM)) == 0) multSum += w;
             else nonMultSum += w;
         }
-        if (multSum > 0.0 && nonMultSum < multSum * 0.22 && hz * subM > 155.0) {
+        if (multSum > 0.0 && nonMultSum < multSum * 0.20 && hz * subM > 75.0) {
             fit.score *= 0.38;
             fit.snrScore *= 0.38;
         }
@@ -1055,12 +1433,143 @@ double harmonicPowerRms(const Fit& fit, std::size_t count = 10) noexcept {
 
 using Partials = std::array<double, maxHarmonics>;
 
+double maxPhysicalFletcherAlphaB(double f0) noexcept {
+    // At k=4 (k^2-1 = 15): allows up to +21c on wound bass (<150 Hz), +13.5c mid, +22.5c high treble
+    if (f0 < 150.0) return 1.40;
+    if (f0 < 360.0) return 0.90;
+    return 1.50;
+}
+
+// Unified 1f..14f Huber + Weak-Prior Fletcher Dispersion Estimator for Frame-1 Pitch Refinement:
+// Separates true fundamental offset c_1 from physical string stiffness c_k = c_1 + alpha_B * (k^2 - 1)
+// BEFORE taking the Tukey biweight median, eliminating +8..+14c sharp bias on hard-plucked 6E2/5A2!
+double estimateFletcherAlphaFromFit(const Fit& fit) noexcept {
+    constexpr std::size_t kMaxRegOrder = 14;
+    const std::size_t regLim = std::min<std::size_t>(kMaxRegOrder, maxHarmonics);
+
+    // 1. Low-order-prioritized coarse fundamental anchor (1 / k^2.1 weight favors 1f..3f over stretched 8f..14f)
+    std::array<std::pair<double, double>, kMaxRegOrder> coarse{};
+    std::size_t cCnt = 0;
+    double cTot = 0.0;
+    for (std::size_t i = 0; i < regLim; ++i) {
+        const auto* p = fit.peaks[i];
+        if (!p || p->snr < 2.35) continue;
+        const double k = static_cast<double>(i + 1);
+        const double ex = std::clamp(p->snr - 1.8, 0.1, 32.0);
+        const double w = (ex * ex * (0.35 + 0.65 * p->coherence)) / std::pow(k, 2.10);
+        coarse[cCnt++] = {p->hz / k, w};
+        cTot += w;
+    }
+    double coarseHz = fit.hz;
+    if (cCnt > 0 && cTot > 0.0) {
+        std::sort(coarse.begin(), coarse.begin() + static_cast<std::ptrdiff_t>(cCnt),
+                  [](const auto& a, const auto& b) { return a.first < b.first; });
+        double acc = 0.0;
+        for (std::size_t i = 0; i < cCnt; ++i) {
+            acc += coarse[i].second;
+            if (acc >= cTot * 0.5) {
+                coarseHz = coarse[i].first;
+                break;
+            }
+        }
+    }
+    if (coarseHz <= 0.0) return 0.0;
+
+    // Cap single-frame pre-lock slope at 0.36 c/(k^2-1) (B ~ 4.2e-4: covers 100% of real guitar/bass 7f..14f
+    // dispersion on frame 1 while preventing dual-polarization beat dipoles from over-destretching hop 1;
+    // multi-hop crest-gated FletcherStiffStringModel handles extreme B up to maxPhysicalFletcherAlphaB = 1.40!).
+    const double maxAlpha = std::min(0.36, maxPhysicalFletcherAlphaB(coarseHz));
+    struct RegPt { double x; double c; double w; int k; };
+    std::array<RegPt, kMaxRegOrder> pts{};
+    std::size_t nPts = 0;
+    int minK = 99;
+    double minX = 1e9, maxX = -1e9;
+
+    for (std::size_t i = 0; i < regLim; ++i) {
+        const auto* p = fit.peaks[i];
+        if (!p || p->snr < 2.65 || p->sharpness < 0.40 || p->coherence < 0.30) continue;
+        const int kInt = static_cast<int>(i + 1);
+        const double k = static_cast<double>(kInt);
+        const double x = k * k - 1.0;
+        const double ck = cents(p->hz / k, coarseHz);
+        if (ck < -34.0 || ck > 26.0 + maxAlpha * x) continue;
+        const double ex = std::clamp(p->snr - 1.9, 0.1, 32.0);
+        const double w = (ex * ex * (0.35 + 0.65 * p->coherence) * (0.30 + 0.70 * p->sharpness)) / std::pow(k, 0.55);
+        pts[nPts++] = {x, ck, w, kInt};
+        minK = std::min(minK, kInt);
+        minX = std::min(minX, x);
+        maxX = std::max(maxX, x);
+    }
+
+    // Pure data regression (zero prior bias on B=0 vocals/winds/lab-tones) whenever 1f, 2f, or 3f is present;
+    // weak physical wound-string prior ONLY when 1f..3f are completely missing on a <165 Hz bass/guitar attack.
+    const bool needUnanchoredPrior = (minK >= 4 && coarseHz < 165.0);
+    const double priorAlpha = needUnanchoredPrior ? 0.080 : 0.0;
+    const double priorLambda = needUnanchoredPrior ? 28.0 : 0.0;
+
+    if (nPts < 3 || (maxX - minX) < 8.0) {
+        return (nPts >= 1 && minK >= 5 && coarseHz < 155.0) ? 0.075 : 0.0;
+    }
+
+    auto solveWeighted = [&](const std::array<double, kMaxRegOrder>& mult, double& outAlpha, double& outC1) noexcept -> bool {
+        double sw = 0.0, sx = 0.0, sc = 0.0, sxx = 0.0, sxc = 0.0;
+        for (std::size_t i = 0; i < nPts; ++i) {
+            const double w = pts[i].w * mult[i];
+            sw  += w;
+            sx  += w * pts[i].x;
+            sc  += w * pts[i].c;
+            sxx += w * pts[i].x * pts[i].x;
+            sxc += w * pts[i].x * pts[i].c;
+        }
+        if (sw <= 1e-12) return false;
+        const double meanX = sx / sw;
+        const double meanC = sc / sw;
+        const double varX = sxx / sw - meanX * meanX;
+        if (varX < 2.0 && priorLambda <= 0.0) return false;
+        double scc = 0.0;
+        for (std::size_t i = 0; i < nPts; ++i) {
+            const double w = pts[i].w * mult[i];
+            scc += w * pts[i].c * pts[i].c;
+        }
+        const double varC = std::max(0.0, scc / sw - meanC * meanC);
+        const double covXC = sxc / sw - meanX * meanC;
+        const double rSq = (covXC > 0.0 && varX > 1e-9 && varC > 1e-9) ? ((covXC * covXC) / (varX * varC)) : 0.0;
+        if (!needUnanchoredPrior && rSq < 0.34) return false;
+        const double denom = varX + priorLambda / std::max(1.0, sw);
+        if (denom <= 1e-9) return false;
+        const double numer = covXC + (priorLambda / std::max(1.0, sw)) * priorAlpha;
+        outAlpha = std::clamp(numer / denom, 0.0, maxAlpha);
+        outC1 = meanC - outAlpha * meanX;
+        return true;
+    };
+
+    std::array<double, kMaxRegOrder> mult{};
+    mult.fill(1.0);
+    double alpha = 0.0, c1 = 0.0;
+    if (!solveWeighted(mult, alpha, c1)) {
+        return needUnanchoredPrior ? 0.075 : 0.0;
+    }
+    if (nPts >= 3) {
+        for (std::size_t i = 0; i < nPts; ++i) {
+            const double resid = std::abs(pts[i].c - (c1 + alpha * pts[i].x));
+            mult[i] = (resid <= 3.6) ? 1.0 : (3.6 / resid);
+        }
+        solveWeighted(mult, alpha, c1);
+    }
+    return alpha;
+}
+
 // Stage 2: Smooth, branch-free Phase-Vocoder Harmonic Pitch Refiner!
-double estimateHz(const Fit& fit, const Partials* residual = nullptr) {
-    std::array<Peak, 12> estimates{};
+double estimateHz(const Fit& fit, const Partials* residual = nullptr, double knownAlphaB = -1.0) {
+    const double effAlphaB = residual
+        ? 0.0
+        : ((knownAlphaB >= 0.0) ? knownAlphaB : estimateFletcherAlphaFromFit(fit));
+
+    std::array<Peak, maxHarmonics> estimates{};
     std::size_t count = 0;
     double total = 0.0;
-    for (std::size_t i = 0; i < estimates.size(); ++i) {
+    const std::size_t lim = residual ? std::min<std::size_t>(12, maxHarmonics) : maxHarmonics;
+    for (std::size_t i = 0; i < lim; ++i) {
         const auto* p = fit.peaks[i];
         if (!p) continue;
         double weight = 0.0;
@@ -1070,12 +1579,13 @@ double estimateHz(const Fit& fit, const Partials* residual = nullptr) {
             const double rootPri = (i == 0 && p->snr >= 3.0 && p->coherence >= 0.58) ? 1.65 : 1.0;
             weight = ((*residual)[i] * cohBoost * rootPri) / std::pow(i + 1.0, 1.65);
         } else {
-            const double ex = std::max(0.0, p->snr - 1.9);
-            weight = (p->amplitude * (0.20 + ex * ex) * cohBoost) / std::pow(i + 1.0, 1.45);
+            const double ex = std::clamp(p->snr - 1.9, 0.0, 32.0);
+            weight = (p->amplitude * (0.20 + ex * ex) * cohBoost) / std::pow(i + 1.0, 1.35);
         }
         if (weight <= 0.0) continue;
         const double k = static_cast<double>(i + 1);
-        const double rawEst = p->hz / k;
+        const double stretchC = (!residual) ? (effAlphaB * (k * k - 1.0)) : 0.0;
+        const double rawEst = (p->hz / k) * std::exp2(-stretchC / 1200.0);
         std::size_t insert = count++;
         while (insert > 0 && estimates[insert - 1].hz > rawEst) {
             estimates[insert] = estimates[insert - 1];
@@ -1095,7 +1605,7 @@ double estimateHz(const Fit& fit, const Partials* residual = nullptr) {
                 break;
             }
         }
-        // Smooth Tukey biweight inlier mean around weighted median:
+        // Smooth Tukey biweight inlier mean around de-stretched weighted median:
         // Eliminates +-2c discrete step discontinuities when room reflections shift 1f/2f/3f relative weights,
         // while keeping exact 0.0 weight for outliers beyond +-11 cents!
         if (count >= 2 && medianHz > 0.0) {
@@ -1114,55 +1624,6 @@ double estimateHz(const Fit& fit, const Partials* residual = nullptr) {
             }
             if (wSum > 0.0) {
                 medianHz *= std::exp2((dcSum / wSum) / 1200.0);
-            }
-        }
-    }
-    if (residual) return medianHz;
-
-    // Smooth Fletcher k^2 de-stretching whenever upper harmonics outweigh 1f (e.g. unplugged electric guitar!)
-    const double amp1 = fit.peaks[0] ? fit.peaks[0]->amplitude : 0.0;
-    double maxUpperAmp = 0.0;
-    for (std::size_t i = 1; i < 8; ++i) {
-        if (fit.peaks[i]) maxUpperAmp = std::max(maxUpperAmp, fit.peaks[i]->amplitude);
-    }
-    const double domRatio = (maxUpperAmp > 1e-12) ? (amp1 / maxUpperAmp) : 1.0;
-    const double fundamentalBlend = std::clamp((domRatio - 0.25) / 0.65, 0.0, 1.0);
-    if (fundamentalBlend >= 0.99) return medianHz;
-
-    double sw = 0.0, sx = 0.0, sy = 0.0, sxx = 0.0, syy = 0.0, sxy = 0.0;
-    int nPts = 0;
-    for (std::size_t i = 0; i < 10; ++i) {
-        const auto* p = fit.peaks[i];
-        if (!p || p->snr < 4.8) continue;
-        const double k = static_cast<double>(i + 1);
-        const double y = p->hz / k;
-        if (std::abs(cents(y, medianHz)) > 35.0) continue;
-        const double x = k * k - 1.0;
-        const double ex = p->snr - 2.5;
-        const double w = (ex * ex) / std::pow(k, 0.9);
-        sw += w;
-        sx += w * x;
-        sy += w * y;
-        sxx += w * x * x;
-        syy += w * y * y;
-        sxy += w * x * y;
-        ++nPts;
-    }
-    if (nPts >= 3 && sw > 0.0) {
-        const double meanX = sx / sw;
-        const double meanY = sy / sw;
-        const double varX = sxx / sw - meanX * meanX;
-        const double varY = std::max(0.0, syy / sw - meanY * meanY);
-        if (varX > 16.0 && varY > 1e-10) {
-            const double covXY = sxy / sw - meanX * meanY;
-            const double rSq = (covXY > 0.0) ? ((covXY * covXY) / (varX * varY)) : 0.0;
-            if (rSq >= 0.74) {
-                const double maxBHalf = (medianHz < 95.0) ? 0.000035 : 0.00020;
-                const double slope = std::clamp(covXY / varX, 0.0, meanY * maxBHalf);
-                const double fletcherHz = meanY - slope * meanX;
-                if (std::abs(cents(fletcherHz, medianHz)) <= 20.0) {
-                    return fundamentalBlend * medianHz + (1.0 - fundamentalBlend) * fletcherHz;
-                }
             }
         }
     }
@@ -1193,50 +1654,6 @@ double coverage(double hz, const PeakFrame& frame, double minPeakHz = 0.0, bool 
         }
     }
     return total > 0.0 ? matched / total : 0.0;
-}
-
-Fit monoFit(const PeakFrame& frame, double lowerHz, double upperHz, InputProfile profile) {
-    std::vector<Peak> pool;
-    pool.reserve(frame.peaks.size());
-    for (const auto& p : frame.peaks) {
-        if (p.hz >= lowerHz * 0.90) pool.push_back(p);
-    }
-    std::array<Peak, 20> candidates{};
-    const auto end = std::partial_sort_copy(pool.begin(), pool.end(),
-        candidates.begin(), candidates.end(),
-        [](const Peak& a, const Peak& b) { return a.snr > b.snr; });
-
-    const double minResolvableHz = std::max(lowerHz, frame.bin * 2.5);
-    Fit best;
-    double bestRank = 0.0;
-    std::array<long, 160> seen{};
-    auto used = seen.begin();
-    for (auto peak = candidates.begin(); peak != end; ++peak) {
-        for (int harmonic = 1; harmonic <= 12; ++harmonic) {
-            const double stiff = (profile == InputProfile::mic && harmonic >= 5) ? (1.0 + 0.00011 * (harmonic * harmonic - 1)) : 1.0;
-            const double hz = peak->hz / (harmonic * stiff);
-            if (hz < minResolvableHz || hz > upperHz) continue;
-            const long group = std::lround(300.0 * std::log2(hz));
-            if (std::find(seen.begin(), used, group) != used) continue;
-            if (used == seen.end()) break;
-            *used++ = group;
-            const auto fit = fitAt(hz, frame, 12);
-            double rank = fit.snrScore + 0.55 * fit.coherentScore;
-            if (rank > 0.0) {
-                const double wCov = coverage(hz, frame, lowerHz * 0.90, true);
-                rank *= (0.60 + 0.40 * wCov);
-                if (!(fit.evidence & 1u) && hasUnitHarmonicGcd(fit.evidence) && hz < 210.0 &&
-                    (fit.snrCount >= 2 || fit.coherentCount >= 2)) {
-                    rank *= 1.24;
-                }
-            }
-            if (rank > bestRank) {
-                bestRank = rank;
-                best = fit;
-            }
-        }
-    }
-    return best;
 }
 
 std::array<Harmonic, harmonicCount> extractHarmonics(
@@ -1291,8 +1708,8 @@ struct Voice {
 
 double expectedPartial(const Voice& voice, const Profile& profile, int harmonic) {
     if (profile.learned && harmonic <= static_cast<int>(maxHarmonics)) {
-        return std::max(voice.root * profile.ratios[harmonic - 1] * 1.42,
-                        voice.root * 0.035 / std::sqrt(harmonic));
+        return std::max(voice.root * profile.ratios[harmonic - 1] * 1.16,
+                        voice.root * 0.030 / std::sqrt(harmonic));
     }
 
     int before = 0, after = 0;
@@ -1315,11 +1732,173 @@ double expectedPartial(const Voice& voice, const Profile& profile, int harmonic)
         predicted = voice.fit.peaks[neighbor - 1]->amplitude * neighbor / harmonic;
     }
     const double cap = (voice.coherence > 0.82 && before && after)
-        ? (voice.root * 4.2 / std::pow(harmonic, 0.45))
-        : (voice.root * 1.18 / std::pow(harmonic, 0.97));
+        ? (voice.root * 3.4 / std::pow(harmonic, 0.50))
+        : (voice.root * 1.08 / std::pow(harmonic, 0.97));
     const double envelope = std::min(predicted, cap);
-    return std::max(envelope * 1.48, voice.root * 0.13 / std::sqrt(harmonic));
+    return std::max(envelope * 1.15, voice.root * 0.085 / std::sqrt(harmonic));
 }
+
+// ============================================================================
+// Power-SNR Gated Critically-Damped Pitch Loop (TuneLab PLL / Casiez 1-Euro Principle)
+// - Loop gain scales directly with absolute Carrier-to-Noise power ratio (gammaSnr01):
+//   when signal fades toward the noise floor (even on soft midnight plucks), loop torque -> 0
+//   so the oscillator coasts dead-still without mid-note wander or late-decay whip.
+// - Mode-free continuous speed law gives viscous hydraulic damping on micro-peg nudges near 0c
+//   and responsive zero-overshoot tracking on coarse peg turns.
+// ============================================================================
+struct KalmanOneEuroTracker {
+    static constexpr std::size_t kTrailLen = 12;
+    bool initialized = false;
+    double x = 0.0;          // Tracked pitch offset in cents
+    double p = 2.2;          // Posterior estimation error variance (cents^2)
+    double vel = 0.0;        // Power-gated signed drift velocity (cents/sec)
+    double dirDrift = 0.0;   // Unbiased 0.68s directional innovation mean
+    double envPeak = 0.0;    // Short-term crest tracker (catches 0.3-1.5 Hz polarization beat nodes)
+    double peakAmp = 0.0;    // Note-lifetime peak amplitude
+    double cleanMeas = 0.0;  // Power-trusted trajectory pre-filter
+    std::array<double, kTrailLen> trail_{};
+    std::size_t trailHead_ = 0;
+    std::size_t trailCount_ = 0;
+    unsigned hops = 0;
+
+    void reset() noexcept {
+        initialized = false;
+        x = 0.0;
+        p = 2.2;
+        vel = 0.0;
+        dirDrift = 0.0;
+        envPeak = 0.0;
+        peakAmp = 0.0;
+        cleanMeas = 0.0;
+        trail_.fill(0.0);
+        trailHead_ = 0;
+        trailCount_ = 0;
+        hops = 0;
+    }
+
+    void seed(double initCents, double initAmp, double initVar = 1.8) noexcept {
+        initialized = true;
+        x = initCents;
+        p = initVar;
+        vel = 0.0;
+        dirDrift = 0.0;
+        cleanMeas = initCents;
+        const double a = std::max(1e-7, initAmp);
+        envPeak = a;
+        peakAmp = a;
+        trail_.fill(initCents);
+        trailHead_ = 1;
+        trailCount_ = 1;
+        hops = 1;
+    }
+
+    double step(double measCents,
+                double amp,
+                double gammaSnr01,
+                double dt,
+                InputProfile profile,
+                double fcMinHz = 0.030,
+                double betaSpeed = 0.165) noexcept {
+        if (!initialized) {
+            seed(measCents, amp);
+            return x;
+        }
+        if (hops < 10000) ++hops;
+        const double safeDt = std::clamp(dt, 0.004, 0.100);
+        const double cleanAmp = std::max(1e-8, amp);
+        const double snrQ = std::clamp(gammaSnr01, 0.015, 1.0);
+        if (hops <= 10 && cleanAmp < peakAmp && snrQ >= 0.62) {
+            // Re-anchor high-SNR initial pick-attack burst onto steady post-attack tonal carrier envelope
+            peakAmp = 0.80 * peakAmp + 0.20 * cleanAmp;
+            envPeak = 0.75 * envPeak + 0.25 * cleanAmp;
+        } else {
+            peakAmp = std::max(peakAmp, cleanAmp);
+            if (cleanAmp >= envPeak) {
+                envPeak = cleanAmp;
+            } else {
+                envPeak *= std::exp(-safeDt / 2.20);
+            }
+        }
+        const double envRatio = std::clamp(cleanAmp / std::max(1e-8, envPeak), 0.04, 1.0);
+        const double lifeRatio = std::clamp(cleanAmp / std::max(1e-8, peakAmp), 0.02, 1.0);
+
+        const bool isMic = (profile == InputProfile::mic);
+        const double rBase = isMic ? 0.52 : 0.10;
+
+        // 1. Inverse Carrier-to-Noise Power Variance R_k:
+        // Keep full tracking authority during high-SNR initial tension-stretch convergence, while freezing low-SNR beat troughs & decay tails!
+        const double snrVarScale = 1.0 / (snrQ * snrQ);
+        const bool attackSettling = (hops <= 26 && fcMinHz >= 0.75 && snrQ >= 0.62);
+        const double rawBeatScale = (envRatio < 0.78)
+            ? std::pow(0.78 / std::max(0.06, envRatio), 3.4)
+            : 1.0;
+        const double rawTailScale = (lifeRatio < 0.28)
+            ? std::pow(0.28 / std::max(0.025, lifeRatio), 2.4)
+            : 1.0;
+        const double beatNodeScale = attackSettling ? std::min(rawBeatScale, 1.6) : rawBeatScale;
+        const double tailDecayScale = attackSettling ? 1.0 : rawTailScale;
+        const double R = std::clamp(rBase * snrVarScale * beatNodeScale * tailDecayScale, 0.02, 20000.0);
+        const double wTrust = std::clamp((1.15 * rBase) / (rBase + 0.60 * R), 0.0005, 1.0);
+
+        // 2. Smooth Huber soft-saturation clips isolated beating-node phase dipoles
+        const double rawInnov = measCents - x;
+        const double huberDelta = 1.20 + 18.0 * wTrust;
+        const double effInnov = rawInnov / std::sqrt(1.0 + (rawInnov / huberDelta) * (rawInnov / huberDelta));
+
+        // 3. Critically-Damped Continuous Hydraulic Slew Law
+        cleanMeas += (0.52 * wTrust) * ((x + effInnov) - cleanMeas);
+        trail_[trailHead_] = cleanMeas;
+        trailHead_ = (trailHead_ + 1) % kTrailLen;
+        if (trailCount_ < kTrailLen) ++trailCount_;
+
+        double straightness = 0.0;
+        double netMove = 0.0;
+        if (trailCount_ >= 4) {
+            const std::size_t span = std::min<std::size_t>(trailCount_, 8);
+            const double newest = trail_[(trailHead_ + kTrailLen - 1) % kTrailLen];
+            const double oldest = trail_[(trailHead_ + kTrailLen - span) % kTrailLen];
+            netMove = newest - oldest;
+            double pathLen = 1e-6;
+            for (std::size_t i = 1; i < span; ++i) {
+                const double p0 = trail_[(trailHead_ + kTrailLen - span + i - 1) % kTrailLen];
+                const double p1 = trail_[(trailHead_ + kTrailLen - span + i) % kTrailLen];
+                pathLen += std::abs(p1 - p0);
+            }
+            straightness = std::clamp(std::abs(netMove) / pathLen, 0.0, 1.0);
+        }
+
+        double instVel = 0.0;
+        if (trailCount_ >= 3) {
+            const double prev2 = trail_[(trailHead_ + kTrailLen - 3) % kTrailLen];
+            instVel = std::clamp((cleanMeas - prev2) / (2.0 * safeDt), -260.0, 260.0);
+        }
+        const double alphaVel = (1.0 - std::exp(-tau * 2.40 * safeDt)) * wTrust;
+        vel += alphaVel * (instVel - vel);
+
+        const double alphaDrift = (1.0 - std::exp(-safeDt / 0.68)) * (wTrust * wTrust);
+        dirDrift += alphaDrift * (effInnov - dirDrift);
+
+        const double dirAlign = (vel * effInnov > 0.0 && netMove * effInnov >= 0.0)
+            ? (straightness * straightness)
+            : 0.0;
+        const double coherentSpeed = dirAlign * std::abs(vel);
+
+        const double d = (dirDrift * effInnov > 0.0) ? std::abs(dirDrift) : 0.0;
+        const double d0Sq = isMic ? (0.44 * 0.44) : (0.20 * 0.20);
+        const double microRestore = 4.5 * (d * d * d) / (d0Sq + d * d);
+
+        const double vEff = (1.30 * coherentSpeed + microRestore) * wTrust;
+        const double fc = std::clamp(fcMinHz + betaSpeed * std::pow(vEff, 1.48), fcMinHz, 12.0);
+        const double alpha1E = std::clamp(1.0 - std::exp(-tau * fc * safeDt), 0.0008, 0.82);
+        const double Q = rBase * (alpha1E * alpha1E) / std::max(1e-4, 1.0 - alpha1E);
+
+        const double pPrior = p + Q;
+        const double K = pPrior / (pPrior + R);
+        x += K * effInnov;
+        p = (1.0 - K) * pPrior;
+        return x;
+    }
+};
 
 class StringTracker {
 public:
@@ -1337,6 +1916,7 @@ public:
         lastHz_.fill(0.0);
         stage1Hz_.fill(0.0);
         smoothHz_.fill(0.0);
+        for (auto& kt : polyKalman_) kt.reset();
         profiles_.fill({});
     }
 
@@ -1346,6 +1926,7 @@ public:
         lastHz_.fill(0.0);
         stage1Hz_.fill(0.0);
         smoothHz_.fill(0.0);
+        for (auto& kt : polyKalman_) kt.reset();
     }
 
     bool hasActiveStrings() const noexcept {
@@ -1375,37 +1956,71 @@ public:
     }
 
     void analyse(const PeakFrame& frame, InputProfile inputProfile, NoiseSuppression nsMode,
-                 ResponseMode responseMode, Frame& result) {
+                 ResponseMode responseMode, double baseGate, Frame& result) {
         const double refRms = std::max(1e-9, frame.spectralRms);
+        const bool wasAnyActive = hasActiveStrings();
+        unsigned prevActiveCount = 0;
+        for (std::size_t k = 0; k < count_; ++k) {
+            if (hits_[k] >= 2 && smoothHz_[k] > 0.0) ++prevActiveCount;
+        }
+
         const bool noisyBroadband = (frame.bgNoiseRatio >= 0.32);
         const double minMaxSnr = (nsMode == NoiseSuppression::strong)
             ? (noisyBroadband ? 7.2 : 6.2)
-            : (inputProfile == InputProfile::pickup ? 5.1 : (noisyBroadband ? 6.4 : 5.5));
-        // Balanced 6-string strum in clean air/piezo spreads energy across ~35-50 harmonics (strongest/refRms ~0.16..0.24),
-        // whereas in heavy broadband fan roar (bgNoiseRatio >= 0.32) keeping 0.25 blocks idle stationary fan lines!
+            : (inputProfile == InputProfile::pickup
+                ? 5.1
+                : (noisyBroadband ? 6.4 : (wasAnyActive ? 4.8 : 5.8)));
         const double minCrest = noisyBroadband
             ? 0.25
-            : ((inputProfile == InputProfile::pickup) ? 0.145 : 0.155);
-        if (frame.maxSnr < minMaxSnr || frame.strongest < refRms * minCrest) {
+            : ((inputProfile == InputProfile::pickup) ? 0.145 : (wasAnyActive ? 0.135 : 0.165));
+        const double minCleanRms = (inputProfile == InputProfile::mic && !wasAnyActive)
+            ? (baseGate * 0.92)
+            : (baseGate * 0.35);
+        (void)responseMode;
+        if (frame.maxSnr < minMaxSnr || frame.strongest < refRms * minCrest || frame.spectralRms < minCleanRms) {
+            // Let established chord strings ride out brief beating dips via missGrace_ instead of hard-wiping all 6 bars
+            if (prevActiveCount >= 2 && frame.spectralRms >= baseGate * 0.28) {
+                for (std::size_t i = 0; i < count_; ++i) {
+                    if (missGrace_[i] > 0 && smoothHz_[i] > 0.0) {
+                        --missGrace_[i];
+                        result.strings[i] = tracked(smoothHz_[i], targets_[i]);
+                    } else {
+                        hits_[i] = 0;
+                        lastHz_[i] = 0.0;
+                        stage1Hz_[i] = 0.0;
+                        smoothHz_[i] = 0.0;
+                        polyKalman_[i].reset();
+                    }
+                }
+                return;
+            }
             lostSignal();
             return;
         }
 
-        const bool wasAnyActive = hasActiveStrings();
         std::array<Voice, maxPolyStrings> voices{};
         std::size_t found = 0;
         std::array<bool, maxPolyStrings> reproduced{};
+        std::array<unsigned, maxPolyStrings> slotReqHits{};
+        slotReqHits.fill(2u);
+
         for (std::size_t i = 0; i < count_;) {
             const auto slot = order_[i];
             const auto begin = i++;
             while (i < count_ && std::abs(cents(targets_[order_[i]], targets_[slot])) < 0.001) ++i;
             const double target = targets_[slot];
-            const bool isBassStr = (target < 122.0);  // Covers 6E2 (82.4 Hz), 5A2 (110 Hz), and all Bass strings!
-            // Frequency-decoupled floor: loud mid/high strings (4D3/3G3/1E4) must NEVER starve 6E2 or 5A2!
-            const double relFloor = isBassStr
-                ? ((inputProfile == InputProfile::pickup) ? 0.0065 : 0.0075)
-                : ((inputProfile == InputProfile::pickup) ? 0.020  : 0.024);
-            const double floor = std::max(frame.strongest * relFloor, 0.000010);
+            const bool isBassStr = (target < 135.0);  // Covers 6E2 (82.4 Hz), 5A2 (110 Hz), and all Bass strings!
+            const bool alreadyLit = (hits_[slot] >= 2 && smoothHz_[slot] > 0.0);
+
+            // Schmitt-trigger hysteresis: firmer entry floor blocks idle 5A room ghosts,
+            // gentler hold floor keeps active strings alive through dual-polarization chord beating!
+            const double baseRelFloor = isBassStr
+                ? ((inputProfile == InputProfile::pickup) ? 0.0065 : (alreadyLit ? 0.0068 : 0.0115))
+                : ((inputProfile == InputProfile::pickup) ? 0.0190 : (alreadyLit ? 0.0165 : 0.0240));
+            const double absMinFloor = (inputProfile == InputProfile::mic && !alreadyLit)
+                ? std::max(0.000025, baseGate * 0.16)
+                : 0.000010;
+            const double floor = std::max(frame.strongest * baseRelFloor, absMinFloor);
 
             const Fit fit = targetFit(target, frame);
             const Partials residual = subtractShared(fit, frame, voices, found);
@@ -1424,13 +2039,14 @@ public:
                 resOdd  = std::max(resOdd,  residual[6]);
             }
 
-            // Measure phase-advance coherence across candidate partials (rejects phone-handling thumps like 02:45!)
+            // Phase-advance coherence check (with sustain hysteresis for already-lit chord strings)
             double cohWeightedSum = 0.0;
             double cohWeightTot = 0.0;
             double bestPartialCoh = 0.0;
+            const double minCohSnr = alreadyLit ? 1.95 : 2.15;
             for (std::size_t hIdx = 0; hIdx < (isBassStr ? 7u : 5u); ++hIdx) {
                 const auto* pk = fit.peaks[hIdx];
-                if (pk && pk->snr >= 2.15 && residual[hIdx] > floor * 0.55) {
+                if (pk && pk->snr >= minCohSnr && residual[hIdx] > floor * (alreadyLit ? 0.42 : 0.55)) {
                     const double w = pk->snr / std::sqrt(static_cast<double>(hIdx + 1));
                     cohWeightedSum += pk->coherence * w;
                     cohWeightTot += w;
@@ -1438,36 +2054,79 @@ public:
                 }
             }
             const double meanCoh = (cohWeightTot > 0.0) ? (cohWeightedSum / cohWeightTot) : 0.0;
-            if (bestPartialCoh < 0.48 || meanCoh < 0.44) continue;
+            const double reqBestCoh = alreadyLit ? 0.40 : 0.48;
+            const double reqMeanCoh = alreadyLit ? 0.36 : 0.44;
+            if (bestPartialCoh < reqBestCoh || meanCoh < reqMeanCoh) continue;
 
-            // In noisy rooms (high bgNoiseRatio), require genuine upper partials alongside 1f so stationary motor lines never trigger POLY!
+            // Multi-Harmonic Subspace vs. Inter-Harmonic Continuum GLRT:
+            const std::size_t maxSubHarm = isBassStr ? 7u : 5u;
+            double llrUpper = 0.0;
+            unsigned sharpUpperCnt = 0;
+            for (std::size_t hIdx = 1; hIdx < maxSubHarm; ++hIdx) {
+                const auto* pk = fit.peaks[hIdx];
+                const double resA = residual[hIdx];
+                if (!pk || resA <= 1e-9 || pk->snr < (alreadyLit ? 1.85 : 2.05)) continue;
+                const double centerHz = target * static_cast<double>(hIdx + 1);
+                const double contFloor = std::max({1e-8, floor * 0.42, frame.continuumAroundHz(centerHz, target * 0.42)});
+                const double powerRatio = (resA * resA) / (contFloor * contFloor);
+                if (powerRatio <= 1.2) continue;
+                const double qW = std::clamp(0.25 + 0.75 * pk->sharpness, 0.20, 1.0);
+                const double cW = std::clamp(0.20 + 0.80 * pk->coherence, 0.20, 1.0);
+                const double hW = 1.0 / std::pow(static_cast<double>(hIdx + 1), 0.35);
+                llrUpper += hW * qW * cW * std::log(1.0 + powerRatio);
+                if (pk->sharpness >= 0.46 && pk->coherence >= 0.46 && pk->snr >= (alreadyLit ? 2.15 : 2.38)) {
+                    ++sharpUpperCnt;
+                }
+            }
+            if (inputProfile == InputProfile::mic && isBassStr) {
+                const double pk0Sharp = fit.peaks[0] ? fit.peaks[0]->sharpness : 0.0;
+                if (!alreadyLit) {
+                    const bool singleModeCavity = (sharpUpperCnt == 0 || llrUpper < 1.10) &&
+                                                  !(snr1 >= 18.0 && pk0Sharp >= 0.80 && bestPartialCoh >= 0.86);
+                    if (singleModeCavity) continue;
+                } else if (sharpUpperCnt == 0 && llrUpper < 0.45) {
+                    if (pk0Sharp < 0.62 || snr1 < 6.5 || root < baseGate * 1.35) {
+                        continue;
+                    }
+                }
+            }
+
             const bool noisySingleLine = (frame.bgNoiseRatio >= 0.30 &&
                                           ((std::max(snrEven, snrOdd) < 2.85 && snr1 < 16.0) ||
                                            (std::min(snrEven, snrOdd) < 2.15 && snr1 < 9.5)));
+            const double reqSnr1 = alreadyLit ? 2.05 : 2.35;
             const bool validRoot = !noisySingleLine && (root >= floor) &&
-                                   (snr1 >= 2.35 || (snr1 >= 1.90 && std::max(snrEven, snrOdd) >= 2.50));
-            const double missMul = isBassStr ? 0.95 : 1.18;
-            const double missSnr = isBassStr ? 2.08 : 2.25;
+                                   (snr1 >= reqSnr1 || (snr1 >= (alreadyLit ? 1.72 : 1.90) && std::max(snrEven, snrOdd) >= (alreadyLit ? 2.20 : 2.50)));
+            const double missMul = alreadyLit ? (isBassStr ? 0.78 : 0.92) : (isBassStr ? 0.95 : 1.18);
+            const double missSnr = alreadyLit ? (isBassStr ? 1.90 : 2.02) : (isBassStr ? 2.08 : 2.25);
             const bool missingRoot = (resEven > floor * missMul && snrEven >= missSnr) &&
                                      (resOdd  > floor * missMul && snrOdd  >= missSnr);
             if (!validRoot && !missingRoot) continue;
 
             const double hz = estimateHz(fit, &residual);
             if (std::abs(cents(hz, target)) > 82.0) continue;
-            // Reject single-hop dying-tail noise jumps on an already-tracked POLY string in loud ambient noise
-            if (i - begin == 1 && hits_[slot] >= 2 && smoothHz_[slot] > 0.0 &&
+            if (i - begin == 1 && alreadyLit &&
                 frame.bgNoiseRatio >= 0.26 && std::abs(cents(hz, smoothHz_[slot])) > 10.5) {
                 continue;
             }
             if (begin > 0 && hz <= std::sqrt(target * targets_[order_[begin - 1]])) continue;
             if (i < count_ && hz > std::sqrt(target * targets_[order_[i]])) continue;
+
             bool maskedByLowerHarmonic = false;
             for (std::size_t v = 0; v < found; ++v) {
-                if (voices[v].coherence <= 0.80) continue;
+                // Keep strict harmonic masking when only 1-2 strings are plucked (so plucking 6E2 alone never lights 2B3/1E4!),
+                // but once an upper string is already actively lit inside a >=4-string strummed chord, allow it to sustain
+                // as long as its own independent upper partials (2f/3f) remain above floor!
+                const bool inActiveChord = (alreadyLit && prevActiveCount >= 4);
+                if (!inActiveChord && voices[v].coherence <= 0.80) continue;
                 const double ratio = std::round(hz / voices[v].hz);
                 if (ratio >= 2 && std::abs(cents(hz, voices[v].hz * ratio)) < 20.0) {
-                    const bool extraEvidence = root > frame.strongest * 0.12 &&
-                        residual[1] > frame.strongest * 0.075 && residual[2] > frame.strongest * 0.065;
+                    const bool extraEvidence = inActiveChord
+                        ? ((root > floor * 0.95 || residual[1] > floor * 1.10) &&
+                           (residual[1] > floor * 0.95 || residual[2] > floor * 0.85))
+                        : (root > frame.strongest * 0.12 &&
+                           residual[1] > frame.strongest * 0.075 &&
+                           residual[2] > frame.strongest * 0.065);
                     if (!extraEvidence) {
                         maskedByLowerHarmonic = true;
                         break;
@@ -1477,7 +2136,6 @@ public:
             if (maskedByLowerHarmonic) continue;
 
             const double voiceCoh = std::max({coverage(hz, frame), coverage(fit.hz, frame), coverage(target, frame)});
-            // Reject broadband handling bumps / cable rustle where background occupancy is high and harmonic coherence is poor
             if (frame.bgNoiseRatio >= 0.34 && std::max(snrEven, snrOdd) < 2.45 && snr1 < 7.5) continue;
             if (frame.bgNoiseRatio >= 0.40 && voiceCoh < 0.13 && snr1 < 5.5) continue;
 
@@ -1486,31 +2144,59 @@ public:
             const unsigned reqHits = ((frame.bgNoiseRatio >= 0.40 && voiceCoh < 0.24) || (!wasAnyActive && lastVoiceMeanCoh < 0.60))
                 ? 3u
                 : 2u;
-            // Critically-damped 2-pole continuous smoothing (no threshold jumps!)
-            const double poleAlpha = (responseMode == ResponseMode::fast)
-                ? 0.62
-                : ((responseMode == ResponseMode::stable)
-                    ? (inputProfile == InputProfile::mic ? 0.16 : 0.20)
-                    : (inputProfile == InputProfile::mic ? 0.28 : 0.36));
             for (std::size_t j = begin; j < i; ++j) {
                 const std::size_t index = order_[j];
                 reproduced[index] = true;
+                slotReqHits[index] = reqHits;
                 lastHz_[index] = hz;
-                if (hits_[index] < 6) ++hits_[index];
-                missGrace_[index] = (hits_[index] >= reqHits) ? (isBassStr ? 3u : 2u) : 0u;
-                if (smoothHz_[index] <= 0.0 || stage1Hz_[index] <= 0.0) {
-                    stage1Hz_[index] = hz;
-                    smoothHz_[index] = hz;
-                } else {
-                    stage1Hz_[index] += (hz - stage1Hz_[index]) * poleAlpha;
-                    smoothHz_[index] += (stage1Hz_[index] - smoothHz_[index]) * poleAlpha;
-                }
-                if (hits_[index] < reqHits) continue;
-                if (i - begin == 1) result.strings[index] = tracked(smoothHz_[index], targets_[index]);
-                else result.strings[index].detection = Detection::ambiguous;
             }
         }
-        // Extra handling-thump guard: an isolated 1-string brief bump from complete silence with poor coverage is suppressed
+
+        // If transitioning from complete idle (!wasAnyActive) with ONLY 1 isolated string detected on MIC,
+        // require 3 consecutive hits (~71 ms) to prevent momentary room/body ghosts (like 5A at 1:04),
+        // while multi-string strums (found >= 2) light up immediately at 2 hits!
+        if (!wasAnyActive && found == 1 && inputProfile == InputProfile::mic) {
+            slotReqHits[voices[0].slot] = std::max(slotReqHits[voices[0].slot], 3u);
+        }
+
+        const double polyFcMin = (inputProfile == InputProfile::pickup) ? 0.34 : 0.20;
+
+        for (std::size_t v = 0; v < found; ++v) {
+            const std::size_t slot = voices[v].slot;
+            const double hz = voices[v].hz;
+            const double voiceAmp = std::max(1e-7, voices[v].root);
+            const double snr1 = voices[v].fit.peaks[0] ? voices[v].fit.peaks[0]->snr : 2.5;
+            const double voiceQual = std::clamp(0.35 * voices[v].coherence + 0.65 * std::clamp((snr1 - 1.8) / 8.0, 0.15, 1.0), 0.15, 1.0);
+            const bool isBassStr = (targets_[slot] < 122.0);
+            const unsigned reqHits = slotReqHits[slot];
+
+            std::size_t dupCnt = 0;
+            for (std::size_t k = 0; k < count_; ++k) {
+                if (std::abs(cents(targets_[k], targets_[slot])) < 0.001) ++dupCnt;
+            }
+            for (std::size_t k = 0; k < count_; ++k) {
+                if (std::abs(cents(targets_[k], targets_[slot])) >= 0.001) continue;
+                if (hits_[k] < 8) ++hits_[k];
+                missGrace_[k] = (hits_[k] >= 3)
+                    ? (isBassStr ? 7u : 6u)
+                    : ((hits_[k] >= reqHits) ? (isBassStr ? 4u : 3u) : 0u);
+                const double rawLaneCents = cents(hz, targets_[k]);
+                if (smoothHz_[k] <= 0.0 || !polyKalman_[k].initialized) {
+                    polyKalman_[k].seed(rawLaneCents, voiceAmp, 2.2);
+                    stage1Hz_[k] = hz;
+                    smoothHz_[k] = hz;
+                } else {
+                    const double filtCents = polyKalman_[k].step(rawLaneCents, voiceAmp, voiceQual, 0.0238,
+                                                                 inputProfile, polyFcMin, 0.12);
+                    smoothHz_[k] = targets_[k] * std::exp2(filtCents / 1200.0);
+                    stage1Hz_[k] = smoothHz_[k];
+                }
+                if (hits_[k] < reqHits) continue;
+                if (dupCnt == 1) result.strings[k] = tracked(smoothHz_[k], targets_[k]);
+                else result.strings[k].detection = Detection::ambiguous;
+            }
+        }
+
         if (!wasAnyActive && found == 1 && frame.bgNoiseRatio >= 0.30 && voices[0].coherence < 0.18) {
             const std::size_t sIdx = voices[0].slot;
             if (hits_[sIdx] < 3) {
@@ -1526,7 +2212,9 @@ public:
                 } else {
                     hits_[i] = 0;
                     lastHz_[i] = 0.0;
+                    stage1Hz_[i] = 0.0;
                     smoothHz_[i] = 0.0;
+                    polyKalman_[i].reset();
                 }
             }
         }
@@ -1543,6 +2231,7 @@ private:
         std::array<double, maxPolyStrings> nextLastHz{};
         std::array<double, maxPolyStrings> nextStage1Hz{};
         std::array<double, maxPolyStrings> nextSmoothHz{};
+        std::array<KalmanOneEuroTracker, maxPolyStrings> nextKalman{};
         std::array<Profile, maxPolyStrings> nextProfiles{};
 
         if (preserveUnchanged && nextCount == count_) {
@@ -1554,6 +2243,7 @@ private:
                     nextLastHz[i] = lastHz_[i];
                     nextStage1Hz[i] = stage1Hz_[i];
                     nextSmoothHz[i] = smoothHz_[i];
+                    nextKalman[i] = polyKalman_[i];
                     nextProfiles[i] = profiles_[i];
                 }
             }
@@ -1572,6 +2262,7 @@ private:
         lastHz_ = nextLastHz;
         stage1Hz_ = nextStage1Hz;
         smoothHz_ = nextSmoothHz;
+        polyKalman_ = nextKalman;
         profiles_ = nextProfiles;
     }
 
@@ -1619,131 +2310,294 @@ private:
     std::array<double, maxPolyStrings> lastHz_{};
     std::array<double, maxPolyStrings> stage1Hz_{};
     std::array<double, maxPolyStrings> smoothHz_{};
+    std::array<KalmanOneEuroTracker, maxPolyStrings> polyKalman_{};
     std::array<Profile, maxPolyStrings> profiles_{};
 };
 
 // ============================================================================
-// Clean-Room 4-Track Heterodyne Lock-In Amplifier (1f, 2f, 3f, 4f)
-// Demodulates incoming decimated PCM directly against absolute-sample-clock
-// reference oscillators exp(-j * 2*pi * m * f_target * t), followed by an exact
-// 1-period sliding comb null filter (zeros all other harmonics k != m) and a
-// causal 2-pole complex low-pass (+-72 cents passband) + sub-hop phase unwrapper.
+// Clean-Room 6-Track Carrier-Tracking Quadrature PLL & Strobe Demodulator (1f..6f)
+// Mixes incoming decimated PCM against a continuous instantaneous-fundamental NCO
+// exp(-j * 2*pi * m * f_NCO(t) * t) with group-delay-matched frequency cancellation,
+// 1-period sliding comb nulling, 2-pole narrowband IQ filtering, and Tretter/Kay
+// |Z|^2-weighted unwrapped-phase regression. Keeps harmonics centered at 0 Hz
+// baseband across multi-semitone peg turns, vocal glides, and single-partial tails!
 // ============================================================================
 class LockInStrobeBank {
 public:
-    static constexpr std::size_t kMaxComb = 512;
-    static constexpr std::size_t kSubStep = 30;  // 2.5 ms @ 12 kHz -> 400 Hz sub-rate (zero 60fps strobe aliasing)
+    static constexpr std::size_t kTrackHarmonics = 6;
+    static constexpr std::size_t kMaxComb = 1024;      // Power of 2 for wrap-free comb resizing
+    static constexpr std::size_t kCombMask = kMaxComb - 1;
+    static constexpr std::size_t kSubStep = 30;        // 2.5 ms @ 12 kHz -> 400 Hz sub-rate
+    static constexpr std::size_t kRegCap  = 72;        // 180 ms unwrapped-phase CRLB regression horizon
 
     void reset() noexcept {
-        targetF0_ = 0.0;
+        ncoF0_ = 0.0;
+        displayTargetF0_ = 0.0;
         lastProcessedEnd_ = 0;
+        sampleCounter_ = 0;
         samplesOnTarget_ = 0;
         combLen_ = 64;
-        combHead_ = 0;
         subCounter_ = 0;
-        for (std::size_t m = 0; m < harmonicCount; ++m) {
+        sumF0_ = 0.0;
+        surgeDetected_ = false;
+        for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
             sumRe_[m] = sumIm_[m] = 0.0;
             w1Re_[m] = w1Im_[m] = w2Re_[m] = w2Im_[m] = 0.0;
+            f1Nco_[m] = f2Nco_[m] = 0.0;
+            effNcoPhaseAcc_[m] = 0.0;
             prevPsi_[m] = 0.0;
+            unwrappedPsi_[m] = 0.0;
             hasPrevPsi_[m] = false;
-            omega1_[m] = omega2_[m] = 0.0;
-            coh_[m] = 0.0;
-            confidence_[m] = 0.0;
-            mag_[m] = 0.0;
+            regHead_[m] = 0;
+            regCount_[m] = 0;
+            instHz_[m] = trackHz_[m] = 0.0;
+            coh_[m] = cnr_[m] = confidence_[m] = 0.0;
+            mag_[m] = cleanMag_[m] = spurRatio_[m] = crestMag_[m] = peakTrackMag_[m] = minDecayMag_[m] = 0.0;
             cents_[m] = 0.0;
+            strobePhase_[m] = 0.0;
         }
     }
 
-    bool isLockedTo(double targetF0) const noexcept {
-        return targetF0_ > 0.0 && targetF0 > 0.0 && std::abs(cents(targetF0, targetF0_)) <= 6.0;
+    bool isActive() const noexcept {
+        return ncoF0_ > 0.0 && samplesOnTarget_ >= combLen_;
+    }
+
+    double carrierF0() const noexcept { return ncoF0_; }
+
+    bool isNearFundamental(double f0, double tolCents = 88.0) const noexcept {
+        return ncoF0_ > 0.0 && f0 > 0.0 && std::abs(cents(f0, ncoF0_)) <= tolCents;
     }
 
     double maxConfidence() const noexcept {
-        double best = 0.0;
-        for (double c : confidence_) best = std::max(best, c);
+        double bestCore = 0.0;
+        const std::size_t coreLim = std::min<std::size_t>(5, kTrackHarmonics);
+        for (std::size_t m = 0; m < coreLim; ++m) {
+            bestCore = std::max(bestCore, confidence_[m]);
+        }
+        if (ncoF0_ >= 55.0 && bestCore < 0.36) {
+            return bestCore;
+        }
+        double best = bestCore;
+        for (std::size_t m = coreLim; m < kTrackHarmonics; ++m) {
+            best = std::max(best, confidence_[m]);
+        }
         return best;
     }
 
-    double trackConfidence(std::size_t idx) const noexcept { return confidence_[idx]; }
-    double trackCents(std::size_t idx) const noexcept { return cents_[idx]; }
-    double trackPhaseRad(std::size_t idx) const noexcept { return strobePhase_[idx]; }
-    double trackMagnitude(std::size_t idx) const noexcept { return mag_[idx]; }
+    double compositeCarrierRms() const noexcept {
+        double sumSq = 0.0;
+        for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
+            if (confidence_[m] >= 0.25) {
+                sumSq += 0.5 * cleanMag_[m] * cleanMag_[m];
+            }
+        }
+        return std::sqrt(sumSq);
+    }
 
-    void stepHop(double targetF0,
+    bool hasPartialSurge() const noexcept { return surgeDetected_; }
+
+    double trackConfidence(std::size_t idx) const noexcept { return (idx < kTrackHarmonics) ? confidence_[idx] : 0.0; }
+    double trackHz(std::size_t idx) const noexcept { return (idx < kTrackHarmonics) ? trackHz_[idx] : 0.0; }
+    double trackCnr(std::size_t idx) const noexcept { return (idx < kTrackHarmonics) ? cnr_[idx] : 0.0; }
+    double trackCents(std::size_t idx) const noexcept { return (idx < kTrackHarmonics) ? cents_[idx] : 0.0; }
+    double trackCentsRelativeTo(std::size_t idx, double refTargetF0) const noexcept {
+        if (idx >= kTrackHarmonics || trackHz_[idx] <= 0.0 || refTargetF0 <= 0.0) return 0.0;
+        return cents(trackHz_[idx], refTargetF0 * static_cast<double>(idx + 1));
+    }
+    double trackPhaseRad(std::size_t idx) const noexcept { return (idx < kTrackHarmonics) ? strobePhase_[idx] : 0.0; }
+    double trackMagnitude(std::size_t idx) const noexcept { return (idx < kTrackHarmonics) ? mag_[idx] : 0.0; }
+    bool trackAtCrest(std::size_t idx) const noexcept {
+        return idx < kTrackHarmonics && crestMag_[idx] > 1e-9 && mag_[idx] >= crestMag_[idx] * 0.78;
+    }
+
+    void setDisplayTarget(double refTargetF0) noexcept {
+        if (refTargetF0 > 0.0 && (displayTargetF0_ <= 0.0 || std::abs(cents(refTargetF0, displayTargetF0_)) > 6.0)) {
+            displayTargetF0_ = refTargetF0;
+        }
+        if (displayTargetF0_ > 0.0) {
+            for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
+                if (trackHz_[m] > 0.0) {
+                    cents_[m] = cents(trackHz_[m], displayTargetF0_ * static_cast<double>(m + 1));
+                }
+            }
+        }
+    }
+
+    void stepHop(double seedOrGuideF0,
+                 double displayTargetF0,
                  const std::array<float, ringSize>& ring,
                  std::uint64_t end,
                  std::size_t hop,
                  double rate,
-                 ResponseMode resp,
                  InputProfile profile,
-                 double baseGate) noexcept {
-        if (targetF0 <= 0.0 || rate <= 1000.0 || end == 0) return;
+                 double baseGate,
+                 const PeakFrame* peaks,
+                 double alphaB,
+                 bool forceReseed) noexcept {
+        isMic_ = (profile == InputProfile::mic);
+        const double initF0 = (seedOrGuideF0 > 0.0) ? seedOrGuideF0 : displayTargetF0;
+        if ((ncoF0_ <= 0.0 && initF0 <= 0.0) || rate <= 1000.0 || end == 0) return;
 
-        const bool sameTarget = isLockedTo(targetF0);
+        const bool needReseed = forceReseed || (ncoF0_ <= 0.0) ||
+                                (seedOrGuideF0 > 0.0 && std::abs(cents(seedOrGuideF0, ncoF0_)) > 96.0);
         std::uint64_t startSample = (end > hop) ? (end - hop) : 0;
 
-        if (!sameTarget) {
-            targetF0_ = targetF0;
-            combLen_ = static_cast<std::size_t>(std::clamp<long>(std::lround(rate / targetF0_), 6, static_cast<long>(kMaxComb)));
-            combHead_ = 0;
+        if (needReseed) {
+            ncoF0_ = (displayTargetF0 > 0.0 && initF0 > 0.0 && std::abs(cents(initF0, displayTargetF0)) <= 24.0)
+                ? displayTargetF0
+                : initF0;
+            displayTargetF0_ = (displayTargetF0 > 0.0) ? displayTargetF0 : initF0;
+            combLen_ = static_cast<std::size_t>(std::clamp<long>(std::lround(rate / ncoF0_), 6, static_cast<long>(kMaxComb - 2)));
+            sampleCounter_ = 0;
             samplesOnTarget_ = 0;
             subCounter_ = 0;
-            for (std::size_t m = 0; m < harmonicCount; ++m) {
+            combRingF0_.fill(0.0f);
+            sumF0_ = 0.0;
+            surgeDetected_ = false;
+            for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
+                const double fm = ncoF0_ * static_cast<double>(m + 1);
                 combRingRe_[m].fill(0.0f);
                 combRingIm_[m].fill(0.0f);
                 sumRe_[m] = sumIm_[m] = 0.0;
                 w1Re_[m] = w1Im_[m] = w2Re_[m] = w2Im_[m] = 0.0;
+                f1Nco_[m] = f2Nco_[m] = fm;
+                effNcoPhaseAcc_[m] = 0.0;
                 prevPsi_[m] = 0.0;
+                unwrappedPsi_[m] = 0.0;
                 hasPrevPsi_[m] = false;
-                omega1_[m] = omega2_[m] = 0.0;
-                coh_[m] = 0.0;
-                confidence_[m] = 0.0;
-                mag_[m] = 0.0;
+                regHead_[m] = 0;
+                regCount_[m] = 0;
+                instHz_[m] = trackHz_[m] = fm;
+                coh_[m] = cnr_[m] = confidence_[m] = 0.0;
+                mag_[m] = cleanMag_[m] = spurRatio_[m] = crestMag_[m] = peakTrackMag_[m] = minDecayMag_[m] = 0.0;
                 cents_[m] = 0.0;
+                strobePhase_[m] = 0.0;
             }
-            // Pre-warm across ~80 ms of the already-buffered note in ring_ so lock-in has 0 ms cold-start lag!
-            const std::uint64_t preWarm = std::min<std::uint64_t>(end, std::max<std::size_t>(hop, std::min<std::size_t>(960, combLen_ * 3)));
+            const std::uint64_t preWarm = std::min<std::uint64_t>(end, std::max<std::size_t>(hop, std::min<std::size_t>(2208, combLen_ * 3)));
             startSample = end - preWarm;
         } else {
-            targetF0_ = targetF0;
+            if (displayTargetF0 > 0.0 && (displayTargetF0_ <= 0.0 || std::abs(cents(displayTargetF0, displayTargetF0_)) > 6.0)) {
+                displayTargetF0_ = displayTargetF0;
+            }
+            if (lastProcessedEnd_ == end) {
+                setDisplayTarget(displayTargetF0_);
+                return;
+            }
             if (lastProcessedEnd_ > 0 && end > lastProcessedEnd_ && (end - lastProcessedEnd_) <= hop * 4) {
                 startSample = lastProcessedEnd_;
+            }
+            // Smoothly resize 1-period comb null filter without resetting IQ lowpass or unwrapped phase history!
+            const std::size_t desiredComb = static_cast<std::size_t>(
+                std::clamp<long>(std::lround(rate / ncoF0_), 6, static_cast<long>(kMaxComb - 2)));
+            if (desiredComb != combLen_ && sampleCounter_ >= desiredComb) {
+                sumF0_ = 0.0;
+                for (std::size_t k = 1; k <= desiredComb; ++k) {
+                    sumF0_ += static_cast<double>(combRingF0_[(sampleCounter_ - k) & kCombMask]);
+                }
+                for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
+                    double sRe = 0.0, sIm = 0.0;
+                    for (std::size_t k = 1; k <= desiredComb; ++k) {
+                        const std::size_t idx = (sampleCounter_ - k) & kCombMask;
+                        sRe += static_cast<double>(combRingRe_[m][idx]);
+                        sIm += static_cast<double>(combRingIm_[m][idx]);
+                    }
+                    sumRe_[m] = sRe;
+                    sumIm_[m] = sIm;
+                }
+                combLen_ = desiredComb;
             }
         }
         lastProcessedEnd_ = end;
 
-        (void)profile;
-        const double tauOmega = (resp == ResponseMode::fast) ? 0.022 : (resp == ResponseMode::stable ? 0.045 : 0.032);
         const double dtSub = static_cast<double>(kSubStep) / rate;
-        const double alphaOmega = 1.0 - std::exp(-dtSub / tauOmega);
         const double invComb = 1.0 / static_cast<double>(combLen_);
+        const double dispF0 = (displayTargetF0_ > 0.0) ? displayTargetF0_ : ncoF0_;
 
-        std::array<double, harmonicCount> phaseInc{};
-        std::array<double, harmonicCount> alphaIq{};
-        std::array<bool, harmonicCount> activeBand{};
-        for (std::size_t m = 0; m < harmonicCount; ++m) {
-            const double fm = targetF0_ * static_cast<double>(m + 1);
-            activeBand[m] = (fm < rate * 0.45);
+        std::array<double, kTrackHarmonics> phaseInc{};
+        std::array<double, kTrackHarmonics> targetPhaseInc{};
+        std::array<double, kTrackHarmonics> alphaIq{};
+        std::array<double, kTrackHarmonics> bandFcHz{};
+        std::array<bool, kTrackHarmonics> activeBand{};
+        for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
+            const double k = static_cast<double>(m + 1);
+            const double fm = ncoF0_ * k;
+            const double minPllHz = (profile == InputProfile::mic && ncoF0_ < 45.0) ? 54.0 : 14.0;
+            activeBand[m] = (fm < rate * 0.45 && fm >= minPllHz);
             phaseInc[m] = tau * fm / rate;
-            // +-74 cent single-track lock-in passband around m * targetF0
-            const double fcIq = std::clamp(0.044 * fm, 2.8, 22.0);
+            targetPhaseInc[m] = tau * (dispF0 * k) / rate;
+            // Because ncoF0_ tracks the live carrier directly at 0 Hz baseband, we keep a tight, high-SNR IQ bandwidth!
+            const double trackOffsetC = (trackHz_[m] > 0.0) ? std::abs(cents(trackHz_[m], fm)) : 0.0;
+            const double maxSafeFc = (ncoF0_ < 68.0)
+                ? std::min(16.0, ncoF0_ * 0.21)
+                : std::min(42.0, ncoF0_ * 0.34);
+            const double fcNarrow = std::clamp(0.022 * fm, std::min(3.4, ncoF0_ * 0.10), std::min(9.8, maxSafeFc));
+            const double fcWide   = std::clamp(0.046 * fm, std::min(3.0, ncoF0_ * 0.09), maxSafeFc);
+            // Smooth C^0 bandwidth interpolation (never toggles near the +-10c NCO deadzone -> zero IIR pole chatter!)
+            const double lockBlend = (samplesOnTarget_ > combLen_ * 3)
+                ? (std::clamp((coh_[m] - 0.52) / 0.20, 0.0, 1.0) * (1.0 - std::clamp((trackOffsetC - 14.5) / 18.0, 0.0, 1.0)))
+                : 0.0;
+            const double fcIq = fcWide + lockBlend * (fcNarrow - fcWide);
+            bandFcHz[m] = fcIq;
             alphaIq[m] = 1.0 - std::exp(-tau * fcIq / rate);
         }
 
-        // Initialize or keep continuous sample-clock oscillator phase
+        // Precompute complex rotation phasors per harmonic track (re-anchored every 64 samples to <1e-15 drift)
+        std::array<double, kTrackHarmonics> rotCos{};
+        std::array<double, kTrackHarmonics> rotSin{};
+        std::array<double, kTrackHarmonics> oscCos{};
+        std::array<double, kTrackHarmonics> oscSin{};
+        for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
+            if (!activeBand[m]) continue;
+            rotCos[m] = std::cos(phaseInc[m]);
+            rotSin[m] = std::sin(phaseInc[m]);
+            oscCos[m] = std::cos(oscPhase_[m]);
+            oscSin[m] = std::sin(oscPhase_[m]);
+        }
+        if (end > startSample) {
+            const double spanSamples = static_cast<double>(end - startSample);
+            for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
+                if (!activeBand[m]) continue;
+                targetOscPhase_[m] = std::fmod(targetOscPhase_[m] + targetPhaseInc[m] * spanSamples, tau);
+                if (targetOscPhase_[m] < 0.0) targetOscPhase_[m] += tau;
+            }
+        }
+
+        std::size_t reanchorTick = 0;
         for (std::uint64_t s = startSample; s < end; ++s) {
             const double x = static_cast<double>(ring[s & (ringSize - 1)]);
-            for (std::size_t m = 0; m < harmonicCount; ++m) {
+            const std::size_t writeIdx = static_cast<std::size_t>(sampleCounter_ & kCombMask);
+            const std::size_t oldIdx = static_cast<std::size_t>((sampleCounter_ - combLen_) & kCombMask);
+
+            const double oldF0 = static_cast<double>(combRingF0_[oldIdx]);
+            combRingF0_[writeIdx] = static_cast<float>(ncoF0_);
+            sumF0_ += ncoF0_ - oldF0;
+            const double uF0 = (samplesOnTarget_ + 1 >= combLen_) ? (sumF0_ * invComb) : ncoF0_;
+
+            const bool reanchorNow = ((++reanchorTick & 63u) == 0u);
+            for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
                 if (!activeBand[m]) continue;
                 oscPhase_[m] += phaseInc[m];
                 if (oscPhase_[m] >= tau) oscPhase_[m] -= tau;
-                const double zRe =  x * std::cos(oscPhase_[m]);
-                const double zIm = -x * std::sin(oscPhase_[m]);
 
-                const double oldRe = static_cast<double>(combRingRe_[m][combHead_]);
-                const double oldIm = static_cast<double>(combRingIm_[m][combHead_]);
-                combRingRe_[m][combHead_] = static_cast<float>(zRe);
-                combRingIm_[m][combHead_] = static_cast<float>(zIm);
+                double cVal = 0.0;
+                double sVal = 0.0;
+                if (reanchorNow) {
+                    cVal = std::cos(oscPhase_[m]);
+                    sVal = std::sin(oscPhase_[m]);
+                } else {
+                    cVal = oscCos[m] * rotCos[m] - oscSin[m] * rotSin[m];
+                    sVal = oscSin[m] * rotCos[m] + oscCos[m] * rotSin[m];
+                }
+                oscCos[m] = cVal;
+                oscSin[m] = sVal;
+
+                const double zRe =  x * cVal;
+                const double zIm = -x * sVal;
+
+                const double oldRe = static_cast<double>(combRingRe_[m][oldIdx]);
+                const double oldIm = static_cast<double>(combRingIm_[m][oldIdx]);
+                combRingRe_[m][writeIdx] = static_cast<float>(zRe);
+                combRingIm_[m][writeIdx] = static_cast<float>(zIm);
                 sumRe_[m] += zRe - oldRe;
                 sumIm_[m] += zIm - oldIm;
 
@@ -1753,93 +2607,322 @@ public:
                 w1Im_[m] += alphaIq[m] * (uIm - w1Im_[m]);
                 w2Re_[m] += alphaIq[m] * (w1Re_[m] - w2Re_[m]);
                 w2Im_[m] += alphaIq[m] * (w1Im_[m] - w2Im_[m]);
+
+                // Identical cascade on NCO frequency cancels NCO slewing group delay identically!
+                const double uFm = uF0 * static_cast<double>(m + 1);
+                f1Nco_[m] += alphaIq[m] * (uFm - f1Nco_[m]);
+                f2Nco_[m] += alphaIq[m] * (f1Nco_[m] - f2Nco_[m]);
             }
-            if (++combHead_ >= combLen_) combHead_ = 0;
+            ++sampleCounter_;
             ++samplesOnTarget_;
 
             if (++subCounter_ >= kSubStep) {
                 subCounter_ = 0;
                 if (samplesOnTarget_ < combLen_) continue;
-                for (std::size_t m = 0; m < harmonicCount; ++m) {
+                for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
                     if (!activeBand[m]) {
                         confidence_[m] = 0.0;
                         continue;
                     }
+                    effNcoPhaseAcc_[m] += tau * f2Nco_[m] * dtSub;
                     const double mag = 2.0 * std::hypot(w2Re_[m], w2Im_[m]);
-                    mag_[m] = 0.82 * mag_[m] + 0.18 * mag;
+                    mag_[m] = (mag_[m] <= 0.0) ? mag : (0.80 * mag_[m] + 0.20 * mag);
+                    crestMag_[m] = (mag_[m] >= crestMag_[m]) ? mag_[m] : (crestMag_[m] * 0.99886);
+                    if (mag_[m] >= peakTrackMag_[m]) {
+                        peakTrackMag_[m] = mag_[m];
+                        minDecayMag_[m] = mag_[m];
+                    } else {
+                        minDecayMag_[m] = (minDecayMag_[m] > 0.0) ? std::min(minDecayMag_[m], mag_[m]) : mag_[m];
+                    }
+
                     const double psi = std::atan2(w2Im_[m], w2Re_[m]);
                     if (!hasPrevPsi_[m]) {
                         prevPsi_[m] = psi;
+                        unwrappedPsi_[m] = psi;
                         hasPrevPsi_[m] = true;
-                        continue;
+                        instHz_[m] = f2Nco_[m];
+                    } else {
+                        const double dPsi = std::remainder(psi - prevPsi_[m], tau);
+                        prevPsi_[m] = psi;
+                        unwrappedPsi_[m] += dPsi;
+                        const double instF = f2Nco_[m] + (dPsi / dtSub) / tau;
+                        instHz_[m] = 0.84 * instHz_[m] + 0.16 * instF;
                     }
-                    const double dPsi = std::remainder(psi - prevPsi_[m], tau);
-                    prevPsi_[m] = psi;
+                    const std::size_t slot = regHead_[m];
+                    psiRing_[m][slot] = effNcoPhaseAcc_[m] + unwrappedPsi_[m];
+                    weightRing_[m][slot] = std::max(1e-14, mag * mag);
+                    regHead_[m] = (slot + 1) % kRegCap;
+                    if (regCount_[m] < kRegCap) ++regCount_[m];
 
-                    const double instOmega = dPsi / dtSub;
-                    omega1_[m] += alphaOmega * (instOmega - omega1_[m]);
-                    omega2_[m] = omega1_[m];
+                    // Zero-drift optical strobe phase relative to displayTargetF0_
+                    const double totalMod = std::remainder(oscPhase_[m] + psi, tau);
+                    strobePhase_[m] = std::remainder(totalMod - targetOscPhase_[m], tau);
+                }
+            }
+        }
 
-                    const double phaseResidual = std::clamp(dPsi - omega2_[m] * dtSub, -3.14159265, 3.14159265);
-                    coh_[m] = 0.90 * coh_[m] + 0.10 * std::cos(phaseResidual);
+        // Fit |Z|^2-weighted unwrapped-phase linear regression (Tretter 1985 / Kay 1989 CRLB O(1/L^3) variance!)
+        surgeDetected_ = false;
+        double domMag = 0.0;
+        bool domSurged = false;
+        for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
+            if (!activeBand[m] || regCount_[m] < 4) {
+                confidence_[m] = 0.0;
+                continue;
+            }
+            const double k = static_cast<double>(m + 1);
+            const double fmAnchor = ncoF0_ * k;
+            const double omegaAnchor = tau * fmAnchor;
 
-                    const double ampGate = std::clamp((mag_[m] - baseGate * 0.14) / std::max(1e-7, baseGate * 0.36), 0.0, 1.0);
-                    const double cohConf = std::clamp((coh_[m] - 0.36) / 0.46, 0.0, 1.0);
-                    confidence_[m] = ampGate * cohConf;
+            double dOmegaFull = 0.0;
+            double rmsResidFull = 1.0;
+            const bool okFull = fitWeightedPhaseSlope(m, regCount_[m], dtSub, 0.978, omegaAnchor, dOmegaFull, rmsResidFull);
 
-                    const double fm = targetF0_ * static_cast<double>(m + 1);
-                    const double df = omega2_[m] / tau;
-                    const double ratio = std::clamp(1.0 + df / std::max(1.0, fm), 0.90, 1.10);
-                    cents_[m] = 1200.0 * std::log2(ratio);
+            // Short 35 ms window (14 sub-steps) detects active peg-turn & vocal glide slewing with near-zero latency
+            double dOmegaShort = dOmegaFull;
+            double rmsResidShort = rmsResidFull;
+            const std::size_t shortLen = std::min<std::size_t>(regCount_[m], 14);
+            if (regCount_[m] >= 16) {
+                fitWeightedPhaseSlope(m, shortLen, dtSub, 0.952, omegaAnchor, dOmegaShort, rmsResidShort);
+            }
 
-                    // Advance continuous demodulated strobe phase smoothly
-                    strobePhase_[m] = std::remainder(strobePhase_[m] + omega2_[m] * dtSub, tau);
+            double chosenHz = okFull ? (fmAnchor + dOmegaFull / tau) : instHz_[m];
+            const bool healthyForSlew = (mag_[m] >= crestMag_[m] * 0.68) &&
+                                        (mag_[m] >= baseGate * 0.14);
+            if (regCount_[m] >= 16 && healthyForSlew) {
+                const double diffCents = 1200.0 * std::abs(dOmegaShort - dOmegaFull) / (tau * std::max(1.0, fmAnchor) * 0.693147);
+                if (diffCents > 1.35 && rmsResidShort <= rmsResidFull * 0.86 && rmsResidShort < 0.38) {
+                    const double slewBlend = std::clamp((diffCents - 1.35) / 3.2, 0.0, 1.0);
+                    const double shortHz = fmAnchor + dOmegaShort / tau;
+                    chosenHz = (1.0 - slewBlend) * chosenHz + slewBlend * shortHz;
+                }
+            }
+            trackHz_[m] = std::clamp(chosenHz, fmAnchor * 0.88, fmAnchor * 1.12);
+
+            const double effResid = std::min(rmsResidFull, rmsResidShort * 1.12);
+            const double linCoh = std::exp(-effResid * effResid * 1.40);
+            coh_[m] = (coh_[m] <= 0.0) ? linCoh : (0.70 * coh_[m] + 0.30 * linCoh);
+
+            const double localNoise = peaks ? peaks->rawFloorNearHz(trackHz_[m]) : (baseGate * 0.06);
+            const double passbandHalfHz = std::max(4.4, bandFcHz[m] * 1.85);
+            const double inBandFloor = peaks
+                ? std::max(peaks->maxFloorInBand(fmAnchor - passbandHalfHz, fmAnchor + passbandHalfHz),
+                           peaks->maxFloorInBand(trackHz_[m] - passbandHalfHz * 0.85, trackHz_[m] + passbandHalfHz * 0.85))
+                : localNoise;
+            const bool hasInBandSpur = (inBandFloor > localNoise * 1.88 && inBandFloor > baseGate * 0.030);
+            const double spurSub = hasInBandSpur ? (inBandFloor * 1.62) : 0.0;
+            cleanMag_[m] = std::max(0.0, mag_[m] - spurSub);
+            spurRatio_[m] = hasInBandSpur ? (inBandFloor / std::max(1e-8, cleanMag_[m])) : 0.0;
+            const double effNoiseRef = std::max(1e-8, hasInBandSpur ? std::max(localNoise, inBandFloor * 0.92) : localNoise);
+            cnr_[m] = cleanMag_[m] / effNoiseRef;
+            const double cnrGate = std::clamp((cnr_[m] - 1.75) / 1.85, 0.0, 1.0);
+            const double pllGateRef = isMic_ ? std::min(baseGate, 0.000505) : baseGate;
+            const double absGate = std::clamp((cleanMag_[m] - pllGateRef * 0.060) / std::max(1e-7, pllGateRef * 0.18), 0.0, 1.0);
+            const double cohConf = std::clamp((coh_[m] - 0.34) / 0.46, 0.0, 1.0);
+            confidence_[m] = absGate * cnrGate * cohConf;
+
+            if (m >= 1 && confidence_[m] >= 0.40 && mag_[m] > domMag) {
+                domMag = mag_[m];
+                domSurged = (minDecayMag_[m] > 0.0 && peakTrackMag_[m] > minDecayMag_[m] * 1.40 &&
+                             mag_[m] > minDecayMag_[m] * 1.85 + baseGate * 0.16);
+            }
+
+            cents_[m] = cents(trackHz_[m], dispF0 * k);
+        }
+        surgeDetected_ = domSurged;
+
+        // Closed-loop NCO carrier update with +-10c crystal-reference deadzone:
+        // Stationary inside +-10c (zero NCO feedback jitter on near-tuned notes!), smoothly slewing across
+        // arbitrary semitones whenever detuned >10c, turning a tuning peg, or tracking vocal glides!
+        if (samplesOnTarget_ >= combLen_ * 4) {
+            double pllF0 = 0.0, pllConf = 0.0;
+            int activeCnt = 0;
+            if (estimateFundamentalHz(alphaB, pllF0, pllConf, activeCnt) && pllConf >= 0.46) {
+                const double rawErrC = cents(pllF0, ncoF0_);
+                if (std::abs(rawErrC) > 10.0) {
+                    const double excessC = (rawErrC > 0.0) ? (rawErrC - 10.0) : (rawErrC + 10.0);
+                    const double stepC = std::clamp(excessC, -38.0, 38.0);
+                    const double gain = std::clamp(0.50 + 0.42 * pllConf, 0.50, 0.90);
+                    ncoF0_ *= std::exp2((gain * stepC) / 1200.0);
                 }
             }
         }
     }
 
-    // Blends active lock-in tracks (de-stretched by measured harmonic offsets) into a single ultra-steady fundamental cent offset
-    bool blendedFundamentalCents(const std::array<double, harmonicCount>& stretchCents,
-                                 double& outCents,
-                                 double& outWeight) const noexcept {
+    // De-stretches active 1f..6f quadrature tracks via Fletcher dispersion f_k = k * f_1 * 2^(alphaB*(k^2-1)/1200)
+    // with 1/k^0.75 low-partial priority and Huber outlier consensus.
+    bool estimateFundamentalHz(double alphaB,
+                               double& outF0,
+                               double& outConfidence,
+                               int& outActiveTracks) const noexcept {
+        if (!isActive()) {
+            outConfidence = 0.0;
+            outActiveTracks = 0;
+            return false;
+        }
+        std::array<double, kTrackHarmonics> estC{};
+        std::array<double, kTrackHarmonics> estW{};
+        std::size_t cnt = 0;
+        double bestUpperConf = 0.0;
+        for (std::size_t m = 1; m < kTrackHarmonics; ++m) {
+            bestUpperConf = std::max(bestUpperConf, confidence_[m]);
+        }
+        if (ncoF0_ >= 55.0) {
+            double bestCore = 0.0;
+            for (std::size_t m = 0; m < std::min<std::size_t>(5, kTrackHarmonics); ++m) {
+                bestCore = std::max(bestCore, confidence_[m]);
+            }
+            if (bestCore < 0.36) {
+                outConfidence = 0.0;
+                outActiveTracks = 0;
+                return false;
+            }
+        }
+        const bool loneSub102Mic1f = (isMic_ && ncoF0_ > 0.0 && ncoF0_ < 102.0 && bestUpperConf < 0.38);
         double wSum = 0.0;
         double cSum = 0.0;
         double bestConf = 0.0;
-        for (std::size_t m = 0; m < harmonicCount; ++m) {
+        for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
             const double conf = confidence_[m];
-            if (conf < 0.38) continue;
+            if (conf < 0.38 || trackHz_[m] <= 0.0) continue;
             bestConf = std::max(bestConf, conf);
-            const double w = (mag_[m] + 1e-6) * (conf * conf) / std::pow(static_cast<double>(m + 1), 1.15);
+            const double k = static_cast<double>(m + 1);
+            const double crestRatio = std::clamp(mag_[m] / std::max(1e-9, crestMag_[m]), 0.08, 1.0);
+            const double antiNodeW = crestRatio * crestRatio * crestRatio * crestRatio;
+            const double spurPurity = 1.0 / (1.0 + 6.5 * spurRatio_[m] * spurRatio_[m]);
+            const double w = spurPurity * (cleanMag_[m] * cleanMag_[m]) * antiNodeW * (conf * conf * conf) / std::pow(k, 0.75);
+            if (w <= 1e-18) continue;
+            const double deStretchedF0 = (trackHz_[m] / k) * std::exp2((-alphaB * (k * k - 1.0)) / 1200.0);
+            const double dc = cents(deStretchedF0, ncoF0_);
+            if (std::abs(dc) > 85.0) continue;
+            estC[cnt] = dc;
+            estW[cnt] = w;
+            ++cnt;
             wSum += w;
-            cSum += w * (cents_[m] - stretchCents[m]);
+            cSum += w * dc;
         }
-        if (wSum <= 0.0) {
+        if (cnt == 0 || wSum <= 1e-18) {
+            outConfidence = 0.0;
+            outActiveTracks = 0;
+            return false;
+        }
+        double meanC = cSum / wSum;
+        if (cnt >= 2) {
+            double rwSum = 0.0, rcSum = 0.0;
+            for (std::size_t i = 0; i < cnt; ++i) {
+                const double d = std::abs(estC[i] - meanC);
+                const double huber = (d <= 3.5) ? 1.0 : (3.5 / d);
+                const double rw = estW[i] * huber;
+                rwSum += rw;
+                rcSum += rw * estC[i];
+            }
+            if (rwSum > 1e-18) meanC = rcSum / rwSum;
+        }
+        if (loneSub102Mic1f) {
+            meanC = std::clamp(meanC, -2.2, 2.2);
+        }
+        outF0 = ncoF0_ * std::exp2(meanC / 1200.0);
+        outConfidence = bestConf;
+        outActiveTracks = static_cast<int>(cnt);
+        return true;
+    }
+
+    bool blendedFundamentalCents(double refTargetF0,
+                                 double alphaB,
+                                 double& outCents,
+                                 double& outWeight) const noexcept {
+        double estF0 = 0.0, bestConf = 0.0;
+        int activeCnt = 0;
+        if (refTargetF0 <= 0.0 || !estimateFundamentalHz(alphaB, estF0, bestConf, activeCnt)) {
             outWeight = 0.0;
             return false;
         }
-        outCents = cSum / wSum;
-        outWeight = std::clamp((bestConf - 0.38) / 0.42, 0.0, 0.86);
+        outCents = cents(estF0, refTargetF0);
+        outWeight = std::clamp((bestConf - 0.36) / 0.38, 0.0, 0.94);
         return true;
     }
 
 private:
-    double targetF0_ = 0.0;
+    bool fitWeightedPhaseSlope(std::size_t m,
+                               std::size_t len,
+                               double dtSub,
+                               double decayGamma,
+                               double omegaAnchor,
+                               double& outDeltaOmega,
+                               double& outRmsResidual) const noexcept {
+        if (len < 4) return false;
+        const std::size_t startIdx = (regHead_[m] + kRegCap - len) % kRegCap;
+        const double psiRef = psiRing_[m][startIdx];
+
+        double sw = 0.0, st = 0.0, sy = 0.0, stt = 0.0, sty = 0.0;
+        double gammaPow = 1.0;
+        for (std::size_t age = 0; age < len; ++age) {
+            const std::size_t i = len - 1 - age;
+            const std::size_t slot = (startIdx + i) % kRegCap;
+            const double w = weightRing_[m][slot] * gammaPow;
+            gammaPow *= decayGamma;
+            const double t = static_cast<double>(i) * dtSub;
+            const double y = (psiRing_[m][slot] - psiRef) - omegaAnchor * t;
+            sw  += w;
+            st  += w * t;
+            sy  += w * y;
+            stt += w * t * t;
+            sty += w * t * y;
+        }
+        if (sw <= 1e-18) return false;
+        const double meanT = st / sw;
+        const double meanY = sy / sw;
+        const double varT = stt / sw - meanT * meanT;
+        if (varT <= 1e-12) return false;
+
+        const double covTY = sty / sw - meanT * meanY;
+        const double dOmega = covTY / varT;
+        const double intercept = meanY - dOmega * meanT;
+
+        double wErrSq = 0.0;
+        gammaPow = 1.0;
+        for (std::size_t age = 0; age < len; ++age) {
+            const std::size_t i = len - 1 - age;
+            const std::size_t slot = (startIdx + i) % kRegCap;
+            const double w = weightRing_[m][slot] * gammaPow;
+            gammaPow *= decayGamma;
+            const double t = static_cast<double>(i) * dtSub;
+            const double y = (psiRing_[m][slot] - psiRef) - omegaAnchor * t;
+            const double err = y - (intercept + dOmega * t);
+            wErrSq += w * err * err;
+        }
+        outDeltaOmega = dOmega;
+        outRmsResidual = std::sqrt(std::max(0.0, wErrSq / sw));
+        return true;
+    }
+
+    double ncoF0_ = 0.0;
+    double displayTargetF0_ = 0.0;
     std::uint64_t lastProcessedEnd_ = 0;
+    std::uint64_t sampleCounter_ = 0;
     std::size_t samplesOnTarget_ = 0;
     std::size_t combLen_ = 64;
-    std::size_t combHead_ = 0;
     std::size_t subCounter_ = 0;
+    double sumF0_ = 0.0;
+    bool surgeDetected_ = false;
+    bool isMic_ = true;
 
-    std::array<std::array<float, kMaxComb>, harmonicCount> combRingRe_{};
-    std::array<std::array<float, kMaxComb>, harmonicCount> combRingIm_{};
-    std::array<double, harmonicCount> oscPhase_{};
-    std::array<double, harmonicCount> sumRe_{}, sumIm_{};
-    std::array<double, harmonicCount> w1Re_{}, w1Im_{}, w2Re_{}, w2Im_{};
-    std::array<double, harmonicCount> prevPsi_{};
-    std::array<bool, harmonicCount> hasPrevPsi_{};
-    std::array<double, harmonicCount> omega1_{}, omega2_{};
-    std::array<double, harmonicCount> coh_{}, confidence_{}, mag_{}, cents_{}, strobePhase_{};
+    std::array<float, kMaxComb> combRingF0_{};
+    std::array<std::array<float, kMaxComb>, kTrackHarmonics> combRingRe_{};
+    std::array<std::array<float, kMaxComb>, kTrackHarmonics> combRingIm_{};
+    std::array<std::array<double, kRegCap>, kTrackHarmonics> psiRing_{};
+    std::array<std::array<double, kRegCap>, kTrackHarmonics> weightRing_{};
+    std::array<std::size_t, kTrackHarmonics> regHead_{};
+    std::array<std::size_t, kTrackHarmonics> regCount_{};
+    std::array<double, kTrackHarmonics> oscPhase_{}, targetOscPhase_{};
+    std::array<double, kTrackHarmonics> sumRe_{}, sumIm_{};
+    std::array<double, kTrackHarmonics> w1Re_{}, w1Im_{}, w2Re_{}, w2Im_{};
+    std::array<double, kTrackHarmonics> f1Nco_{}, f2Nco_{}, effNcoPhaseAcc_{};
+    std::array<double, kTrackHarmonics> prevPsi_{}, unwrappedPsi_{};
+    std::array<bool, kTrackHarmonics> hasPrevPsi_{};
+    std::array<double, kTrackHarmonics> instHz_{}, trackHz_{};
+    std::array<double, kTrackHarmonics> coh_{}, cnr_{}, confidence_{};
+    std::array<double, kTrackHarmonics> mag_{}, cleanMag_{}, spurRatio_{}, crestMag_{}, peakTrackMag_{}, minDecayMag_{}, cents_{}, strobePhase_{};
 };
 
 Config validate(Config config) {
@@ -1894,19 +2977,13 @@ double computeEffectiveLowerHz(const Config& config) noexcept {
         }
         if (minTarget > 0.0) return std::max(minAnalysisHz, minTarget * 0.74);
     }
-    // Chromatic built-in mic floor at 26.5 Hz covers 88-key Piano A0 (27.50 Hz) & 5-string Bass B0 (30.87 Hz)
-    // while blocking <25 Hz desk/hand/footstep infrasonic thumps; piezo/pickup keeps full 16.0 Hz sub-contrabass range.
-    return (config.inputProfile == InputProfile::mic) ? 26.5 : minAnalysisHz;
+    // Full 16.0 Hz (C0 = 16.35 Hz) analysis range across both MIC and Pickup:
+    // Sub-bass MIC candidates are verified via parallel 3 kHz high-resolution consecutive harmonic ladders,
+    // rejecting isolated <52 Hz HVAC/standing-wave rumble without cutting off real C0..B0 instruments.
+    return minAnalysisHz;
 }
 
-bool isHarmonicRelation(double hzA, double hzB, double tolCents = 55.0) noexcept {
-    if (hzA <= 0.0 || hzB <= 0.0) return false;
-    for (int m : {1, 2, 3, 4}) {
-        if (std::abs(cents(hzA, hzB * static_cast<double>(m))) <= tolCents) return true;
-        if (m >= 2 && std::abs(cents(hzB, hzA * static_cast<double>(m))) <= tolCents) return true;
-    }
-    return false;
-}
+
 
 }  // namespace
 
@@ -1923,6 +3000,7 @@ public:
           delay_(filter_.size()),
           useLowPolyWindow_(computeLowPolyWindow(config_)) {
         buildDecimationFilter();
+        buildSubDecimationFilter();
     }
 
     void updateConfig(Config next) {
@@ -1937,6 +3015,7 @@ public:
             filter_.assign(factor_ == 1 ? 1 : 16 * factor_ + 1, 0.0);
             delay_.assign(filter_.size(), 0.0f);
             buildDecimationFilter();
+            buildSubDecimationFilter();
             strings_.updateConfig(config_);
             useLowPolyWindow_ = computeLowPolyWindow(config_);
             reset();
@@ -1958,6 +3037,7 @@ public:
 
     void setMuted(bool muted) noexcept {
         if (muted && !muted_) {
+            attackHoldHops_ = 0;
             strings_.lostSignal();
             clearMonoTrackState();
         }
@@ -1985,6 +3065,17 @@ public:
                 filtered += tap * delay_[--index];
             }
             ring_[end_++ & (ringSize - 1)] = static_cast<float>(filtered);
+            subDelay_[subDelayIndex_] = static_cast<float>(filtered);
+            if (++subDelayIndex_ == subDelay_.size()) subDelayIndex_ = 0;
+            if ((end_ & 3u) == 0u) {
+                std::size_t sIdx = subDelayIndex_;
+                double subFiltered = 0.0;
+                for (double tap : subFilter_) {
+                    if (sIdx == 0) sIdx = subDelay_.size();
+                    subFiltered += tap * subDelay_[--sIdx];
+                }
+                subRing_[subEnd_++ & (ringSize - 1)] = static_cast<float>(subFiltered);
+            }
             hopSum_ += filtered;
             energy_ += filtered * filtered;
             if (end_ % hop_ == 0) {
@@ -2014,63 +3105,581 @@ public:
 
     void reset() {
         ring_.fill(0.0f);
+        subRing_.fill(0.0f);
         std::fill(delay_.begin(), delay_.end(), 0.0f);
+        subDelay_.fill(0.0f);
         short_.reset();
         middle_.reset();
         long_.reset();
         ultra_.reset();
+        subSpec1024_.reset();
+        subSpec2048_.reset();
         nsdf_.reset();
+        subNsdf_.reset();
         strings_.reset();
-        sequence_ = inputSamples_ = end_ = 0;
-        delayIndex_ = 0;
-        prevRms_ = envRms_ = prevHighBandRms_ = prevCleanSpecRms_ = lastBgNoiseRatio_ = hopSum_ = energy_ = hopPeak_ = 0.0;
-        releaseAnchorHz_ = releaseRms_ = 0.0;
-        releaseCooldownHops_ = polyFreezeTailHops_ = 0;
+        sequence_ = inputSamples_ = end_ = subEnd_ = 0;
+        streamLive_ = false;
+        delayIndex_ = subDelayIndex_ = 0;
+        prevRms_ = envRms_ = envMusicalRms_ = prevHighBandRms_ = prevMusicalSpecRms_ = prevCleanSpecRms_ = lastBgNoiseRatio_ = hopSum_ = energy_ = hopPeak_ = 0.0;
+        polyFreezeTailHops_ = 0;
+        attackHoldHops_ = 0;
+        idleSilenceHops_ = 0;
+        hmm_.reset();
+        fletcher_.reset();
         hopClipped_ = false;
         clearMonoTrackState();
     }
 
 private:
-    struct MonoCandidate {
+    // ========================================================================
+    // LAYER 1: SWIPE'-Inspired Prime-Weighted Peak-Minus-Valley Comb Scorer
+    //          (Camacho & Harris, JASA 2008 + Boersma 1993 Lag Persistence)
+    // Scores all candidate fundamentals in a single unified generative model:
+    // - Prime harmonics (1, 2, 3, 5, 7, 11) receive full 1/sqrt(k) weight;
+    //   composites receive reduced weight.
+    // - Parseval harmonic-subspace concentration & coprime 2-note dyad checks
+    //   prevent sub-octaves, sympathetic 1/4 flashes (1E4 -> 6E2), and unmuted
+    //   two-string 4th/5th beat periods (5A2+4D3 -> D1/D2, G3+D4 -> G2).
+    // - Inter-harmonic valleys ((k - 0.5)*f) & unexplained non-harmonic peaks
+    //   subtract directly, eliminating fractional subharmonics (e.g. 6E2 -> C1 2/5)
+    //   and wide low-Q body/Helmholtz rubs.
+    // ========================================================================
+    struct SwipeCandidate {
         bool valid = false;
+        int stateIdx = 0;        // 1..kMaxHmmVoices voiced state index
+        int matchedString = -1;
         double hz = 0.0;
         double targetHz = 0.0;
+        double score = 0.0;      // Unified SWIPE' + lag observation score
         double clarity = 0.0;
-        double cov = 0.0;
-        int matchedString = -1;
+        double snrProm = 0.0;    // Normalized harmonic SNR prominence in [0, 1]
+    };
+
+    // ========================================================================
+    // LAYER 2: Causal Voiced/Unvoiced Hidden Markov Model (Online Viterbi)
+    //          (Mauch & Dixon 2014 pYIN + Boersma 1993 Praat Path Finder)
+    // State 0 = Unvoiced; States 1..108 = Chromatic MIDI semitones 12..119
+    // (or States 1..stringCount when snapping to instrument preset strings).
+    // Replaces ad-hoc streak/grace/cooldown/cage counters with a single MAP
+    // state trajectory that never drops out & zombie-reseeds mid-decay.
+    // ========================================================================
+    struct CausalPitchHmm {
+        static constexpr int kMaxVoices = 116;
+        std::array<double, kMaxVoices + 1> logPost_{};
+        int activeState_ = 0;
+        double activeHz_ = 0.0;
+        double activeTargetHz_ = 0.0;
+        double activeClarity_ = 0.0;
+        int activeMatchedStr_ = -1;
+        double releaseEnvRms_ = 0.0;
+        double minPostReleaseRms_ = 0.0;
+        double voicedPeakRms_ = 0.0;
+        double lastNotePeakRms_ = 0.0;
+        double releaseAnchorHz_ = 0.0;
+        unsigned releaseAnchorHops_ = 0;
+        unsigned releaseGuardHops_ = 0;
+        double prevNoteHz_ = 0.0;
+        unsigned prevNoteHops_ = 0;
+        unsigned voicedHops_ = 0;
+
+        void reset() noexcept {
+            logPost_.fill(-6.0);
+            logPost_[0] = 0.0;
+            activeState_ = 0;
+            activeHz_ = 0.0;
+            activeTargetHz_ = 0.0;
+            activeClarity_ = 0.0;
+            activeMatchedStr_ = -1;
+            releaseEnvRms_ = 0.0;
+            voicedPeakRms_ = 0.0;
+            lastNotePeakRms_ = 0.0;
+            releaseAnchorHz_ = 0.0;
+            releaseAnchorHops_ = 0;
+            releaseGuardHops_ = 0;
+            minPostReleaseRms_ = 0.0;
+            prevNoteHz_ = 0.0;
+            prevNoteHops_ = 0;
+            voicedHops_ = 0;
+        }
+
+        bool isVoiced() const noexcept { return activeState_ > 0 && activeHz_ > 0.0; }
+
+        static bool isUpperIntegerOvertone(double fNew, double fBase) noexcept {
+            if (fBase <= 0.0 || fNew <= fBase * 1.75) return false;
+            const double r = std::round(fNew / fBase);
+            if (r < 2.0 || r > 24.0) return false;
+            const double dc = cents(fNew, fBase * r);
+            // Allow modest upward stiff-string stretch on high overtones (e.g. 16f..22f of 6E2!)
+            return (dc >= -55.0 && dc <= 58.0 + std::min(22.0, r * 0.8));
+        }
+
+        static bool isIntegerHarmonicOrSub(double fNew, double fOld) noexcept {
+            if (fNew <= 0.0 || fOld <= 0.0) return false;
+            if (isUpperIntegerOvertone(fNew, fOld) || isUpperIntegerOvertone(fOld, fNew)) return true;
+            return false;
+        }
+
+        static bool isHarmonicOrSubRatio(double fNew, double fOld) noexcept {
+            if (isIntegerHarmonicOrSub(fNew, fOld)) return true;
+            if (fNew <= 0.0 || fOld <= 0.0) return false;
+            constexpr double kFracRatios[] = {
+                0.40 /* 2/5 */, 0.60 /* 3/5 */, 2.50 /* 5/2 */
+            };
+            for (double r : kFracRatios) {
+                if (std::abs(cents(fNew, fOld * r)) <= 55.0) return true;
+            }
+            return false;
+        }
+
+        void tickIdleSilence(double idleRms) noexcept {
+            if (releaseAnchorHops_ > 0) {
+                if (--releaseAnchorHops_ == 0) releaseAnchorHz_ = 0.0;
+            }
+            if (releaseGuardHops_ > 0) {
+                if (--releaseGuardHops_ == 0) {
+                    releaseEnvRms_ = 0.0;
+                    minPostReleaseRms_ = 0.0;
+                }
+            } else {
+                releaseEnvRms_ = 0.0;
+                minPostReleaseRms_ = 0.0;
+            }
+            if (releaseEnvRms_ > 0.0) {
+                minPostReleaseRms_ = (minPostReleaseRms_ > 0.0) ? std::min(minPostReleaseRms_, idleRms) : idleRms;
+            }
+            if (prevNoteHops_ > 0) {
+                if (--prevNoteHops_ == 0) prevNoteHz_ = 0.0;
+            }
+        }
+
+        void forceUnvoiced(double currentSpecRms) noexcept {
+            if (activeState_ > 0) {
+                releaseEnvRms_ = std::max(releaseEnvRms_, currentSpecRms);
+                releaseAnchorHz_ = activeHz_;
+                releaseAnchorHops_ = 72u;
+                releaseGuardHops_ = 24u;
+                minPostReleaseRms_ = currentSpecRms;
+            }
+            logPost_.fill(-6.0);
+            logPost_[0] = 0.0;
+            activeState_ = 0;
+            activeHz_ = 0.0;
+            activeTargetHz_ = 0.0;
+            activeClarity_ = 0.0;
+            activeMatchedStr_ = -1;
+            voicedHops_ = 0;
+        }
+
+        SwipeCandidate step(const std::array<SwipeCandidate, kMaxVoices + 1>& obs,
+                            int numVoiceStates,
+                            bool onsetActive,
+                            bool hardPluckOnset,
+                            bool inAttackBlank,
+                            bool strongMode,
+                            bool chromaticMode,
+                            double spectralRms,
+                            double baseGate) noexcept {
+            const int maxS = std::clamp(numVoiceStates, 1, kMaxVoices);
+            if (!isVoiced()) {
+                if (releaseAnchorHops_ > 0) {
+                    if (--releaseAnchorHops_ == 0) releaseAnchorHz_ = 0.0;
+                }
+                if (releaseGuardHops_ > 0) {
+                    if (--releaseGuardHops_ == 0) {
+                        releaseEnvRms_ = 0.0;
+                        minPostReleaseRms_ = 0.0;
+                    }
+                } else {
+                    releaseEnvRms_ = 0.0;
+                    minPostReleaseRms_ = 0.0;
+                }
+            }
+            if (!isVoiced() && releaseEnvRms_ > 0.0) {
+                minPostReleaseRms_ = (minPostReleaseRms_ > 0.0)
+                    ? std::min(minPostReleaseRms_, spectralRms)
+                    : spectralRms;
+            }
+            const bool freshEnergyRise = (minPostReleaseRms_ > 0.0 &&
+                                          spectralRms > minPostReleaseRms_ * 1.18 + baseGate * 0.04);
+            const double muteCeilRms = std::min(baseGate * 3.40, std::max(baseGate * 1.90, lastNotePeakRms_ * 0.12));
+            const bool energeticNewImpact = (spectralRms >= muteCeilRms);
+            const bool clearPluckImpact = energeticNewImpact && (hardPluckOnset ||
+                                          (minPostReleaseRms_ > 0.0 && spectralRms > minPostReleaseRms_ * 1.90 + baseGate * 0.14) ||
+                                          (releaseEnvRms_ > 0.0 && spectralRms > releaseEnvRms_ * 1.60));
+            if (onsetActive || freshEnergyRise || (releaseEnvRms_ > 0.0 && spectralRms > releaseEnvRms_ * 1.45)) {
+                releaseEnvRms_ = 0.0;
+                releaseGuardHops_ = 0;
+                minPostReleaseRms_ = 0.0;
+            }
+            if (clearPluckImpact) {
+                releaseAnchorHz_ = 0.0;
+                releaseAnchorHops_ = 0;
+                lastNotePeakRms_ = 0.0;
+                if (onsetActive && voicedHops_ >= 10) {
+                    prevNoteHz_ = 0.0;
+                    prevNoteHops_ = 0;
+                }
+            }
+            if (isVoiced()) {
+                voicedPeakRms_ = std::max(voicedPeakRms_, spectralRms);
+                lastNotePeakRms_ = voicedPeakRms_;
+                releaseEnvRms_ = std::max(releaseEnvRms_ * 0.96, spectralRms);
+                minPostReleaseRms_ = spectralRms;
+                releaseAnchorHz_ = activeHz_;
+                releaseAnchorHops_ = 72u;
+                releaseGuardHops_ = 24u;
+            } else {
+                voicedPeakRms_ = 0.0;
+            }
+
+            // During brief pick-impact blanking (3-4 hops), hold existing voiced state without corrupting posterior
+            if (inAttackBlank) {
+                SwipeCandidate held{};
+                if (isVoiced()) {
+                    held.valid = true;
+                    held.stateIdx = activeState_;
+                    held.matchedString = activeMatchedStr_;
+                    held.hz = activeHz_;
+                    held.targetHz = activeTargetHz_;
+                    held.clarity = activeClarity_;
+                    held.snrProm = 0.5;
+                }
+                return held;
+            }
+
+            const double thetaHold  = strongMode ? 1.02 : 0.88;
+            const double thetaEnter = strongMode ? 1.78 : 1.58;
+
+            // Time-bounded (<= 0.57s) post-release tail guard: blocks dying remnants of a just-released string
+            // without ever locking out subsequent soft midnight plucks!
+            const bool zombieTailBlocked = (activeState_ == 0 && !onsetActive && releaseEnvRms_ > 0.0 &&
+                                            (spectralRms <= releaseEnvRms_ * 1.45));
+
+            std::array<double, kMaxVoices + 1> nextLog{};
+            nextLog.fill(-12.0);
+
+            // State 0 (Unvoiced) transition update:
+            const double cExit = 2.55; // Bridges 3-6 hops of dual-polarization beating zero-crossings seamlessly
+            double bestToUnvoiced = logPost_[0];
+            for (int p = 1; p <= maxS; ++p) {
+                bestToUnvoiced = std::max(bestToUnvoiced, logPost_[p] - cExit);
+            }
+            nextLog[0] = bestToUnvoiced; // l_obs(Unvoiced) == 0.0
+
+            // States 1..maxS (Voiced) Viterbi recursion:
+            for (int s = 1; s <= maxS; ++s) {
+                const auto& cand = obs[static_cast<std::size_t>(s)];
+                double lObs = -1.15; // Penalty when state s has no valid periodic candidate in this hop
+                if (cand.valid) {
+                    const bool isContinuing = (s == activeState_) ||
+                        (chromaticMode && activeState_ > 0 && std::abs(s - activeState_) == 1 &&
+                         activeHz_ > 0.0 && std::abs(cents(cand.hz, activeHz_)) <= 72.0);
+                    const bool genuineDownwardPluck = (onsetActive && activeState_ > 0 && activeHz_ > 0.0 &&
+                                                       cand.hz < activeHz_ * 0.78 && cand.score >= thetaEnter);
+                    const double refAnchor = (activeState_ > 0 && activeHz_ > 0.0) ? activeHz_ : releaseAnchorHz_;
+                    const bool weakMuteSqueak = (!isContinuing && refAnchor > 0.0 && cand.hz > refAnchor * 1.85 &&
+                                                 lastNotePeakRms_ > 0.0 && !energeticNewImpact &&
+                                                 ((activeState_ > 0 && voicedHops_ >= 8) || (activeState_ == 0 && releaseAnchorHops_ > 40)));
+                    const bool unpluckedHarmGhost = (!isContinuing && (!hardPluckOnset || !energeticNewImpact) && !genuineDownwardPluck &&
+                        ((activeState_ > 0 && activeHz_ > 0.0 && isHarmonicOrSubRatio(cand.hz, activeHz_)) ||
+                         (activeState_ == 0 && releaseAnchorHz_ > 0.0 && isUpperIntegerOvertone(cand.hz, releaseAnchorHz_))));
+                    if ((zombieTailBlocked || unpluckedHarmGhost || weakMuteSqueak) && !isContinuing) {
+                        lObs = -1.60;
+                    } else {
+                        const double quietNoOnsetMargin = (!isContinuing && activeState_ == 0 && !onsetActive &&
+                                                           spectralRms < baseGate * 2.15 && cand.clarity < 0.72)
+                            ? 0.26
+                            : 0.0;
+                        const double theta = isContinuing ? thetaHold : (thetaEnter + quietNoOnsetMargin);
+                        lObs = std::clamp(cand.score - theta, -1.35, 3.40);
+                    }
+                }
+
+                // Self-transition (s -> s): zero cost
+                double bestPrior = logPost_[s];
+
+                // Transition from Unvoiced (0 -> s):
+                // Only valid when the HMM is actually in State 0 (prevents zero-hop p -> 0 -> s tunneling around cJump!)
+                if (activeState_ == 0 || onsetActive) {
+                    const bool ultraCleanLabTone = (activeState_ == 0 && releaseEnvRms_ <= 0.0 &&
+                                                    cand.valid && cand.clarity >= 0.93 && cand.score >= 3.55);
+                    const double cEnter = ultraCleanLabTone ? 0.15 : 1.85;
+                    bestPrior = std::max(bestPrior, logPost_[0] - cEnter);
+                }
+
+                // Cross-note transitions (p -> s, p != s):
+                for (int p = 1; p <= maxS; ++p) {
+                    if (p == s || logPost_[p] <= -11.5) continue;
+                    double cJump = 4.20;
+                    if (chromaticMode && std::abs(s - p) == 1 && cand.valid && activeHz_ > 0.0 &&
+                        std::abs(cents(cand.hz, activeHz_)) <= 78.0) {
+                        // Continuous peg bend / vocal portamento across adjacent chromatic semitone boundary
+                        cJump = 0.28;
+                    } else if (cand.valid && activeHz_ > 0.0 && isHarmonicOrSubRatio(cand.hz, activeHz_)) {
+                        // Require an actual physical pluck impact (hardPluckOnset) to jump onto an integer harmonic/subharmonic
+                        // of the currently ringing note; blocks mid-decay beat rebounds from flipping D3->A4(3f), B3->B4(2f), E4->E5(2f)!
+                        cJump = hardPluckOnset ? 1.40 : 10.50;
+                    } else if (cand.valid && activeHz_ >= 75.0 && cand.hz < 74.0 &&
+                               (!onsetActive || spectralRms < baseGate * 1.35) &&
+                               !(cand.clarity >= 0.86 && cand.score >= thetaEnter + 0.95 &&
+                                 releaseEnvRms_ > 0.0 && spectralRms > releaseEnvRms_ * 1.55)) {
+                        // Block dying notes / brief chimes (>=75 Hz) from tunneling downward into sub-gate B1 (60.6 Hz) / B0!
+                        cJump = 7.40;
+                    } else if (cand.valid && activeHz_ > 0.0 && cand.hz > activeHz_ * 1.85 &&
+                               voicedHops_ >= 8 && lastNotePeakRms_ > 0.0 && !energeticNewImpact) {
+                        // Block near-gate finger-mute damping squeaks (e.g. 6E2 -> C5 523 Hz / B3 247 Hz) from stealing display on release!
+                        cJump = 8.80;
+                    } else if (onsetActive) {
+                        cJump = 1.25;
+                    } else if (cand.valid && releaseEnvRms_ > 0.0 &&
+                               spectralRms < releaseEnvRms_ * 0.30 && cand.clarity < 0.64) {
+                        // Late low-clarity decay tail without onset: release cleanly to State 0 instead of cross-note drift
+                        cJump = 6.50;
+                    } else {
+                        cJump = 3.60;
+                    }
+                    bestPrior = std::max(bestPrior, logPost_[p] - cJump);
+                }
+
+                nextLog[s] = bestPrior + lObs;
+            }
+
+            // 1. Find true MAP argmax BEFORE capping lead over Unvoiced (capping beforehand created artificial ties
+            //    at unvoicedRef + 3.80 that biased lower MIDI indices over higher newly-plucked strings like 2B3 -> 1E4!)
+            const double unvoicedRef = nextLog[0];
+            double rawMaxVal = unvoicedRef;
+            int bestState = 0;
+            for (int s = 1; s <= maxS; ++s) {
+                if (nextLog[s] > rawMaxVal) {
+                    rawMaxVal = nextLog[s];
+                    bestState = s;
+                }
+            }
+            // 2. Cap Voiced lead over Unvoiced while preserving relative ordering among Voiced states
+            double maxVal = unvoicedRef;
+            if (rawMaxVal > unvoicedRef + 3.80) {
+                const double excess = rawMaxVal - (unvoicedRef + 3.80);
+                for (int s = 1; s <= maxS; ++s) {
+                    nextLog[s] -= excess;
+                }
+                maxVal = unvoicedRef + 3.80;
+            } else {
+                maxVal = rawMaxVal;
+            }
+            for (int s = 0; s <= maxS; ++s) {
+                logPost_[s] = std::max(-10.0, nextLog[s] - maxVal);
+            }
+
+            if (bestState == 0) {
+                if (activeState_ > 0) {
+                    releaseEnvRms_ = std::max(releaseEnvRms_, spectralRms);
+                    releaseAnchorHz_ = activeHz_;
+                    releaseAnchorHops_ = 72u;
+                    releaseGuardHops_ = 24u;
+                    minPostReleaseRms_ = spectralRms;
+                }
+                activeState_ = 0;
+                activeHz_ = 0.0;
+                activeTargetHz_ = 0.0;
+                activeClarity_ = 0.0;
+                activeMatchedStr_ = -1;
+                voicedHops_ = 0;
+                return SwipeCandidate{};
+            }
+
+            if (prevNoteHops_ > 0) {
+                if (--prevNoteHops_ == 0) prevNoteHz_ = 0.0;
+            }
+            const auto& win = obs[static_cast<std::size_t>(bestState)];
+            if (bestState == activeState_) {
+                if (voicedHops_ < 10000) ++voicedHops_;
+            } else {
+                if (activeState_ > 0 && activeHz_ > 0.0 &&
+                    (!win.valid || std::abs(cents(win.hz, activeHz_)) > 75.0)) {
+                    prevNoteHz_ = activeHz_;
+                    prevNoteHops_ = 68u;
+                }
+                activeState_ = bestState;
+                voicedHops_ = 1;
+            }
+
+            if (win.valid) {
+                activeHz_ = win.hz;
+                activeTargetHz_ = win.targetHz;
+                activeClarity_ = win.clarity;
+                activeMatchedStr_ = win.matchedString;
+                return win;
+            }
+
+            // Viterbi bridged a brief 1-4 hop beating zero-crossing where obs[bestState] momentarily missed:
+            // Keep activeState_ alive without resetting Fletcher stiffness or PLL state!
+            SwipeCandidate bridged{};
+            bridged.valid = true;
+            bridged.stateIdx = activeState_;
+            bridged.matchedString = activeMatchedStr_;
+            bridged.hz = activeHz_;
+            bridged.targetHz = activeTargetHz_;
+            bridged.clarity = activeClarity_ * 0.88;
+            bridged.snrProm = 0.02; // Near-zero measurement weight -> PLL coasts dead-still!
+            activeClarity_ = bridged.clarity;
+            return bridged;
+        }
+    };
+
+    // ========================================================================
+    // LAYER 3: Fletcher Stiff-String Dispersion Estimator (Rauhala et al. 2007)
+    // Jointly separates fundamental offset c_1 from physical stiffness slope
+    // alpha_B >= 0 in c_k = c_1 + alpha_B * (k^2 - 1), EVEN when 1f is weak/missing!
+    // Freezes alpha_B once multi-harmonic SNR fades so harmonic decay order never pulls c_1.
+    // ========================================================================
+    struct FletcherStiffStringModel {
+        double alphaB = 0.0;   // Cents per unit of (k^2 - 1), strictly >= 0
+        double peakRms = 0.0;
+        bool seeded = false;
+
+        void reset() noexcept {
+            alphaB = 0.0;
+            peakRms = 0.0;
+            seeded = false;
+        }
+
+        static double maxPhysicalAlphaB(double targetF0) noexcept {
+            return maxPhysicalFletcherAlphaB(targetF0);
+        }
+
+        void update(double targetF0,
+                    const LockInStrobeBank& lockIn,
+                    const PeakFrame& peaks,
+                    double baseGate) noexcept {
+            const double refF0 = (lockIn.isActive() && lockIn.maxConfidence() >= 0.46)
+                ? lockIn.carrierF0()
+                : targetF0;
+            if (refF0 <= 0.0) return;
+            peakRms = std::max(peakRms, peaks.spectralRms);
+            // Scale-invariant freeze once pluck decays >9 dB below its own peak (or near baseGate) so tail beating never inflates alpha_B!
+            if (seeded && (peaks.spectralRms < baseGate * 1.85 || peaks.spectralRms < peakRms * 0.36)) return;
+            if (!seeded && peaks.spectralRms < baseGate * 1.25 && lockIn.maxConfidence() < 0.62) return;
+
+            constexpr std::size_t kMaxFletcherOrder = 14;
+            const double maxAlpha = maxPhysicalAlphaB(refF0);
+            struct Pt { double x; double c; double w; bool fromPll; };
+            std::array<Pt, kMaxFletcherOrder> pts{};
+            std::size_t nPartials = 0;
+            std::size_t nPllPartials = 0;
+            double minX = 1e9, maxX = -1e9;
+
+            // Gather high-confidence partials from 1f..6f Quadrature PLL and 1f..14f spectral peaks!
+            for (std::size_t m = 0; m < kMaxFletcherOrder; ++m) {
+                const double k = static_cast<double>(m + 1);
+                const double x = k * k - 1.0;
+                const double expected = refF0 * k;
+                double measC = 0.0;
+                double w = 0.0;
+                bool fromPll = false;
+
+                if (m < LockInStrobeBank::kTrackHarmonics && lockIn.isActive() &&
+                    lockIn.trackConfidence(m) >= 0.56 && lockIn.trackAtCrest(m) &&
+                    lockIn.trackMagnitude(m) >= baseGate * 0.40) {
+                    measC = cents(lockIn.trackHz(m), expected);
+                    const double conf = lockIn.trackConfidence(m);
+                    w = (conf * conf) * lockIn.trackMagnitude(m) / std::pow(k, 0.35);
+                    fromPll = true;
+                } else {
+                    const auto* pk = nearestStiffPeak(peaks, expected, k);
+                    if (pk && pk->snr >= 5.20 && pk->coherence >= 0.54 && pk->sharpness >= 0.55) {
+                        measC = cents(pk->hz, expected);
+                        w = (pk->amplitude * 0.60) * pk->coherence / std::pow(k, 0.48);
+                    }
+                }
+
+                if (w <= 1e-12 || measC < -34.0 || measC > 30.0 + maxAlpha * x) continue;
+                pts[nPartials++] = {x, measC, w, fromPll};
+                if (fromPll) ++nPllPartials;
+                minX = std::min(minX, x);
+                maxX = std::max(maxX, x);
+            }
+
+            if (nPartials < 2 || (nPartials == 2 && nPllPartials < 2) || (maxX - minX) < 3.0) return;
+
+            auto fitPass = [&](const std::array<double, kMaxFletcherOrder>& mult,
+                               double& outSlope, double& outIntercept, double& outRSq) noexcept -> bool {
+                double sw = 0.0, sx = 0.0, sc = 0.0, sxx = 0.0, sxc = 0.0;
+                for (std::size_t i = 0; i < nPartials; ++i) {
+                    const double w = pts[i].w * mult[i];
+                    sw  += w;
+                    sx  += w * pts[i].x;
+                    sc  += w * pts[i].c;
+                    sxx += w * pts[i].x * pts[i].x;
+                    sxc += w * pts[i].x * pts[i].c;
+                }
+                if (sw <= 1e-12) return false;
+                const double meanX = sx / sw;
+                const double meanC = sc / sw;
+                const double varX = sxx / sw - meanX * meanX;
+                if (varX < 2.0) return false;
+                const double covXC = sxc / sw - meanX * meanC;
+                const double ridge = (nPartials == 2) ? 12.0 : 3.0;
+                outSlope = std::clamp(covXC / (varX + ridge), 0.0, maxAlpha);
+                outIntercept = meanC - outSlope * meanX;
+                double ssTot = 0.0, ssRes = 0.0;
+                for (std::size_t i = 0; i < nPartials; ++i) {
+                    const double w = pts[i].w * mult[i];
+                    const double dTot = pts[i].c - meanC;
+                    const double dRes = pts[i].c - (outIntercept + outSlope * pts[i].x);
+                    ssTot += w * dTot * dTot;
+                    ssRes += w * dRes * dRes;
+                }
+                outRSq = (ssTot > 1e-9) ? (1.0 - ssRes / ssTot) : 1.0;
+                return true;
+            };
+
+            std::array<double, kMaxFletcherOrder> mult{};
+            mult.fill(1.0);
+            double instAlpha = 0.0, c1 = 0.0, rSq = 0.0;
+            if (!fitPass(mult, instAlpha, c1, rSq)) return;
+            if (nPartials >= 3) {
+                for (std::size_t i = 0; i < nPartials; ++i) {
+                    const double resid = std::abs(pts[i].c - (c1 + instAlpha * pts[i].x));
+                    mult[i] = (resid <= 3.5) ? 1.0 : (3.5 / resid);
+                }
+                fitPass(mult, instAlpha, c1, rSq);
+                if (instAlpha > 0.22 && rSq < 0.34) return;
+            }
+            alphaB = seeded ? (0.80 * alphaB + 0.20 * instAlpha) : instAlpha;
+            seeded = true;
+        }
+
+        double stretchAtOrder(std::size_t harmonicIdx) const noexcept {
+            const double k = static_cast<double>(harmonicIdx + 1);
+            return alphaB * (k * k - 1.0);
+        }
     };
 
     void clearMonoTrackState() noexcept {
-        if (anchorMonoHz_ > 0.0) {
-            releaseAnchorHz_ = anchorMonoHz_;
-            releaseRms_ = std::max(prevCleanSpecRms_, 1e-6);
-            releaseCooldownHops_ = 46;
-        }
+        hmm_.forceUnvoiced(prevCleanSpecRms_);
+        resetNoteLoopOnly();
+    }
+
+    void resetNoteLoopOnly() noexcept {
         lastMonoHz_ = 0.0;
-        anchorMonoHz_ = 0.0;
-        settledMonoHz_ = 0.0;
-        peakNoteRms_ = 0.0;
-        prevTailRms_ = 0.0;
-        deepTailFlatHops_ = 0;
         lastTargetHz_ = 0.0;
         lastClarity_ = 0.0;
         lastMatchedString_ = -1;
-        pendingMonoHz_ = 0.0;
-        pendingStreak_ = 0;
-        acqCount_ = 0;
-        acqBuf_.fill(0.0);
-        monoHoldGrace_ = 0;
         attackBlankHops_ = 0;
-        onsetActiveHops_ = 0;
+        hardOnsetHops_ = 0;
         repluckClampHops_ = 0;
         sustainHops_ = 0;
+        acqCount_ = 0;
+        acqBuf_.fill(0.0);
         pitchHistCount_ = 0;
         pitchHistHead_ = 0;
         noteTrackHops_ = 0;
-        filtStage1Cents_ = 0.0;
-        filtStage2Cents_ = 0.0;
+        pllCoastHops_ = 0;
         filtTargetHz_ = 0.0;
-        harmonicStretchCents_.fill(0.0);
+        trackedStateIdx_ = 0;
+        monoKalman_.reset();
+        for (auto& hk : harmKalman_) hk.reset();
+        fletcher_.reset();
         pitchHist_.fill(0.0);
         lockIn_.reset();
         lastHarmonics_ = {};
@@ -2098,6 +3707,19 @@ private:
             sum += filter_[i];
         }
         for (auto& tap : filter_) tap /= sum;
+    }
+
+    void buildSubDecimationFilter() noexcept {
+        constexpr double cutoff = 0.106;  // 4:1 anti-alias low-pass (~1270 Hz @ 12 kHz -> 3 kHz sub-band)
+        const double middle = static_cast<double>(subFilter_.size() / 2);
+        double sum = 0.0;
+        for (std::size_t i = 0; i < subFilter_.size(); ++i) {
+            const double x = static_cast<double>(i) - middle;
+            const double sinc = (x == 0.0) ? (2.0 * cutoff) : (std::sin(tau * cutoff * x) / (tau * x / 2.0));
+            subFilter_[i] = sinc * (0.54 - 0.46 * std::cos(tau * static_cast<double>(i) / static_cast<double>(subFilter_.size() - 1)));
+            sum += subFilter_[i];
+        }
+        for (double& tap : subFilter_) tap /= sum;
     }
 
     bool resolveMonoTarget(double hz, double& outTargetHz, int& outMatchedString) const {
@@ -2137,465 +3759,825 @@ private:
         return true;
     }
 
-    static bool candIsSubLow(double hz) noexcept { return hz < 32.0; }
-
-    double minDistanceToTargets(double hz) const noexcept {
+    int resolveHmmStateIndex(double hz, int matchedString) const noexcept {
         if (config_.mode == Mode::mono && config_.lockedTargetHz > 0.0) {
-            return std::abs(cents(hz, config_.lockedTargetHz));
+            return 1;
         }
-        double best = 1e9;
-        for (std::size_t i = 0; i < config_.stringCount; ++i) {
-            best = std::min(best, std::abs(cents(hz, config_.targetsHz[i])));
+        if (config_.stringCount > 0 && matchedString >= 0) {
+            return std::clamp(matchedString + 1, 1, CausalPitchHmm::kMaxVoices);
         }
-        return best;
+        // Chromatic MIDI semitone 8..123 -> state 1..116 (covers C0 16.35 Hz even at A4=500 Hz up to D8+!)
+        const int midi = static_cast<int>(std::lround(69.0 + 12.0 * std::log2(std::max(1.0, hz) / config_.referenceHz)));
+        return std::clamp(midi - 7, 1, CausalPitchHmm::kMaxVoices);
     }
 
-    // Disambiguates true low wound strings (6E2, 5A2, Bass) whose 2f/3f/4f overtones are stronger than 1f,
-    // EVEN when 3*5A2 (330 Hz) or 4*6E2 (329.6 Hz) lands directly on top of 1st string E4 (329.63 Hz)!
-    double disambiguateSubHarmonic(double candHz,
-                                   double candClarity,
-                                   const NsdfResult& nsdf,
-                                   const PeakFrame& peaks,
-                                   double lowerHz) const {
-        const bool hasTargets = (config_.stringCount > 0) || (config_.mode == Mode::mono && config_.lockedTargetHz > 0.0);
-        const auto* candPk = nearestPeak(peaks, candHz, std::max(peaks.bin * 1.2, candHz * 0.025));
-        const double candAmp = candPk ? candPk->amplitude : 0.0;
-        double bestHz = candHz;
-        double bestMetric = 0.0;
+    int activeHmmVoiceCount() const noexcept {
+        if (config_.mode == Mode::mono && config_.lockedTargetHz > 0.0) return 1;
+        if (config_.stringCount > 0) {
+            return std::clamp(static_cast<int>(config_.stringCount), 1, CausalPitchHmm::kMaxVoices);
+        }
+        return CausalPitchHmm::kMaxVoices;
+    }
 
-        for (int div : {2, 3, 4, 5, 6}) {
-            const double subHz = candHz / static_cast<double>(div);
-            if (subHz < lowerHz) continue;
-            // Divisors 5 & 6 recover phone-mic Bass fundamentals (B0..D#2 < 78 Hz) where 5f/6f dominate 1f/2f!
-            if (div >= 5 && subHz >= 78.0) continue;
-            if (hasTargets && minDistanceToTargets(subHz) > 80.0) continue;
+    static bool isPrimeOrUnitHarmonic(int k) noexcept {
+        return k == 1 || k == 2 || k == 3 || k == 5 || k == 7 || k == 11 || k == 13 || k == 17 || k == 19;
+    }
 
-            const double subClarity = nsdf_.clarityNearHz(nsdf, subHz, 45.0);
-            const std::size_t fitHarmCnt = (subHz < 85.0) ? 14 : 12;
-            const std::size_t scanHarmCnt = (subHz < 85.0) ? 12 : 10;
-            const Fit subFit = fitAt(subHz, peaks, fitHarmCnt);
+    // Checks whether a missing-1f candidate f0 is actually the linear superposition of two simultaneously
+    // ringing musical notes p*f0 and q*f0 (e.g. unmuted 4th {3,4} or 5th {2,3} where >91% of power is in {p*k} U {q*k}).
+    static bool isTwoNoteDyadSuperposition(const Fit& fit,
+                                           std::size_t count,
+                                           double candHz,
+                                           double prevHz,
+                                           double lingerOldHz,
+                                           unsigned prevVoicedHops) noexcept {
+        double totalPow = 0.0;
+        const std::size_t lim = std::min<std::size_t>(maxHarmonics, count);
+        for (std::size_t i = 0; i < lim; ++i) {
+            if (fit.peaks[i] && fit.peaks[i]->snr >= 2.25) {
+                const double a = fit.peaks[i]->amplitude;
+                totalPow += a * a;
+            }
+        }
+        if (totalPow <= 1e-16) return false;
 
-            int nonMultStrong = 0;
-            int nonMultMild = 0;
-            double nonMultSnrSum = 0.0;
-            for (std::size_t i = 0; i < scanHarmCnt; ++i) {
+        struct DyadPair { int p; int q; };
+        constexpr DyadPair kDyads[] = {{2, 3}, {3, 4}, {3, 5}, {4, 5}, {2, 5}};
+        for (const auto& d : kDyads) {
+            double powPOnly = 0.0;
+            double powQOnly = 0.0;
+            double powUnion = 0.0;
+            int cleanOutsidePeaks = 0;
+            for (std::size_t i = 0; i < lim; ++i) {
+                const auto* pk = fit.peaks[i];
+                if (!pk || pk->snr < 2.25) continue;
                 const int h = static_cast<int>(i + 1);
-                if ((h % div) == 0) continue;  // Skip harmonics shared with candHz!
-                const auto* p = subFit.peaks[i];
-                if (!p) continue;
-                // Require genuine partial amplitude relative to candHz (blocks random background speckles from dividing 1E4 -> 5A2/6E2!)
-                if (candAmp > 0.0 && p->amplitude < candAmp * 0.11) continue;
-                if (p->snr >= 3.35) ++nonMultStrong;
-                if (p->snr >= 2.55) {
-                    ++nonMultMild;
-                    nonMultSnrSum += (p->snr - 2.0) / std::sqrt(static_cast<double>(h));
+                const double p2 = pk->amplitude * pk->amplitude;
+                const bool divP = ((h % d.p) == 0);
+                const bool divQ = ((h % d.q) == 0);
+                if (divP || divQ) {
+                    powUnion += p2;
+                    if (divP && !divQ) powPOnly += p2;
+                    if (divQ && !divP) powQOnly += p2;
+                } else if (pk->snr >= 3.10 && pk->sharpness >= 0.45 && pk->coherence >= 0.46) {
+                    // Genuine narrowband partial outside {p*k} U {q*k} (e.g. 7f=579 Hz or 5f=413 Hz on bright 6E2!)
+                    // cannot be synthesized by two linear strings p*f0 and q*f0!
+                    ++cleanOutsidePeaks;
                 }
             }
+            if (cleanOutsidePeaks >= 1) continue;
 
-            const bool orphanOvertone = hasTargets &&
-                                        minDistanceToTargets(candHz) > 82.0 &&
-                                        minDistanceToTargets(subHz) <= 75.0 &&
-                                        (subClarity >= 0.42 || subFit.snrCount >= 1);
-
-            const bool strongerSubPeriod = (candClarity > 0.0 && subClarity > candClarity + 0.012 && nonMultMild >= 1);
-
-            const bool provenSubSeries = (nonMultStrong >= 1 && nonMultMild >= 2 && (subClarity >= candClarity * 0.76 || candHz > 200.0)) ||
-                                         (nonMultStrong >= 2 && nonMultSnrSum >= 3.2);
-
-            if (orphanOvertone || strongerSubPeriod || provenSubSeries) {
-                const double metric = subClarity * 4.0 + nonMultSnrSum + (orphanOvertone ? 2.0 : 0.0);
-                if (metric > bestMetric) {
-                    bestMetric = metric;
-                    const double refined = estimateHz(subFit);
-                    bestHz = (std::abs(cents(refined, subHz)) <= 35.0) ? refined : subHz;
+            const double outsideRatio = (totalPow - powUnion) / totalPow;
+            const double maxOutside = (d.p == 2) ? 0.038 : 0.090;
+            if (outsideRatio <= maxOutside && powPOnly >= totalPow * 0.022 && powQOnly >= totalPow * 0.022) {
+                if (d.p == 2 && d.q == 3) {
+                    // Only treat 2*f0 or 3*f0 as an already-ringing separate string if it rang stably (>=12 hops),
+                    // preventing a brief 1-3 hop 3f (B3) overtone flash from reverse-locking out true 6E2!
+                    const auto matchesStableNote = [&](double fNote) noexcept {
+                        return (prevHz > 0.0 && prevVoicedHops >= 12 && std::abs(cents(fNote, prevHz)) <= 65.0) ||
+                               (lingerOldHz > 0.0 && std::abs(cents(fNote, lingerOldHz)) <= 65.0);
+                    };
+                    const bool componentAlreadyRinging = matchesStableNote(candHz * 2.0) || matchesStableNote(candHz * 3.0);
+                    const auto* pk2 = fit.peaks[1];
+                    const auto* pk3 = fit.peaks[2];
+                    const auto* pk4 = fit.peaks[3];
+                    const auto* pk6 = (lim >= 6) ? fit.peaks[5] : nullptr;
+                    const auto* pk8 = (lim >= 8) ? fit.peaks[7] : nullptr;
+                    const auto* pk9 = (lim >= 9) ? fit.peaks[8] : nullptr;
+                    const double pow24 = (pk2 ? pk2->amplitude * pk2->amplitude : 0.0) +
+                                         (pk4 ? pk4->amplitude * pk4->amplitude : 0.0);
+                    const bool bridgePicked89Pair = (!componentAlreadyRinging &&
+                                                     pk3 && pk3->snr >= 2.80 &&
+                                                     pk8 && pk8->snr >= 3.00 &&
+                                                     pk9 && pk9->snr >= 3.00 &&
+                                                     pow24 < powPOnly * 0.40);
+                    if (bridgePicked89Pair) {
+                        continue;
+                    }
+                    if (!componentAlreadyRinging &&
+                        pk2 && pk2->snr >= 2.55 &&
+                        pk3 && pk3->snr >= 2.55 &&
+                        ((pk4 && pk4->snr >= 2.40) || (pk6 && pk6->snr >= 2.65))) {
+                        const double f2Base = pk2->hz * 0.5;
+                        const double c32 = cents(pk3->hz / 3.0, f2Base);
+                        if (c32 >= -1.75 && c32 <= 22.0) {
+                            continue;
+                        }
+                    }
                 }
+                return true;
             }
         }
-        return bestHz;
+        return false;
     }
 
-    // Sustaining Harmonic Continuity Tracker:
-    // Tracks surviving harmonics (1f..6f) + NSDF period down to SNR ~2.55 / Clarity >= 0.40 without overtone flips!
-    MonoCandidate evaluateSustainingHold(const NsdfResult& nsdf,
-                                         const PeakFrame& peaks,
-                                         double heldHz,
-                                         double lowerHz) const {
-        MonoCandidate out;
-        if (heldHz <= 0.0) return out;
+    // Evaluates all plausible fundamental hypotheses using SWIPE' prime-weighted peak-minus-valley scoring
+    void evaluateSwipeCandidates(const NsdfResult& nsdf,
+                                 const PeakFrame& peaks,
+                                 double lowerHz,
+                                 double upperHz,
+                                 double baseGate,
+                                 bool onsetActive,
+                                 std::array<SwipeCandidate, CausalPitchHmm::kMaxVoices + 1>& outStates) const {
+        for (auto& s : outStates) s = SwipeCandidate{};
+        if (peaks.spectralRms <= 1e-9) return;
 
-        const bool strongMode = (config_.noiseSuppression == NoiseSuppression::strong);
-        const bool isPickup = (config_.inputProfile == InputProfile::pickup);
-        const double heldClarity = nsdf_.clarityNearHz(nsdf, heldHz, 55.0);
-        const std::size_t maxHoldHarm = (heldHz < 130.0) ? 10 : 6;
-        const Fit fit = fitAt(heldHz, peaks, std::max<std::size_t>(10, maxHoldHarm));
-
-        double weightedHzSum = 0.0;
-        double weightSum = 0.0;
-        double coherentWeightSum = 0.0;
-        double bestPartialSnr = 0.0;
-        int validPartialCnt = 0;
-        int coherentPartialCnt = 0;
-        int strongPartialCnt = 0;
-        const double minPartSnr = strongMode ? 2.55 : (isPickup ? 2.50 : 2.30);
-        const bool has1f = (fit.peaks[0] && fit.peaks[0]->snr >= (strongMode ? 2.85 : (isPickup ? 2.75 : 2.50)) &&
-                            std::abs(cents(fit.peaks[0]->hz, heldHz)) <= 48.0);
-        for (std::size_t i = 0; i < maxHoldHarm; ++i) {
-            const auto* p = fit.peaks[i];
-            if (!p || p->snr < minPartSnr) continue;
-            const double k = static_cast<double>(i + 1);
-            const double estF0 = p->hz / k;
-            if (std::abs(cents(estF0, heldHz)) > 48.0) continue;
-            ++validPartialCnt;
-            if (p->snr >= 3.65) ++strongPartialCnt;
-            bestPartialSnr = std::max(bestPartialSnr, p->snr);
-            const double ex = p->snr - 1.75;
-            const double w = (ex * ex * (0.4 + 0.6 * p->coherence)) / std::pow(k, 1.40);
-            weightedHzSum += estF0 * w;
-            weightSum += w;
-            if (p->coherence >= 0.52) {
-                ++coherentPartialCnt;
-                coherentWeightSum += (ex * p->coherence) / std::pow(k, 0.45);
+        // 1. Collect deduplicated fundamental hypotheses (zero heap allocations):
+        //    Push direct spectral peaks & shortest-lag NSDF maxima FIRST before subharmonic divisions
+        //    so high-frequency tones (e.g. C7 2093 Hz where NSDF has 70+ multiple-period lobes) are never crowded out!
+        std::array<double, 96> rawPool{};
+        std::size_t rawCnt = 0;
+        auto pushCand = [&](double f) {
+            if (f < lowerHz || f > upperHz || !std::isfinite(f) || rawCnt >= rawPool.size()) return;
+            for (std::size_t i = 0; i < rawCnt; ++i) {
+                if (std::abs(cents(f, rawPool[i])) <= 22.0) return;
             }
+            rawPool[rawCnt++] = f;
+        };
+
+        if (hmm_.isVoiced()) {
+            if (lockIn_.isActive() && lockIn_.maxConfidence() >= 0.45) pushCand(lockIn_.carrierF0());
+            pushCand(hmm_.activeHz_);
+        }
+        if (config_.lockedTargetHz > 0.0) pushCand(config_.lockedTargetHz);
+
+        std::array<Peak, 12> topPeaks{};
+        const auto topEnd = std::partial_sort_copy(
+            peaks.peaks.begin(), peaks.peaks.end(),
+            topPeaks.begin(), topPeaks.end(),
+            [](const Peak& a, const Peak& b) { return a.snr > b.snr; });
+
+        // 1a. Direct high-SNR spectral peaks (d == 1) + McLeod primary NSDF period
+        if (nsdf.valid && nsdf.clarity >= 0.28) {
+            pushCand(nsdf.hz);
+        }
+        for (auto it = topPeaks.begin(); it != topEnd; ++it) {
+            if (it->snr < 2.45) break;
+            pushCand(it->hz);
         }
 
-        const double minHoldClarity = strongMode ? 0.44 : (isPickup ? 0.43 : 0.38);
-        const bool aliveByNsdf = (heldClarity >= minHoldClarity && bestPartialSnr >= (strongMode ? 2.55 : 2.28)) ||
-                                 (heldClarity >= (strongMode ? 0.60 : 0.50) && validPartialCnt >= 1);
-        const bool aliveByPhase = (bestPartialSnr >= (strongMode ? 2.95 : 2.50) && weightSum > 0.22);
-        // Subharmonic phase-coherent stack keeps 6E2/5A2/Bass alive through 2f..8f even when 50-130 Hz fan roar buries 1f!
-        const bool aliveByCoherentStack = (coherentPartialCnt >= 2 && coherentWeightSum >= (strongMode ? 1.25 : 0.95));
-        const bool aliveByLockIn = (lastTargetHz_ > 0.0 && lockIn_.isLockedTo(lastTargetHz_) &&
-                                    lockIn_.maxConfidence() >= (strongMode ? 0.55 : 0.48) && validPartialCnt >= 1);
-        if (!aliveByNsdf && !aliveByPhase && !aliveByCoherentStack && !aliveByLockIn) return out;
-
-        double refinedHz = heldHz;
-        double nsdfNearHeld = 0.0;
+        // 1b. First 12 shortest-lag (highest-Hz) NSDF maxima + Top-12 highest-clarity long-lag NSDF maxima
+        //     (ensures C0/B0 T0 lags beyond 16th overtone ripple are NEVER truncated!)
+        std::size_t nsdfPushed = 0;
         for (const auto& km : nsdf.maxima) {
-            if (std::abs(cents(km.hz, heldHz)) <= 42.0) {
-                nsdfNearHeld = km.hz;
-                break;
+            if (km.clarity < 0.28) continue;
+            pushCand(km.hz);
+            if (++nsdfPushed >= 12) break;
+        }
+        if (nsdf.maxima.size() > 12) {
+            std::array<NsdfKeyMax, 14> bestLobes{};
+            const auto lobeEnd = std::partial_sort_copy(
+                nsdf.maxima.begin(), nsdf.maxima.end(),
+                bestLobes.begin(), bestLobes.end(),
+                [](const NsdfKeyMax& a, const NsdfKeyMax& b) { return a.clarity > b.clarity; });
+            for (auto it = bestLobes.begin(); it != lobeEnd; ++it) {
+                if (it->clarity < 0.28) break;
+                pushCand(it->hz);
             }
         }
-        if (has1f || validPartialCnt >= 2) {
-            const double phaseHz = estimateHz(fit);
-            if (std::abs(cents(phaseHz, heldHz)) <= 48.0) {
-                const double binsPerHarm = heldHz / std::max(1e-6, peaks.bin);
-                if (heldHz < 98.0 && sustainHops_ < 16 && heldClarity >= 0.76 && nsdfNearHeld > 0.0 && binsPerHarm < 15.0) {
-                    const double fillW = std::clamp((static_cast<double>(sustainHops_) - 8.0) / 8.0, 0.0, 1.0);
-                    refinedHz = nsdfNearHeld * std::exp2((cents(phaseHz, nsdfNearHeld) * fillW) / 1200.0);
-                } else {
-                    refinedHz = phaseHz;
+
+        // 1c. Pairwise Harmonic Difference-Frequency Comb (Delta f = f_{j} - f_{i}):
+        //     Directly recovers missing-1f..5f sub-bass fundamentals (C0 16.35 Hz, B0 30.87 Hz, 6E2 82.41 Hz)
+        //     from upper overtone spacing (e.g. C0 6f..15f = 98.1, 114.5, 130.8, 147.2 Hz -> Delta f = 16.35 Hz!)
+        //     without blind 1/5..1/12 single-peak divisions that would spawn room/chimera ghosts.
+        if (lowerHz < 165.0 && peaks.peaks.size() >= 3) {
+            std::array<Peak, 28> lowTonal{};
+            std::size_t ltCnt = 0;
+            for (const auto& pk : peaks.peaks) {
+                if (pk.hz > 1750.0) break;
+                if (pk.hz >= std::max(30.0, lowerHz * 0.95) && pk.snr >= 2.38 && pk.sharpness >= 0.38) {
+                    lowTonal[ltCnt++] = pk;
+                    if (ltCnt >= lowTonal.size()) break;
                 }
-            } else if (weightSum > 0.0) refinedHz = weightedHzSum / weightSum;
-        } else if (weightSum > 0.0) {
-            refinedHz = weightedHzSum / weightSum;
-        } else {
-            for (const auto& km : nsdf.maxima) {
-                if (std::abs(cents(km.hz, heldHz)) <= 48.0) {
-                    refinedHz = km.hz;
-                    break;
-                }
             }
-        }
-        if (refinedHz < lowerHz) return out;
-
-        // Dying-Tail USB/Phase Spur Brake (Natural Downward Pluck-Relaxation Safe!):
-        // Never compare against a sharp frame-0 pluck spike (+7..+11c): compare only against settledMonoHz_
-        // in the true single-partial dying whisper (validPartialCnt <= 1 && deepTail), so 6E2/5A2 relaxing
-        // naturally from +7c -> -3c sustains for its full 8-10s lifetime while +21.8c (333.8 Hz) USB spurs are blocked!
-        const double refSettled = (settledMonoHz_ > 0.0) ? settledMonoHz_ : heldHz;
-        const bool deepTail = (peakNoteRms_ > 0.0 && peaks.spectralRms < peakNoteRms_ * 0.14);
-        if (std::abs(cents(refinedHz, heldHz)) > 11.0) {
-            return out;
-        }
-        const bool decayedSingleTail = (strongPartialCnt <= 1) &&
-            ((peakNoteRms_ > 0.0 && peaks.spectralRms < peakNoteRms_ * 0.24) || bestPartialSnr < 5.4);
-        if ((validPartialCnt <= 1 && decayedSingleTail) || deepTail) {
-            const double driftFromSettled = cents(refinedHz, refSettled);
-            // Block sharp upward spur snaps (> +3.0c, e.g. +11.4c phase kick / +21.8c 333.8 Hz USB spur)
-            // while allowing gentle natural downward string relaxation down to -8.5c!
-            if (driftFromSettled > 3.0 || driftFromSettled < -8.5 || std::abs(cents(refinedHz, heldHz)) > 3.2) {
-                return out;
-            }
-        }
-        if (isPickup && validPartialCnt <= 1 && deepTail && deepTailFlatHops_ > 40) {
-            return out;  // Break stationary ADC idle spur hold after real piezo string finished decaying
-        }
-
-        double targetHz = 0.0;
-        int matchedStr = -1;
-        if (!resolveMonoTarget(refinedHz, targetHz, matchedStr)) return out;
-
-        const double snrClarity = std::clamp((bestPartialSnr - 2.1) / 8.0, 0.0, 1.0);
-        out.valid = true;
-        out.hz = refinedHz;
-        out.targetHz = targetHz;
-        out.clarity = std::clamp(std::max(heldClarity, snrClarity), 0.35, 1.0);
-        out.cov = std::max(0.25, coverage(refinedHz, peaks, lowerHz * 0.90, true));
-        out.matchedString = matchedStr;
-        return out;
-    }
-
-    MonoCandidate evaluateFreshMono(const NsdfResult& nsdf,
-                                    const PeakFrame& peaks,
-                                    double lowerHz,
-                                    double upperHz,
-                                    double heldHz,
-                                    bool onsetActive) const {
-        MonoCandidate out;
-        double coarseHz = 0.0;
-        double clarity = 0.0;
-        const bool strongMode = (config_.noiseSuppression == NoiseSuppression::strong);
-
-        // Stage 1 Primary: Stationary-Whitened Band-Limited NSDF Periodicity Detector (16 Hz .. 1350 Hz)
-        if (nsdf.valid && nsdf.clarity >= (strongMode ? 0.49 : 0.46)) {
-            const double cand = disambiguateSubHarmonic(nsdf.hz, nsdf.clarity, nsdf, peaks, lowerHz);
-            bool supportedBySpectrum = (cand < 32.0);
-            if (!supportedBySpectrum) {
-                const Fit chk = fitAt(cand, peaks, 8);
-                const bool hasLowPartial = (chk.peaks[0] != nullptr) || (chk.peaks[1] != nullptr) || (chk.peaks[2] != nullptr);
-                supportedBySpectrum = hasLowPartial && (hasUnitHarmonicGcd(chk.evidence) || chk.peaks[0] != nullptr || cand < 260.0);
-            }
-            if (supportedBySpectrum) {
-                coarseHz = cand;
-                clarity = std::max(nsdf.clarity, nsdf_.clarityNearHz(nsdf, coarseHz, 45.0));
-            }
-        }
-
-        // Fallback / Ultra-High-Note (> 1200 Hz up to 4800 Hz, or extreme missing-1f) Spectral Fit
-        if (coarseHz <= 0.0 && !peaks.peaks.empty()) {
-            const double refRms = std::max(1e-9, peaks.spectralRms);
-            if (peaks.strongest >= refRms * 0.19 || peaks.maxSnr >= 4.2) {
-                const Fit specFit = monoFit(peaks, lowerHz, upperHz, config_.inputProfile);
-                const bool passesCoherentStack = (specFit.coherentCount >= 3 && specFit.coherentScore >= (strongMode ? 4.8 : 4.0) &&
-                                                  hasUnitHarmonicGcd(specFit.evidence));
-                const bool passesSpec = passesCoherentStack ||
-                                        (specFit.snrCount >= 3 && specFit.snrScore >= 4.8) ||
-                                        (specFit.snrCount >= 2 && specFit.snrScore >= 6.0) ||
-                                        (specFit.snrCount >= 1 && specFit.snrScore >= (strongMode ? 8.6 : 7.6));
-                if (passesSpec) {
-                    const double specHz = estimateHz(specFit);
-                    if (specHz >= lowerHz) {
-                        const double cand = disambiguateSubHarmonic(specHz, 0.0, nsdf, peaks, lowerHz);
-                        const double nsdfAtCand = nsdf_.clarityNearHz(nsdf, cand, 55.0);
-                        const Fit candFit = fitAt(cand, peaks, 10);
-                        const bool lowStringCoherentOverNoise = (cand < 155.0 && candFit.coherentCount >= 3 &&
-                                                                 candFit.coherentScore >= (strongMode ? 5.0 : 4.2) &&
-                                                                 hasUnitHarmonicGcd(candFit.evidence));
-                        if (cand > 1150.0 || nsdfAtCand >= (strongMode ? 0.40 : 0.36) ||
-                            specFit.snrScore >= 14.0 || lowStringCoherentOverNoise) {
-                            coarseHz = cand;
-                            clarity = (cand > 1150.0)
-                                ? std::clamp(0.42 + specFit.snrScore * 0.055, 0.52, 0.98)
-                                : std::max(nsdfAtCand, std::clamp(0.36 + specFit.snrScore * 0.035, 0.42, 0.88));
+            if (ltCnt >= 3) {
+                for (std::size_t i = 0; i + 1 < ltCnt; ++i) {
+                    for (std::size_t j = i + 1; j <= std::min<std::size_t>(ltCnt - 1, i + 3); ++j) {
+                        const double rawDiff = lowTonal[j].hz - lowTonal[i].hz;
+                        for (int divStep : {1, 2}) {
+                            const double df = rawDiff / static_cast<double>(divStep);
+                            if (df < lowerHz * 0.96 || df > std::min(upperHz, 165.0)) continue;
+                            std::array<double, 16> implied{};
+                            std::size_t impCnt = 0;
+                            int g = 0;
+                            for (std::size_t m = 0; m < ltCnt && impCnt < implied.size(); ++m) {
+                                const int ord = static_cast<int>(std::lround(lowTonal[m].hz / df));
+                                if (ord < 1 || ord > static_cast<int>(maxHarmonics)) continue;
+                                const double expected = df * static_cast<double>(ord);
+                                if (std::abs(lowTonal[m].hz - expected) <= std::max(peaks.bin * 0.65, expected * 0.028)) {
+                                    implied[impCnt++] = lowTonal[m].hz / static_cast<double>(ord);
+                                    g = (g == 0) ? ord : std::gcd(g, ord);
+                                }
+                            }
+                            if (impCnt >= 3 && g == 1) {
+                                std::nth_element(implied.begin(),
+                                                 implied.begin() + static_cast<std::ptrdiff_t>(impCnt / 2),
+                                                 implied.begin() + static_cast<std::ptrdiff_t>(impCnt));
+                                pushCand(implied[impCnt / 2]);
+                            }
                         }
                     }
                 }
             }
         }
 
-        if (coarseHz < lowerHz || coarseHz > upperHz) return out;
-
-        // Guard against decaying-string overtone flip when heldCand dipped for 1 hop without an onset
-        if (heldHz > 0.0 && !onsetActive) {
-            for (int mult : {2, 3, 4}) {
-                if (std::abs(cents(coarseHz, heldHz * static_cast<double>(mult))) <= 42.0) {
-                    coarseHz /= static_cast<double>(mult);
-                    break;
-                }
+        // 1d. Sub-harmonic divisions d in {2, 3, 4} for direct low-order partials
+        nsdfPushed = 0;
+        for (const auto& km : nsdf.maxima) {
+            if (km.clarity < 0.28) continue;
+            for (int d : {2, 3, 4}) {
+                pushCand(km.hz / static_cast<double>(d));
+            }
+            if (++nsdfPushed >= 14) break;
+        }
+        for (auto it = topPeaks.begin(); it != topEnd; ++it) {
+            if (it->snr < 2.45) break;
+            for (int d : {2, 3, 4}) {
+                pushCand(it->hz / static_cast<double>(d));
             }
         }
 
-        // Stage 2: Refine coarse fundamental to +-0.01 cent strobe precision via FFT Phase Vocoder.
-        // For low bass (<95 Hz) during the initial window-fill hops (sustainHops_ < 16) where FFT harmonic spacing
-        // (coarseHz / peaks.bin) is <14 bins, high-clarity time-domain NSDF has zero window-edge partial interference!
-        const Fit refinedFit = fitAt(coarseHz, peaks, 12);
-        double finalHz = coarseHz;
-        if (refinedFit.snrCount >= 1 || (refinedFit.peaks[0] && refinedFit.peaks[0]->snr >= 2.5)) {
-            const double phaseEst = estimateHz(refinedFit);
-            if (std::abs(cents(phaseEst, coarseHz)) <= 42.0) {
-                const double binsPerHarm = coarseHz / std::max(1e-6, peaks.bin);
-                if (coarseHz < 98.0 && sustainHops_ < 16 && clarity >= 0.76 && binsPerHarm < 15.0) {
-                    const double fillW = std::clamp((static_cast<double>(sustainHops_) - 8.0) / 8.0, 0.0, 1.0) *
-                                         std::clamp((binsPerHarm - 5.0) / 10.0, 0.0, 1.0);
-                    finalHz = coarseHz * std::exp2((cents(phaseEst, coarseHz) * fillW) / 1200.0);
-                } else {
-                    finalHz = phaseEst;
-                }
-            }
-        }
-
-        // Block isolated single-partial mechanical hum sitting inside broadband fan/appliance noise when idle:
-        // Genuine pure tones (tuning fork, flute, sine calibrator) have high whitened purity or high clarity,
-        // while plucked/bowed/reed instruments have >= 2 harmonics or a dynamic onset!
-        const double harmRms = harmonicPowerRms(refinedFit, 10);
-        const double rawPurity = harmRms / std::max(1e-9, peaks.rawSpectralRms);
-        const double cleanPurity = harmRms / std::max(1e-9, peaks.spectralRms);
-        // Reject single-bin turbulent fan/motor spikes even when narrowbandFluxJump tripped onsetActive!
-        if (peaks.bgNoiseRatio >= 0.30 && refinedFit.snrCount <= 1 && !candIsSubLow(finalHz)) {
-            if (config_.stringCount > 0 && heldHz <= 0.0 && minDistanceToTargets(finalHz) > 30.0) {
-                return out;  // Real plucked strings have >=2 harmonics; off-target 1-bin spikes in fan roar are turbulence!
-            }
-            const bool highConfidencePure = (clarity >= (strongMode ? 0.84 : 0.80) &&
-                                             (rawPurity >= 0.50 || (cleanPurity >= 0.62 && refinedFit.snrScore >= 5.5)));
-            if (!highConfidencePure) return out;
-        }
-        if (!onsetActive && heldHz <= 0.0 && refinedFit.snrCount <= 1 && !candIsSubLow(finalHz)) {
-            if (releaseCooldownHops_ > 0 && releaseAnchorHz_ > 0.0 &&
-                std::abs(cents(finalHz, releaseAnchorHz_)) <= 75.0 &&
-                peaks.spectralRms <= releaseRms_ * 1.65) {
-                return out;  // Block non-rising single-partial dying residue / USB spur right after note release!
-            }
-            const bool isPickup = (config_.inputProfile == InputProfile::pickup);
-            const double minIdlePureSnr = isPickup ? 8.5 : 3.8;
-            const bool genuinePureTone = (!isPickup && rawPurity >= (strongMode ? 0.62 : 0.45) && clarity >= (strongMode ? 0.82 : 0.75) && refinedFit.snrScore >= 4.2) ||
-                                         (cleanPurity >= (isPickup ? 0.78 : 0.58) && clarity >= (isPickup ? 0.88 : 0.76) && refinedFit.snrScore >= minIdlePureSnr && peaks.spectralRms >= gate_ * (isPickup ? 1.85 : 1.0));
-            if (!genuinePureTone) return out;
-        }
-
-        const double rawCov = coverage(finalHz, peaks, lowerHz * 0.90, false);
-        const double wCov = coverage(finalHz, peaks, lowerHz * 0.90, true);
-        const double cov = std::max(rawCov, wCov);
-
-        const double reqClarity = strongMode ? 0.67 : 0.65;
-        const bool cleanPeriodicEntry = (clarity >= reqClarity && (peaks.maxSnr >= (strongMode ? 5.1 : 4.8) || candIsSubLow(finalHz)));
-        const bool harmonicLineEntry = (clarity >= (strongMode ? 0.50 : 0.47) &&
-                                        (refinedFit.snrScore >= (strongMode ? 5.0 : 4.5) ||
-                                         (refinedFit.snrCount >= 2 && refinedFit.snrScore >= (strongMode ? 4.0 : 3.7))));
-        const bool coherentStackEntry = (refinedFit.coherentCount >= 3 &&
-                                         refinedFit.coherentScore >= (strongMode ? 4.9 : 4.1) &&
-                                         hasUnitHarmonicGcd(refinedFit.evidence));
-        if (!cleanPeriodicEntry && !harmonicLineEntry && !coherentStackEntry &&
-            refinedFit.snrScore < (strongMode ? 6.8 : 6.2)) return out;
-        if (cov < 0.20 && clarity < 0.74) return out;
-
-        double targetHz = 0.0;
-        int matchedStr = -1;
-        if (!resolveMonoTarget(finalHz, targetHz, matchedStr)) return out;
-
-        out.valid = true;
-        out.hz = finalHz;
-        out.targetHz = targetHz;
-        out.clarity = std::clamp(clarity, 0.0, 1.0);
-        out.cov = cov;
-        out.matchedString = matchedStr;
-        return out;
-    }
-
-    MonoCandidate evaluateMono(const NsdfResult& nsdf,
-                               const PeakFrame& peaks,
-                               double lowerHz,
-                               double upperHz,
-                               double heldHz,
-                               bool onsetActive) const {
-        if (heldHz > 0.0 && onsetActive && peaks.bgNoiseRatio >= 0.28) {
-            const MonoCandidate heldCand = evaluateSustainingHold(nsdf, peaks, heldHz, lowerHz);
-            const MonoCandidate freshCand = evaluateFreshMono(nsdf, peaks, lowerHz, upperHz, heldHz, true);
-            if (heldCand.valid) {
-                if (!freshCand.valid) return heldCand;
-                if (std::abs(cents(freshCand.hz, heldHz)) > 14.0) {
-                    const Fit freshFit = fitAt(freshCand.hz, peaks, 10);
-                    if (freshFit.snrCount <= 1 || (isHarmonicRelation(freshCand.hz, heldHz, 58.0) && freshCand.hz > heldHz * 1.5)) {
-                        return heldCand;
-                    }
-                }
-            }
-            return freshCand;
-        }
-        if (heldHz > 0.0 && !onsetActive) {
-            const MonoCandidate heldCand = evaluateSustainingHold(nsdf, peaks, heldHz, lowerHz);
-            const MonoCandidate freshCand = evaluateFreshMono(nsdf, peaks, lowerHz, upperHz, 0.0, false);
-            if (heldCand.valid) {
-                // Allow a clearly dominant NON-HARMONIC new note (e.g. soft finger pluck of 2B3/1E4 over background)
-                // to take over immediately without ever permitting 2f/3f/4f harmonic jumps on a decaying string!
-                if (freshCand.valid && !isHarmonicRelation(freshCand.hz, heldHz, 58.0)) {
-                    const Fit freshFit = fitAt(freshCand.hz, peaks, 10);
-                    const Fit heldFit = fitAt(heldHz, peaks, 10);
-                    const bool hasStrong1f = (freshFit.peaks[0] && freshFit.peaks[0]->snr >= 5.0);
-                    if (hasStrong1f && freshFit.snrCount >= 2 &&
-                        freshFit.snrScore > std::max(5.2, heldFit.snrScore * 2.15) &&
-                        freshCand.clarity >= heldCand.clarity + 0.06) {
-                        return freshCand;
-                    }
-                }
-                return heldCand;
-            }
-            // heldCand just expired or tripped the dying-tail excursion brake with NO new pluck onset:
-            // Only switch if a genuinely new multi-harmonic non-related note is strongly playing;
-            // never re-latch onto a weak single-partial USB/phase spur near the dying string!
-            if (freshCand.valid && !isHarmonicRelation(freshCand.hz, heldHz, 65.0)) {
-                const Fit freshFit = fitAt(freshCand.hz, peaks, 10);
-                if (freshFit.snrCount >= 2 && freshFit.snrScore >= 5.5) {
-                    return freshCand;
-                }
-            }
-            return MonoCandidate{};
-        }
-        return evaluateFreshMono(nsdf, peaks, lowerHz, upperHz, heldHz, onsetActive);
-    }
-
-    double filterSustainingHz(double rawHz, double targetHz, double clarity,
-                              bool continuesSameNote, bool onsetActive) noexcept {
+        const bool strongMode = (config_.noiseSuppression == NoiseSuppression::strong);
         const bool isMic = (config_.inputProfile == InputProfile::mic);
-        const ResponseMode resp = config_.responseMode;
+        const double prevHz = (hmm_.isVoiced() && lockIn_.isActive() && lockIn_.maxConfidence() >= 0.46)
+            ? lockIn_.carrierF0()
+            : (hmm_.isVoiced() ? hmm_.activeHz_ : 0.0);
+        const double lingerOldHz = (hmm_.prevNoteHops_ > 0) ? hmm_.prevNoteHz_ : 0.0;
+        auto matchesLingeringNoteHarmonic = [&](double fTest, double candHz, bool candIsActiveCont) noexcept -> bool {
+            // Never exempt the old string we just switched away from (prevents onset ping-pong bounce-back!)
+            if (lingerOldHz > 0.0 && std::abs(cents(candHz, lingerOldHz)) <= 65.0) {
+                return false;
+            }
+            if (onsetActive && !candIsActiveCont && prevHz > 0.0 && std::abs(cents(candHz, prevHz)) > 65.0) {
+                const double r = std::round(fTest / prevHz);
+                if (r >= 1.0 && r <= 12.0 && std::abs(cents(fTest, prevHz * r)) <= 42.0) return true;
+            }
+            if (candIsActiveCont && lingerOldHz > 0.0 && std::abs(cents(candHz, lingerOldHz)) > 65.0) {
+                const double r = std::round(fTest / lingerOldHz);
+                if (r >= 1.0 && r <= 12.0 && std::abs(cents(fTest, lingerOldHz * r)) <= 42.0) return true;
+            }
+            return false;
+        };
+        const double fullNormDenom = std::max(1e-9, peaks.spectralRms * 1.41421356);
+        const double musNormDenom = (peaks.musicalRms > 1e-8)
+            ? std::max(1e-9, peaks.musicalRms * 1.41421356)
+            : fullNormDenom;
 
-        const bool sameTarget = (filtTargetHz_ > 0.0 && targetHz > 0.0 && std::abs(cents(targetHz, filtTargetHz_)) <= 6.0);
-        if (!continuesSameNote || lastMonoHz_ <= 0.0 || !sameTarget) {
-            // Strip initial sharp pick-displacement stretch right at birth:
-            // If acquisition samples show monotone downward pluck-tension relaxation (acqBuf_[0] > acqBuf_[n-1]),
-            // project one exponential decay constant toward the resting asymptote so frame 1 never starts +10c sharp!
-            double seedHz = rawHz;
+        // 2. Score every hypothesis uniformly with SWIPE' prime-comb minus inter-harmonic valley kernel
+        for (std::size_t idx = 0; idx < rawCnt; ++idx) {
+            const double seedF = rawPool[idx];
+            const std::size_t fitCount = (seedF < 165.0) ? maxHarmonics : 12;
+            const Fit initialFit = fitAt(seedF, peaks, fitCount);
+
+            const bool has1fSeed = (initialFit.peaks[0] && initialFit.peaks[0]->snr >= 2.35);
+            const bool pllBackedCont = (hmm_.isVoiced() && hmm_.voicedHops_ >= 4 && !onsetActive &&
+                                        prevHz > 0.0 && std::abs(cents(seedF, prevHz)) <= 62.0 &&
+                                        lockIn_.isActive() && lockIn_.maxConfidence() >= 0.46 &&
+                                        !lockIn_.hasPartialSurge() &&
+                                        ((initialFit.peaks[1] && initialFit.peaks[1]->snr >= 2.35) ||
+                                         (initialFit.peaks[2] && initialFit.peaks[2]->snr >= 2.35) ||
+                                         (initialFit.peaks[3] && initialFit.peaks[3]->snr >= 2.35)));
+            if (!has1fSeed && !hasUnitHarmonicGcd(initialFit.evidence) && !pllBackedCont) {
+                continue;
+            }
+
+            const double lagClarSeed = nsdf_.clarityNearHz(nsdf, seedF, 48.0);
+            double refinedHz = seedF;
+            if (initialFit.snrCount >= 1 || has1fSeed) {
+                const bool sameAsTracked = (prevHz > 0.0 && std::abs(cents(seedF, prevHz)) <= 62.0);
+                const double useAlphaB = (sameAsTracked && fletcher_.seeded) ? fletcher_.alphaB : -1.0;
+                const double phaseEst = estimateHz(initialFit, nullptr, useAlphaB);
+                if (std::abs(cents(phaseEst, seedF)) <= 42.0) {
+                    const double binsPerHarm = seedF / std::max(1e-6, peaks.bin);
+                    const bool dom1f = (initialFit.peaks[0] && initialFit.peaks[0]->amplitude >= peaks.strongest * 0.48);
+                    if (dom1f && seedF < 98.0 && sustainHops_ < 16 && lagClarSeed >= 0.76 && binsPerHarm < 15.0) {
+                        double nsdfHz = seedF;
+                        for (const auto& km : nsdf.maxima) {
+                            if (std::abs(cents(km.hz, seedF)) <= 40.0) { nsdfHz = km.hz; break; }
+                        }
+                        const double fillW = std::clamp((static_cast<double>(sustainHops_) - 8.0) / 8.0, 0.0, 1.0);
+                        refinedHz = nsdfHz * std::exp2((cents(phaseEst, nsdfHz) * fillW) / 1200.0);
+                    } else {
+                        refinedHz = phaseEst;
+                    }
+                }
+            }
+            if (refinedHz < lowerHz || refinedHz > upperHz) continue;
+
+            double targetHz = 0.0;
+            int matchedStr = -1;
+            if (!resolveMonoTarget(refinedHz, targetHz, matchedStr)) continue;
+
+            const Fit fit = fitAt(refinedHz, peaks, fitCount);
+            const bool useMusicalBandRef = (isMic && refinedHz >= 65.0 && peaks.musicalStrongest > 1e-8);
+            const double effStrongest = useMusicalBandRef ? peaks.musicalStrongest : peaks.strongest;
+            const double effSpecRms = useMusicalBandRef ? std::max(1e-9, peaks.musicalRms) : peaks.spectralRms;
+            const std::size_t maxK = (refinedHz < 165.0) ? std::min<std::size_t>(18, fitCount) : 10;
+            const double bandLowHz = useMusicalBandRef ? 65.0 : 14.0;
+            const double bandHighHz = std::min(upperHz, refinedHz * (static_cast<double>(maxK) + 0.8));
+            const double bandDenom = std::max(1e-9, peaks.bandCleanRms(bandLowHz, bandHighHz) * 1.41421356);
+            const double globalDenom = useMusicalBandRef ? musNormDenom : fullNormDenom;
+            // Band-matched SWIPE' kernel normalization: prevents 1.7-2.2 kHz (21f+) bridge-pick spikes from starving 6E2!
+            const double normDenom = std::max(bandDenom, globalDenom * 0.25);
+            auto swipeRatio = [&](double a) noexcept -> double {
+                if (a <= 0.0) return 0.0;
+                return std::pow(a / normDenom, 0.74);
+            };
+
+            // Candidate's own 1f..10f band reference (floored gently at 4.2% of effStrongest):
+            double candBandStrongest = std::max(baseGate * 1.20, effStrongest * 0.042);
+            for (std::size_t i = 0; i < std::min<std::size_t>(10, fitCount); ++i) {
+                if (fit.peaks[i] && fit.peaks[i]->snr >= 2.35) {
+                    candBandStrongest = std::max(candBandStrongest, fit.peaks[i]->amplitude);
+                }
+            }
+
+            const double lagClarity = std::max(lagClarSeed, nsdf_.clarityNearHz(nsdf, refinedHz, 48.0));
+            const double periodRet = (refinedHz <= 1150.0) ? nsdf_.retentionNearHz(nsdf, refinedHz, 52.0) : 0.96;
+
+            const double harmRms = harmonicPowerRms(fit, std::min<std::size_t>(16, fitCount));
+            const double rawPurity = harmRms / std::max(1e-9, peaks.rawSpectralRms);
+            const double cleanPurity = harmRms / std::max(1e-9, effSpecRms);
+
+            int tonalHarmCnt = 0;
+            int glideHarmCnt = 0;
+            int upperHarmCnt = 0;
+            int lowUpperHarmCnt = 0;
+            int oddLowUpperCnt = 0;
+            int primeHits = 0;
+            int coprime6Hits = 0;  // Harmonics k >= 5 coprime to both 2 and 3 ({5, 7, 11, 13, 17, 19})
+            int consecutiveSteps = 0;
+            int curRun = 0;
+            int maxConsecutiveRun = 0;
+            bool prevPresent = false;
+            double sharpWSum = 0.0, sharpWTot = 0.0;
+            double fisherSum = 0.0;
+            std::array<bool, maxHarmonics> harmPresent{};
+
+            for (std::size_t i = 0; i < fitCount; ++i) {
+                const int k = static_cast<int>(i + 1);
+                const auto* pk = fit.peaks[i];
+                const bool present = (pk && pk->snr >= 2.40 && pk->amplitude >= candBandStrongest * 0.022 && pk->sharpness >= 0.36);
+                harmPresent[i] = present;
+                if (present) {
+                    curRun = prevPresent ? (curRun + 1) : 1;
+                    maxConsecutiveRun = std::max(maxConsecutiveRun, curRun);
+                    if (prevPresent) ++consecutiveSteps;
+                } else {
+                    curRun = 0;
+                }
+                prevPresent = present;
+                if (!present) continue;
+
+                const double exW = std::clamp(pk->snr - 1.8, 0.0, 28.0);
+                const double w = exW / std::sqrt(static_cast<double>(k));
+                sharpWSum += pk->sharpness * w;
+                sharpWTot += w;
+                if (k >= 2 && pk->snr >= 2.60 && pk->amplitude >= candBandStrongest * 0.038) {
+                    ++upperHarmCnt;
+                    if (k <= 5) {
+                        ++lowUpperHarmCnt;
+                        if ((k % 2) == 1) ++oddLowUpperCnt;
+                    }
+                }
+                if (k >= 5 && (k % 2) != 0 && (k % 3) != 0 && pk->snr >= 2.52 && pk->sharpness >= 0.39) {
+                    ++coprime6Hits;
+                }
+                if (pk->snr >= 2.58 && pk->sharpness >= 0.43 && pk->coherence >= 0.45) {
+                    ++tonalHarmCnt;
+                    if (k <= 13 && isPrimeOrUnitHarmonic(k)) ++primeHits;
+                } else if (onsetActive && pk->snr >= 2.62 && pk->sharpness >= 0.36 && pk->coherence >= 0.20) {
+                    ++glideHarmCnt;
+                    if (k <= 13 && isPrimeOrUnitHarmonic(k)) ++primeHits;
+                }
+                if (pk->snr > 2.0) {
+                    const double ex = std::clamp(pk->snr - 2.0, 0.0, 30.0);
+                    const double effCoh = onsetActive ? std::max(0.55, pk->coherence) : pk->coherence;
+                    const double cq = effCoh * (0.35 + 0.65 * pk->sharpness);
+                    fisherSum += (ex * ex * cq * cq) / std::sqrt(static_cast<double>(k));
+                }
+            }
+
+            if (onsetActive && upperHarmCnt >= 2 && hasUnitHarmonicGcd(fit.evidence)) {
+                tonalHarmCnt += glideHarmCnt;
+            }
+
+            // Unified Broadband Consecutive Harmonic Ladder (applies seamlessly from C0 16.35 Hz through E2/A2/D3!):
+            // - Strict sub-68 Hz ladder requires >=2 coprime (6n+-1) hits for >=4 run (or >=1 for >=5 run) to block room hum/dyads.
+            // - Broadband >=68 Hz ladder accepts >=4 consecutive harmonics (with coprime hit or 2f..5f support) OR
+            //   >=3 consecutive steps + >=2 prime hits + NSDF/multi-harmonic agreement (e.g. bright 6E2 2f,3f + 6f,7f,8f,9f!).
+            const bool hasSubBassLadder =
+                ((maxConsecutiveRun >= 4 && coprime6Hits >= 2) ||
+                 (maxConsecutiveRun >= 5 && coprime6Hits >= 1)) &&
+                hasUnitHarmonicGcd(fit.evidence);
+            const bool hasBroadbandLadder = hasSubBassLadder ||
+                (refinedHz >= 68.0 && hasUnitHarmonicGcd(fit.evidence) &&
+                 ((maxConsecutiveRun >= 4 && (coprime6Hits >= 1 || lowUpperHarmCnt >= 2)) ||
+                  (maxConsecutiveRun >= 3 && coprime6Hits >= 1 && upperHarmCnt >= 3) ||
+                  (consecutiveSteps >= 3 && primeHits >= 2 && upperHarmCnt >= 4) ||
+                  (coprime6Hits >= 1 && upperHarmCnt >= 4 && lagClarity >= 0.58) ||
+                  (consecutiveSteps >= 1 && upperHarmCnt >= 3 && lagClarity >= 0.64)));
+
+            // Parseval Subharmonic Power-Concentration Invariant:
+            // Rejects passive sympathetic open-string ghosts (e.g. -28 dB 6E2 under 1E4 pluck where upper non-multiples == 0)
+            // while NEVER killing a real bright string (e.g. 6E2 where 3f+9f resonate strongly alongside high-SNR 2f, 7f, 8f)!
+            bool dominatedByUpperFundamental = false;
+            double pow1to4 = 0.0;
+            double powAll = 0.0;
+            for (std::size_t i = 0; i < fitCount; ++i) {
+                if (const auto* pk = fit.peaks[i]; pk && pk->snr >= 2.20) {
+                    const double p2 = pk->amplitude * pk->amplitude;
+                    powAll += p2;
+                    if (i < 4) pow1to4 += p2;
+                }
+            }
+            const double meanSharpness = (sharpWTot > 0.0) ? (sharpWSum / sharpWTot) : 0.0;
+            const double p0Sharp = fit.peaks[0] ? fit.peaks[0]->sharpness : 0.0;
+            const bool isActiveContinuation = (prevHz > 0.0 && std::abs(cents(refinedHz, prevHz)) <= 62.0);
+
+            if (!isActiveContinuation || onsetActive) {
+                for (int subM : {2, 3, 4, 5, 6, 7, 8}) {
+                    if (refinedHz * static_cast<double>(subM) > upperHz) continue;
+                    double multPow = 0.0;
+                    double nonMultPow = 0.0;
+                    int highSnrNonMultAbove = 0;
+                    int highSnrNonMultTotal = 0;
+                    for (std::size_t i = 0; i < fitCount; ++i) {
+                        const auto* pk = fit.peaks[i];
+                        if (!pk || pk->snr < 2.20) continue;
+                        const double p2 = pk->amplitude * pk->amplitude;
+                        if (((i + 1) % static_cast<std::size_t>(subM)) == 0) {
+                            multPow += p2;
+                        } else {
+                            nonMultPow += p2;
+                            if (pk->snr >= 3.25 && pk->sharpness >= 0.44) {
+                                ++highSnrNonMultTotal;
+                                if (static_cast<int>(i + 1) > subM) ++highSnrNonMultAbove;
+                            }
+                        }
+                    }
+                    // Sympathetic open-string coupling cannot excite >=2 distinct non-multiple modes above subM*f0!
+                    const bool genuineOwnModes = (highSnrNonMultTotal >= 3 && highSnrNonMultAbove >= 2);
+                    // Unmuted upward string switch onto an integer harmonic string (e.g. ringing 5A2 -> freshly plucked 1E4 = 3*5A2):
+                    const auto* subRootPk = (static_cast<std::size_t>(subM - 1) < fitCount)
+                        ? fit.peaks[static_cast<std::size_t>(subM - 1)]
+                        : nullptr;
+                    const bool unmutedUpperStringPluck = (isActiveContinuation && hardOnsetHops_ > 0 &&
+                                                          hmm_.voicedHops_ >= 18 && subM <= 4 &&
+                                                          subRootPk && subRootPk->amplitude >= effStrongest * 0.38 &&
+                                                          multPow > 1e-16 && nonMultPow < multPow * 0.11);
+                    if (unmutedUpperStringPluck || (!genuineOwnModes && multPow > 1e-16 && nonMultPow < multPow * 0.0095)) {
+                        dominatedByUpperFundamental = true;
+                        break;
+                    }
+                }
+            }
+            if (dominatedByUpperFundamental) continue;
+
+            // Physical Resonator & Open-Air Radiation Checks on MIC:
+            if (isMic) {
+                if (tonalHarmCnt == 0 && !isActiveContinuation) continue;
+                if (tonalHarmCnt <= 1 && fit.coherentCount <= 1 && !isActiveContinuation) {
+                    const bool sharpMainlobe = (std::max(meanSharpness, p0Sharp) >= 0.62);
+                    const bool periodicPersist = (refinedHz > 1150.0) ||
+                                                 (lagClarity >= (strongMode ? 0.80 : 0.75) && periodRet >= 0.83);
+                    const bool cleanConcentration = (cleanPurity >= 0.50) &&
+                                                    (peaks.bgNoiseRatio >= 0.28 || rawPurity >= 0.42);
+                    if (!sharpMainlobe || !periodicPersist || !cleanConcentration) continue;
+                    if (peaks.bgNoiseRatio >= 0.30 && config_.stringCount > 0 &&
+                        std::abs(cents(refinedHz, targetHz)) > 30.0 && lagClarity < 0.86) {
+                        continue;
+                    }
+                } else if (!isActiveContinuation) {
+                    const bool sharpComb = (tonalHarmCnt >= 2 && meanSharpness >= 0.60 && hasUnitHarmonicGcd(fit.evidence)) ||
+                                           hasBroadbandLadder ||
+                                           (onsetActive && upperHarmCnt >= 2 && fit.snrCount >= 2 &&
+                                            meanSharpness >= 0.38 && hasUnitHarmonicGcd(fit.evidence));
+                    const bool isAdjacentGlide = (prevHz > 0.0 && std::abs(cents(refinedHz, prevHz)) <= 92.0);
+                    const double minSharpReq = isAdjacentGlide ? 0.31 : (onsetActive ? 0.38 : (hasBroadbandLadder ? 0.41 : 0.45));
+                    if (meanSharpness < minSharpReq ||
+                        (!sharpComb && refinedHz <= 1150.0 && periodRet < 0.74 && fit.coherentCount < 3)) {
+                        continue;
+                    }
+                }
+
+                // Sub-75 Hz open-air smartphone MIC acoustic radiation check (entry & sustain):
+                // Smartphone MEMS mics roll off steeply below 75-100 Hz; real bass instruments & low vocals always radiate
+                // a rich multi-harmonic overtone ladder (>=3-4 harmonics), whereas breathing, desk thumps, and 60 Hz air
+                // subharmonics (e.g. 20.25 Hz E0 = 60.75/3, 52.5 Hz Ab1, 66.9 Hz C2, 71.9 Hz D2) lack upper harmonic combs!
+                const bool freeChromaticMic = (config_.stringCount == 0 && config_.lockedTargetHz <= 0.0);
+                const double subCheckCeilHz = freeChromaticMic ? 74.8 : 68.0;
+                if (refinedHz < subCheckCeilHz) {
+                    if (!isActiveContinuation) {
+                        if (refinedHz < 52.0 && freeChromaticMic) {
+                            const bool deepComb = hasSubBassLadder ||
+                                                  (upperHarmCnt >= 4 && maxConsecutiveRun >= 3 &&
+                                                   oddLowUpperCnt >= 1 && hasUnitHarmonicGcd(fit.evidence));
+                            if (!deepComb) continue;
+                        } else {
+                            const int reqLowUpper = (refinedHz < 52.0) ? 2 : (freeChromaticMic ? 2 : 1);
+                            const bool missingOddLow = (refinedHz < 52.0 && oddLowUpperCnt == 0);
+                            const bool periodicSub75 = (!freeChromaticMic || lagClarity >= 0.58);
+                            const bool hasLowAnchor = (periodicSub75 && lowUpperHarmCnt >= reqLowUpper && !missingOddLow &&
+                                                       (!freeChromaticMic || (tonalHarmCnt >= 2 && (maxConsecutiveRun >= 3 || lagClarity >= 0.72))) &&
+                                                       powAll > 1e-16 && pow1to4 >= powAll * 0.20);
+                            const bool allowLadder = periodicSub75 && ((refinedHz < 68.0) ? hasSubBassLadder : hasBroadbandLadder);
+                            if (!hasLowAnchor && !allowLadder) {
+                                const bool sineCalibrator = (refinedHz >= 52.0 && upperHarmCnt == 0 &&
+                                                             lagClarity >= 0.91 && rawPurity >= 0.74 &&
+                                                             cleanPurity >= 0.80 && fit.snrScore >= 11.5 &&
+                                                             peaks.spectralRms >= baseGate * 4.2);
+                                if (!sineCalibrator) continue;
+                            }
+                        }
+                    } else if (lowUpperHarmCnt == 0 && maxConsecutiveRun < 3 &&
+                               (refinedHz < 52.0 || peaks.spectralRms < baseGate * 2.8)) {
+                        continue;
+                    }
+                }
+            }
+
+            // Missing-1f verification across the entire spectrum (C0 16.35 Hz -> 6E2 82.41 Hz -> 5A2 110 Hz):
+            // Accepts EITHER a low-anchored 2f/3f series OR a verified Consecutive Harmonic Ladder (so bright/unplugged
+            // 6E2 & 5A2 strings whose 8f..19f carry >90% of mic power are NEVER dropped for low pow1to4!).
+            const bool pllSinglePartialHold = (isActiveContinuation && !onsetActive &&
+                                               hmm_.voicedHops_ >= 4 && lockIn_.isActive() &&
+                                               lockIn_.maxConfidence() >= 0.48 && !lockIn_.hasPartialSurge() &&
+                                               upperHarmCnt >= 1 && lowUpperHarmCnt >= 1);
+            const bool hasReal1f = (fit.peaks[0] && fit.peaks[0]->snr >= 2.40 &&
+                                    fit.peaks[0]->amplitude >= candBandStrongest * 0.035);
+            if (!hasReal1f) {
+                if (!hasUnitHarmonicGcd(fit.evidence) && !pllSinglePartialHold) continue;
+                const bool activeSustainHold = (isActiveContinuation && !onsetActive &&
+                                                upperHarmCnt >= 2 && (tonalHarmCnt >= 2 || consecutiveSteps >= 1)) ||
+                                               pllSinglePartialHold;
+                const bool verifiedLadder = (refinedHz < 68.0) ? hasSubBassLadder : hasBroadbandLadder;
+                if (!verifiedLadder && !activeSustainHold) {
+                    if (primeHits < 2 && consecutiveSteps < 2) continue;
+                    if (primeHits == 1 && consecutiveSteps < 3) continue;
+                    const bool hasStrong2fOr3f =
+                        (fit.peaks[1] && fit.peaks[1]->snr >= 2.65 && fit.peaks[1]->amplitude >= candBandStrongest * 0.085) ||
+                        (fit.peaks[2] && fit.peaks[2]->snr >= 2.65 && fit.peaks[2]->amplitude >= candBandStrongest * 0.095 &&
+                         ((fit.peaks[3] && fit.peaks[3]->snr >= 2.40 && fit.peaks[3]->amplitude >= candBandStrongest * 0.055) ||
+                          upperHarmCnt >= 3));
+                    if (!hasStrong2fOr3f) continue;
+                    if (powAll <= 1e-16 || pow1to4 < powAll * 0.14) continue;
+                }
+                if (!activeSustainHold &&
+                    isTwoNoteDyadSuperposition(fit, fitCount, refinedHz, prevHz, lingerOldHz, hmm_.voicedHops_)) {
+                    continue;
+                }
+            }
+
+            // Compute Camacho & Harris (2008) SWIPE' Square-Root Compressed Prime-Comb Score:
+            double posSum = 0.0;
+            double negSum = 0.0;
+            for (std::size_t i = 0; i < maxK; ++i) {
+                const int k = static_cast<int>(i + 1);
+                const bool adjLadder = ((i > 0 && harmPresent[i - 1]) || (i + 1 < fitCount && harmPresent[i + 1]));
+                const double baseWk = isPrimeOrUnitHarmonic(k)
+                    ? 1.00
+                    : ((adjLadder && hasBroadbandLadder) ? 0.72 : 0.46);
+                const double wK = baseWk / std::sqrt(static_cast<double>(k));
+
+                if (const auto* pk = fit.peaks[i]; pk && pk->snr >= 2.25) {
+                    const double effCoh = (onsetActive && upperHarmCnt >= 2) ? std::max(0.62, pk->coherence) : pk->coherence;
+                    const double qC = (0.28 + 0.72 * pk->sharpness) * (0.42 + 0.58 * effCoh);
+                    const double snrG = std::clamp((pk->snr - 1.90) / 2.80, 0.0, 1.0);
+                    posSum += wK * swipeRatio(pk->amplitude) * qC * snrG;
+                }
+
+                // Half-integer valley lobe at (k - 0.5) * f:
+                const double fVal = (static_cast<double>(k) - 0.5) * refinedHz;
+                if (fVal >= lowerHz * 0.88 && fVal < upperHz) {
+                    const bool isOldStringHarmonic = hasReal1f &&
+                        matchesLingeringNoteHarmonic(fVal, refinedHz, isActiveContinuation);
+                    if (!isOldStringHarmonic) {
+                        const double valAmp = peaks.cleanAmpNearHz(fVal, 0.018);
+                        const double valCont = peaks.continuumAroundHz(fVal, refinedHz * 0.28);
+                        const double excessVal = std::max(0.0, valAmp - valCont * 1.30);
+                        if (excessVal > effStrongest * 0.042) {
+                            negSum += 0.86 * wK * swipeRatio(excessVal);
+                        }
+                    }
+                }
+            }
+
+            // Universal Sub-Fundamental & Tight Inter-Harmonic Unexplained-Peak Penalty (over full peaks.peaks!):
+            // 1. Any genuine tonal peak strictly below candidate fundamental (u < 0.945, >=64 Hz on MIC to ignore 30 Hz fans)
+            //    proves refinedHz is an upper overtone (eliminating 8f=E5, 9f=F#5, 4f=A4, 3f=B3, 2f=E5 hijacks!).
+            // 2. Above refinedHz (u >= 0.945), tight stiff-compensated deadzone delta > 0.055 (+-95c) catches adjacent
+            //    high-order overtone neighbors like 7f (7/8 = 0.875, delta=0.125) and 9f (9/8 = 1.125, delta=0.125) around 8f!
+            const double minSubCheckHz = isMic ? std::max(64.0, lowerHz * 0.95) : (lowerHz * 0.95);
+            const double maxCheckHz = std::min(upperHz, refinedHz * 12.5);
+            const double minSubAmp = std::max(baseGate * 0.20, effStrongest * 0.006);
+            int subTonalCount = 0;
+            double subTonalSqSum = 0.0;
+            for (const auto& pk : peaks.peaks) {
+                if (pk.hz < minSubCheckHz) continue;
+                if (pk.hz > maxCheckHz) break;
+                if (pk.snr < 2.45 || pk.sharpness < 0.40 || pk.amplitude < minSubAmp) continue;
+                if (hasReal1f && matchesLingeringNoteHarmonic(pk.hz, refinedHz, isActiveContinuation)) {
+                    continue;
+                }
+                const double u = pk.hz / refinedHz;
+                if (u < 0.945) {
+                    if (pk.coherence < 0.40 && pk.snr < 3.5) continue;
+                    ++subTonalCount;
+                    subTonalSqSum += pk.amplitude * pk.amplitude;
+                    bool rationalSub = false;
+                    for (int dSub = 2; dSub <= 24 && !rationalSub; ++dSub) {
+                        const double mNear = std::round(u * static_cast<double>(dSub));
+                        if (mNear >= 1.0 && mNear < static_cast<double>(dSub) &&
+                            std::abs(u - mNear / static_cast<double>(dSub)) <= 0.022) {
+                            rationalSub = true;
+                        }
+                    }
+                    const double subW = rationalSub ? 0.94 : 0.64;
+                    negSum += subW * swipeRatio(pk.amplitude);
+                } else {
+                    if (pk.snr < 3.05 || pk.amplitude < effStrongest * 0.055) continue;
+                    const double nearK = std::max(1.0, std::round(u));
+                    const double bEst = (isActiveContinuation && fletcher_.seeded)
+                        ? (2.0 * fletcher_.alphaB * 0.00057762265)
+                        : ((refinedHz < 68.0) ? 0.00012 : ((refinedHz < 155.0) ? 0.00022 : 0.00018));
+                    const double stiffU = u / std::sqrt(1.0 + bEst * std::max(0.0, nearK * nearK - 1.0));
+                    const double delta = std::clamp(std::abs(stiffU - std::round(stiffU)), 0.0, 0.5);
+                    const double deadzone = 0.055 + ((refinedHz >= 68.0 && nearK > 7.0) ? std::min(0.065, (nearK - 7.0) * 0.011) : 0.0);
+                    if (delta > deadzone) {
+                        const double sinPen = std::sin(3.14159265358979323846 * delta);
+                        negSum += 0.50 * swipeRatio(pk.amplitude) * sinPen / std::pow(nearK, 0.22);
+                    }
+                }
+            }
+            if (subTonalCount >= 3) {
+                negSum += 0.68 * swipeRatio(std::sqrt(subTonalSqSum));
+            }
+            // Block >1150 Hz isolated single-peak pick/fret spikes (e.g. A6 = 1742 Hz = 21f of 6E2!) that bypass NSDF
+            // whenever lower partials or concurrent 68..620 Hz string/body energy exist!
+            if (isMic && refinedHz > 1150.0 && upperHarmCnt == 0 && !isActiveContinuation) {
+                const double lowBodyRms = peaks.bandCleanRms(68.0, 620.0);
+                const double highSpikeRms = std::max(1e-9, peaks.bandCleanRms(1150.0, 2600.0));
+                int subRawLowCount = 0;
+                for (const auto& pk : peaks.peaks) {
+                    if (pk.hz < minSubCheckHz) continue;
+                    if (pk.hz >= refinedHz * 0.88) break;
+                    if (pk.snr >= 2.05 && pk.sharpness >= 0.34 &&
+                        pk.amplitude >= std::max(gate_ * 0.045, effStrongest * 0.0035)) {
+                        ++subRawLowCount;
+                    }
+                }
+                if (subTonalCount >= 2 || subRawLowCount >= 1 || lowBodyRms >= highSpikeRms * 0.14) {
+                    continue;
+                }
+            }
+
+            const double combScore = std::max(0.0, posSum - negSum);
+            if (combScore <= 0.05) continue;
+
+            // Gate lag clarity by spectral comb support; above NSDF's 1150 Hz ceiling, derive equivalent periodicity from combScore!
+            const double combGate = std::clamp(combScore / 0.34, 0.10, 1.0);
+            const double effLagTerm = (refinedHz > 1150.0)
+                ? std::clamp(combScore * 0.96, 0.0, 0.98)
+                : (lagClarity * combGate);
+            const double effClarity = (refinedHz > 1150.0)
+                ? std::clamp(0.48 + fit.snrScore * 0.05, 0.55, 0.98)
+                : std::max(effLagTerm, std::clamp(0.32 + combScore * 0.42, 0.0, 0.90));
+
+            double totalScore = 1.70 * combScore +
+                                1.25 * effLagTerm +
+                                0.12 * std::min(15.0, fit.snrScore) * combGate;
+
+            // Fresh pluck onset bonus for newly excited string (never for the old string we just left!)
+            const bool isJustLeftOldNote = (lingerOldHz > 0.0 && std::abs(cents(refinedHz, lingerOldHz)) <= 65.0);
+            const bool dominantNewFundamentalOnImpact = (onsetActive && refinedHz > prevHz * 1.80 &&
+                                                         fit.peaks[0] && fit.peaks[0]->amplitude >= effStrongest * 0.28 &&
+                                                         upperHarmCnt >= 1);
+            if (onsetActive && prevHz > 0.0 && !isActiveContinuation && !isJustLeftOldNote &&
+                (!CausalPitchHmm::isIntegerHarmonicOrSub(refinedHz, prevHz) || dominantNewFundamentalOnImpact) &&
+                (hasReal1f || upperHarmCnt >= 3 || hasBroadbandLadder) && tonalHarmCnt >= 2) {
+                totalScore += 0.52;
+            }
+
+            const int stateIdx = resolveHmmStateIndex(refinedHz, matchedStr);
+            auto& slot = outStates[static_cast<std::size_t>(stateIdx)];
+            if (!slot.valid || totalScore > slot.score) {
+                slot.valid = true;
+                slot.stateIdx = stateIdx;
+                slot.matchedString = matchedStr;
+                slot.hz = refinedHz;
+                slot.targetHz = targetHz;
+                slot.score = totalScore;
+                slot.clarity = std::clamp(effClarity, 0.0, 1.0);
+                slot.snrProm = std::clamp(fisherSum / (fisherSum + 14.0), 0.02, 1.0);
+            }
+        }
+    }
+
+    double stepQuadraturePitchLoop(const SwipeCandidate& cand,
+                                   double prelimTarget,
+                                   const PeakFrame& activePeaks,
+                                   double noiseFloorRms,
+                                   double baseGate,
+                                   bool sameNoteTrack,
+                                   bool onsetActive) noexcept {
+        const bool isMic = (config_.inputProfile == InputProfile::mic);
+        const double dt = std::max(0.005, static_cast<double>(hop_) / rate_);
+        const double spectralRms = activePeaks.spectralRms;
+        const double carrierBandRms = (prelimTarget > 0.0)
+            ? std::max(1e-8, activePeaks.bandCleanRms(prelimTarget * 0.82, std::min(rate_ * 0.45, prelimTarget * 6.4)))
+            : spectralRms;
+
+        if (!sameNoteTrack || lastMonoHz_ <= 0.0 || !monoKalman_.initialized) {
+            double seedHz = cand.hz;
             double relaxDeBiasCents = 0.0;
-            if (acqCount_ >= 2 && resp != ResponseMode::fast) {
+            if (acqCount_ >= 2) {
                 const std::size_t n = std::min(acqCount_, acqBuf_.size());
                 const double firstHz = acqBuf_[0];
                 const double lastAcqHz = acqBuf_[n - 1];
                 std::array<double, 4> tmp{};
                 for (std::size_t k = 0; k < n; ++k) tmp[k] = acqBuf_[k];
                 std::sort(tmp.begin(), tmp.begin() + static_cast<std::ptrdiff_t>(n));
-                seedHz = (cents(firstHz, lastAcqHz) > 0.8) ? tmp[n / 3] : tmp[n / 2];
-                const double rawSeedC = (targetHz > 0.0) ? cents(seedHz, targetHz) : 0.0;
+                if (n == 2) {
+                    seedHz = (cents(firstHz, lastAcqHz) > 0.8 && cents(lastAcqHz, prelimTarget > 0.0 ? prelimTarget : lastAcqHz) > -6.0)
+                        ? std::sqrt(tmp[0] * tmp[1])
+                        : tmp[1];
+                } else {
+                    seedHz = (cents(firstHz, lastAcqHz) > 0.8) ? tmp[n / 3] : tmp[n / 2];
+                }
+                if ((fletcher_.seeded && fletcher_.alphaB > 0.15 && cents(seedHz, cand.hz) > 1.5) ||
+                    (cand.snrProm >= 0.55 && cents(seedHz, cand.hz) < -2.2)) {
+                    seedHz = cand.hz;
+                }
+                const double rawSeedC = (prelimTarget > 0.0) ? cents(seedHz, prelimTarget) : 0.0;
                 const double dropCents = cents(firstHz, lastAcqHz);
-                if (dropCents > 0.20 && rawSeedC > 2.4) {
-                    const double projMul = (resp == ResponseMode::stable) ? 2.45 : 1.25;
-                    relaxDeBiasCents = std::min(rawSeedC * 0.80, std::clamp(dropCents * projMul, 0.0, 8.0));
+                if (dropCents > 0.20 && rawSeedC > 2.2) {
+                    relaxDeBiasCents = std::min(rawSeedC * 0.80, std::clamp(dropCents * 1.65, 0.0, 8.0));
                 }
             }
-            const double initC = ((targetHz > 0.0) ? cents(seedHz, targetHz) : 0.0) - relaxDeBiasCents;
-            filtTargetHz_ = targetHz;
-            filtStage1Cents_ = initC;
-            filtStage2Cents_ = initC;
+            double initC = ((prelimTarget > 0.0) ? cents(seedHz, prelimTarget) : 0.0) - relaxDeBiasCents;
+            double hop1LockC = 0.0, hop1LockW = 0.0;
+            if (prelimTarget > 0.0 && lockIn_.isActive() &&
+                lockIn_.blendedFundamentalCents(prelimTarget, fletcher_.alphaB, hop1LockC, hop1LockW)) {
+                if (isMic && prelimTarget < 105.0) {
+                    double bestUpper = 0.0;
+                    for (std::size_t m = 1; m < LockInStrobeBank::kTrackHarmonics; ++m) {
+                        bestUpper = std::max(bestUpper, lockIn_.trackConfidence(m));
+                    }
+                    if (bestUpper < 0.42) hop1LockW = 0.0;
+                }
+                if (cand.snrProm >= 0.60 && hop1LockC < initC - 2.5) {
+                    hop1LockW = 0.0;
+                }
+                if (hop1LockW >= 0.32 && std::abs(hop1LockC - initC) <= 38.0) {
+                    const double w0 = std::clamp(hop1LockW * 0.64, 0.0, 0.60);
+                    initC = (1.0 - w0) * initC + w0 * hop1LockC;
+                }
+            }
+            const double pllSeedRms = lockIn_.compositeCarrierRms();
+            const bool highSnrSeed = (spectralRms >= baseGate * 3.2);
+            const double seedCarrierAmp = highSnrSeed
+                ? ((pllSeedRms > 1e-7) ? std::max(pllSeedRms, carrierBandRms * 0.35) : (carrierBandRms * 0.55))
+                : ((pllSeedRms > 1e-7) ? std::max(pllSeedRms, spectralRms * 0.20) : (spectralRms * 0.35));
+            filtTargetHz_ = prelimTarget;
+            monoKalman_.seed(initC, seedCarrierAmp, 1.8);
+            for (auto& hk : harmKalman_) hk.reset();
             pitchHist_.fill(initC);
             pitchHistCount_ = 1;
             pitchHistHead_ = 1;
             noteTrackHops_ = 1;
             repluckClampHops_ = 0;
-            harmonicStretchCents_.fill(0.0);
-            return (targetHz > 0.0) ? (targetHz * std::exp2(initC / 1200.0)) : seedHz;
+            return (prelimTarget > 0.0) ? (prelimTarget * std::exp2(initC / 1200.0)) : seedHz;
         }
 
-        if (std::abs(cents(rawHz, lastMonoHz_)) > 18.0 && clarity < 0.56) {
+        // Re-target smoothly if Chromatic peg bend stepped into adjacent semitone
+        if (filtTargetHz_ > 0.0 && prelimTarget > 0.0 && std::abs(cents(prelimTarget, filtTargetHz_)) > 6.0) {
+            const double shiftC = cents(filtTargetHz_, prelimTarget);
+            monoKalman_.x += shiftC;
+            monoKalman_.cleanMeas += shiftC;
+            for (double& v : monoKalman_.trail_) v += shiftC;
+            for (double& v : pitchHist_) v += shiftC;
+            filtTargetHz_ = prelimTarget;
+        }
+
+        double rawHz = cand.hz;
+        if (std::abs(cents(rawHz, lastMonoHz_)) > 18.0 && cand.clarity < 0.56) {
             rawHz = lastMonoHz_;
         }
 
-        // Same-string re-pluck transient clamp: ONLY when re-plucking an already-settled note (noteTrackHops_ > 14)!
-        if (onsetActive && noteTrackHops_ > 14 && resp != ResponseMode::fast) {
-            repluckClampHops_ = (resp == ResponseMode::stable) ? 14u : 8u;
+        if (onsetActive && noteTrackHops_ > 14) {
+            repluckClampHops_ = 9u;
         }
 
-        double detCents = cents(rawHz, targetHz);
+        double detCents = cents(rawHz, prelimTarget);
         if (repluckClampHops_ > 0) {
             --repluckClampHops_;
-            const double maxUp   = (resp == ResponseMode::stable) ? 0.70 : 1.40;
-            const double maxDown = (resp == ResponseMode::stable) ? 1.40 : 2.20;
-            detCents = std::clamp(detCents, filtStage2Cents_ - maxDown, filtStage2Cents_ + maxUp);
-        } else if (noteTrackHops_ <= 5 && resp != ResponseMode::fast) {
-            // During the first ~120 ms after entry, allow fast downward relaxation toward true pitch
-            // while damping upward attack-swell surges!
-            const double maxUp = (resp == ResponseMode::stable) ? 0.85 : 1.35;
-            if (detCents > filtStage2Cents_ + maxUp) {
-                detCents = filtStage2Cents_ + maxUp;
-            }
+            detCents = std::clamp(detCents, monoKalman_.x - 1.60, monoKalman_.x + 0.95);
+        } else if (noteTrackHops_ <= 5 && detCents > monoKalman_.x + 1.10) {
+            detCents = monoKalman_.x + 1.10;
+        } else if (!onsetActive && noteTrackHops_ > 18 && spectralRms < baseGate * 2.2 &&
+                   (cand.snrProm < 0.42 || lockIn_.maxConfidence() < 0.48)) {
+            detCents = std::clamp(detCents, monoKalman_.x - 0.85, monoKalman_.x + 0.85);
         }
 
         pitchHist_[pitchHistHead_] = detCents;
@@ -2603,57 +4585,127 @@ private:
         if (pitchHistCount_ < pitchHist_.size()) ++pitchHistCount_;
         if (noteTrackHops_ < 10000) ++noteTrackHops_;
 
-        // Median spike filter (3-pt / 5-pt / 7-pt)
-        const std::size_t medWin = (resp == ResponseMode::fast)
-            ? 1u
-            : ((resp == ResponseMode::stable) ? (isMic ? 7u : 5u) : (isMic ? 5u : 3u));
-        const std::size_t avail = std::min(medWin, pitchHistCount_);
         double medCents = detCents;
-        if (avail >= 3) {
-            std::array<double, 7> tmp{};
-            for (std::size_t k = 0; k < avail; ++k) {
-                tmp[k] = pitchHist_[(pitchHistHead_ + pitchHist_.size() - 1 - k) % pitchHist_.size()];
-            }
-            std::sort(tmp.begin(), tmp.begin() + static_cast<std::ptrdiff_t>(avail));
-            medCents = tmp[avail / 2];
+        if (pitchHistCount_ >= 3) {
+            const double a = pitchHist_[(pitchHistHead_ + pitchHist_.size() - 1) % pitchHist_.size()];
+            const double b = pitchHist_[(pitchHistHead_ + pitchHist_.size() - 2) % pitchHist_.size()];
+            const double c = pitchHist_[(pitchHistHead_ + pitchHist_.size() - 3) % pitchHist_.size()];
+            medCents = std::max(std::min(a, b), std::min(std::max(a, b), c));
         }
 
-        // Fuse Stage 2 median cents with Heterodyne Lock-In demodulated phase-rate cents inside +-52c!
+        // Fuse spectral estimate with Fletcher-destretched Carrier-Tracking PLL consensus
         double fusedCents = medCents;
         double lockCents = 0.0;
         double lockWeight = 0.0;
-        if (noteTrackHops_ >= 5 && std::abs(medCents) <= 52.0 && repluckClampHops_ == 0 &&
-            lockIn_.isLockedTo(targetHz) &&
-            lockIn_.blendedFundamentalCents(harmonicStretchCents_, lockCents, lockWeight)) {
-            if (std::abs(lockCents - medCents) <= 5.5) {
-                fusedCents = (1.0 - lockWeight) * medCents + lockWeight * lockCents;
+        if (noteTrackHops_ >= 2 && repluckClampHops_ == 0 &&
+            lockIn_.isActive() &&
+            lockIn_.blendedFundamentalCents(prelimTarget, fletcher_.alphaB, lockCents, lockWeight)) {
+            if (isMic && prelimTarget < 105.0) {
+                double bestUpperHarmConf = 0.0;
+                for (std::size_t m = 1; m < LockInStrobeBank::kTrackHarmonics; ++m) {
+                    bestUpperHarmConf = std::max(bestUpperHarmConf, lockIn_.trackConfidence(m));
+                }
+                if (bestUpperHarmConf < 0.38) {
+                    lockWeight = std::min(lockWeight, 0.24);
+                }
+            }
+            int pllActiveTracksNow = 0;
+            for (std::size_t m = 0; m < LockInStrobeBank::kTrackHarmonics; ++m) {
+                if (lockIn_.trackConfidence(m) >= 0.42) ++pllActiveTracksNow;
+            }
+            double effLockW = lockWeight;
+            if ((noteTrackHops_ < 9 || onsetActive) && (pllActiveTracksNow < 2 || lockCents < medCents - 1.5)) {
+                const double atkRamp = std::clamp(static_cast<double>(noteTrackHops_ - 1) / 8.0, 0.12, 1.0);
+                effLockW *= atkRamp * (onsetActive ? 0.38 : 1.0);
+            }
+            const double diffLM = std::abs(lockCents - medCents);
+            const double specTrust = std::clamp((cand.snrProm - 0.10) / 0.52, 0.0, 1.0);
+            if (diffLM <= 1.25) {
+                // Full sub-cent PLL refinement when whitened 14-harmonic FFT and quadrature PLL agree within 1.25c!
+                fusedCents = (1.0 - effLockW) * medCents + effLockW * lockCents;
+            } else if (diffLM <= 2.60) {
+                // Smooth C^0 transition into specTrust weighting across [1.25c, 2.60c]
+                const double tBlend = (diffLM - 1.25) / 1.35;
+                const double w = effLockW * (1.0 - 0.62 * specTrust * tBlend);
+                fusedCents = (1.0 - w) * medCents + w * lockCents;
+            } else if (diffLM <= 28.0 && cand.snrProm > 0.08) {
+                // C^0-continuous Huber M-estimator weight (2.60 / diffLM) bounds influence of spur-pulled PLL outliers!
+                const double huberRatio = 2.60 / diffLM;
+                const double w = effLockW * huberRatio * (1.0 - 0.62 * specTrust);
+                fusedCents = (1.0 - w) * medCents + w * lockCents;
+            } else if (cand.snrProm <= 0.08 && lockWeight >= 0.45) {
+                fusedCents = lockCents;
             }
         }
 
-        // Continuous 2-Pole Critically-Damped Time Filter (combined with Lock-in demodulator = ~55 / 195 / 400 ms):
-        const double dt = std::max(0.005, static_cast<double>(hop_) / rate_);
-        double tauResp = (resp == ResponseMode::fast)
-            ? 0.038
-            : ((resp == ResponseMode::stable) ? (isMic ? 0.340 : 0.260) : (isMic ? 0.135 : 0.095));
-        // Smooth peg-turn follow ONLY on an already-settled note (noteTrackHops_ > 18, zero pluck onset!)
-        // when the user turns the tuning peg past +-4.6c (never fires on +-4c vibrato, room multipath, or pluck transients!):
-        const double calmDelta = std::abs(fusedCents - filtStage2Cents_);
-        if (noteTrackHops_ > 18 && !onsetActive && repluckClampHops_ == 0 && calmDelta > 3.14) {
-            const double pegShrink = 1.0 + 2.85 * (calmDelta - 3.14);
-            tauResp = std::max(0.028, tauResp / pegShrink);
+        // Carrier-Envelope & PLL-Coherence Gated Bandwidth:
+        // Uses 1f..6f narrowband carrier RMS (not 8f..24f transient broadband spikes!) so hard-pluck tension
+        // relaxation and late-sustain peg turns remain responsive while stationary notes freeze rock-steady!
+        const double liMaxConf = lockIn_.maxConfidence();
+        const double pllCarrierRms = lockIn_.compositeCarrierRms();
+        const bool highSnrAttackWindow = (noteTrackHops_ <= 26 && spectralRms >= baseGate * 3.2);
+        const double kalmanCarrierAmp = highSnrAttackWindow
+            ? ((pllCarrierRms > 1e-7) ? std::max(pllCarrierRms, carrierBandRms * 0.30) : (carrierBandRms * 0.55))
+            : ((pllCarrierRms > 1e-7) ? std::max(pllCarrierRms, spectralRms * 0.20) : spectralRms);
+
+        const double absRefFloor = std::max(baseGate * 0.90, noiseFloorRms * 1.15);
+        const double margin01 = std::clamp((spectralRms - absRefFloor * 0.72) / std::max(1e-7, absRefFloor * 1.85), 0.02, 1.0);
+        // Taper stationary PLL gain in the deep <-14 dB decay tail so Weinreich dual-polarization handover never drifts,
+        // while immediately re-opening full PLL gain whenever an active peg turn (>4.2c excursion) is detected!
+        const double lifeCarrier = (monoKalman_.peakAmp > 1e-8)
+            ? std::clamp(kalmanCarrierAmp / (monoKalman_.peakAmp * 0.28), 0.08, 1.0)
+            : 1.0;
+        if (!onsetActive && noteTrackHops_ > 16 && spectralRms < baseGate * 1.35) {
+            fusedCents = std::clamp(fusedCents, monoKalman_.x - 0.14, monoKalman_.x + 0.14);
         }
-        double poleAlpha = 1.0 - std::exp(-dt / std::max(0.008, 0.5 * tauResp));
-        if (clarity < 0.55) {
-            poleAlpha *= std::clamp((clarity - 0.30) / 0.25, 0.35, 1.0);
+        int activePllCnt = 0;
+        for (std::size_t m = 0; m < LockInStrobeBank::kTrackHarmonics; ++m) {
+            if (lockIn_.trackConfidence(m) >= 0.42) ++activePllCnt;
         }
-        // During the first ~280 ms (12 hops) after pluck entry, let downward tension relaxation settle swiftly
-        // to the true resting pitch so any residual sharp attack bias disappears immediately!
-        if (noteTrackHops_ <= 12 && resp != ResponseMode::fast && fusedCents < filtStage2Cents_) {
-            poleAlpha = std::min(0.58, poleAlpha * 2.50);
+        if (!onsetActive && noteTrackHops_ >= 6 && activePllCnt <= 1) {
+            fusedCents = std::clamp(fusedCents, monoKalman_.x - 2.6, monoKalman_.x + 2.6);
         }
-        filtStage1Cents_ += poleAlpha * (fusedCents - filtStage1Cents_);
-        filtStage2Cents_ += poleAlpha * (filtStage1Cents_ - filtStage2Cents_);
-        return targetHz * std::exp2(filtStage2Cents_ / 1200.0);
+        const bool activePegExcursion = (lockWeight >= 0.50 && spectralRms >= baseGate * 1.55 &&
+                                         ((activePllCnt >= 2 && std::abs(fusedCents - monoKalman_.x) > 4.6) ||
+                                          (activePllCnt >= 1 && std::abs(monoKalman_.vel) > 11.0)));
+        const double pllTailScale = activePegExcursion ? 1.0 : (lifeCarrier * lifeCarrier);
+        const double pllProm = (liMaxConf >= 0.46)
+            ? ((0.30 + 0.70 * liMaxConf * liMaxConf) * pllTailScale)
+            : 0.0;
+        const double effProm = std::max(cand.snrProm * (margin01 * margin01), pllProm);
+        const double gammaSnr = std::clamp(effProm * (0.45 + 0.55 * std::max(cand.clarity, liMaxConf)),
+                                           0.015, 1.0);
+
+        const double baseFcMin = isMic ? 0.026 : 0.10;
+        const bool cleanHighSnrBass = (prelimTarget >= 68.0 && prelimTarget < 115.0 &&
+                                       activePllCnt >= 2 && spectralRms >= baseGate * 3.2);
+        const unsigned settleHops = (prelimTarget < 68.0) ? 30u : (cleanHighSnrBass ? 28u : 15u);
+        const bool initialConverging = (noteTrackHops_ <= settleHops) &&
+            !(noteTrackHops_ >= 6 && activePllCnt <= 1 && monoKalman_.x < -4.0) &&
+            (fusedCents < monoKalman_.x || (noteTrackHops_ >= 3 && std::abs(fusedCents - monoKalman_.x) > (cleanHighSnrBass ? 0.85 : 2.0)));
+        const double settlePeakFc = cleanHighSnrBass ? 2.95 : 1.85;
+        const double fcMin = initialConverging
+            ? (baseFcMin + (settlePeakFc - baseFcMin) * gammaSnr)
+            : baseFcMin;
+        const double betaSpeed = isMic ? 0.165 : 0.185;
+
+        const double prevKalX = monoKalman_.x;
+        double outCents = monoKalman_.step(fusedCents, kalmanCarrierAmp, gammaSnr, dt,
+                                           config_.inputProfile, fcMin, betaSpeed);
+        if (noteTrackHops_ <= 12) {
+            const double loBound = std::min(prevKalX, fusedCents);
+            const double hiBound = std::max(prevKalX, fusedCents);
+            if (outCents < loBound) {
+                outCents = loBound;
+                monoKalman_.x = outCents;
+                monoKalman_.vel *= 0.25;
+            } else if (outCents > hiBound) {
+                outCents = hiBound;
+                monoKalman_.x = outCents;
+                monoKalman_.vel *= 0.25;
+            }
+        }
+        return prelimTarget * std::exp2(outCents / 1200.0);
     }
 
     Frame analyse(double rms, double peak, bool clipped) {
@@ -2676,25 +4728,41 @@ private:
             }
         }
 
-        // Track decaying envelope & detect fresh broadband pluck attacks
-        if (!muted_) {
-            const bool fromSilence = (envRms_ <= 0.00015 && rms > 0.0022);
-            const bool sharpJump = (envRms_ > 0.00012 && rms > envRms_ * 2.45 && rms > 0.0018);
-            const bool risingHardCross = (prevRms_ <= 0.015 && rms > 0.020 && lastMonoHz_ <= 0.0);
+        const double liveStreamMin = std::max(4e-5, gate_ * 0.22);
+        if (rms < liveStreamMin) {
+            streamLive_ = false;
+        }
+        const bool ambientStreamWake = (!streamLive_ && rms >= liveStreamMin && rms < std::max(0.0038, gate_ * 7.5));
+        if (rms >= liveStreamMin) {
+            streamLive_ = true;
+        }
+        if (sequence_ <= 2 || ambientStreamWake) {
+            envRms_ = rms;
+            prevRms_ = rms;
+        }
+        if (!muted_ && sequence_ > 2 && !ambientStreamWake) {
+            const double gateOnsetMin = std::max(0.00032, gate_ * 1.15);
+            const bool fromSilence = (envRms_ <= std::max(0.00015, gate_ * 0.55) && rms > gateOnsetMin * 1.35);
+            const bool sharpJump = (envRms_ > 1e-6 && rms > envRms_ * 2.05 && rms > gateOnsetMin);
+            const bool risingHardCross = (prevRms_ <= 0.015 && rms > 0.020 && !hmm_.isVoiced());
             if (fromSilence || sharpJump || risingHardCross) {
                 const bool isHard = (rms > 0.015);
-                unsigned monoBlank = 2u;
-                if (isHard) {
-                    monoBlank = (config_.responseMode == ResponseMode::stable) ? 6u
-                              : (config_.responseMode == ResponseMode::standard ? 3u : 1u);
-                } else if (config_.responseMode == ResponseMode::stable && lastMonoHz_ <= 0.0) {
-                    monoBlank = 4u;
-                }
+                const unsigned monoBlank = hmm_.isVoiced() ? (isHard ? 3u : 2u) : 1u;
                 attackBlankHops_ = (config_.mode == Mode::poly) ? 4u : std::max(attackBlankHops_, monoBlank);
-                onsetActiveHops_ = (config_.mode == Mode::poly) ? 9u : 8u;
+                onsetActiveHops_ = (config_.mode == Mode::poly) ? 9u : 14u;
+                hardOnsetHops_ = 16u;
+                if (config_.mode == Mode::mono && rms > gate_ * 1.75) {
+                    attackHoldHops_ = std::max(attackHoldHops_, 16u);
+                }
                 sustainHops_ = 0;
-            } else if (envRms_ > 1e-6 && rms > envRms_ * 1.48 && rms > 0.00035) {
-                onsetActiveHops_ = 7;
+            } else if (envRms_ > 1e-6 && rms > envRms_ * 1.42 && rms > 0.00035) {
+                onsetActiveHops_ = std::max(onsetActiveHops_, 13u);
+                if (rms > envRms_ * 1.72) {
+                    hardOnsetHops_ = std::max(hardOnsetHops_, 15u);
+                }
+                if (config_.mode == Mode::mono && rms > gate_ * 1.75) {
+                    attackHoldHops_ = std::max(attackHoldHops_, 16u);
+                }
                 sustainHops_ = 0;
             }
         }
@@ -2703,28 +4771,78 @@ private:
 
         const bool strongMode = (config_.noiseSuppression == NoiseSuppression::strong);
         const bool isPickup = (config_.inputProfile == InputProfile::pickup);
-        // Relative +6.0 dB (1.99526x) offset preserves full fine-tuning across the entire -75..-25 dB manual slider!
-        const double baseGate = strongMode ? std::min(0.05623413 /* -25 dBFS */, gate_ * 1.9952623) : gate_;
-        const double sustainGateMul = strongMode ? (isPickup ? 0.40 : 0.28) : (isPickup ? 0.34 : 0.15);
-        const double idleMonoGateMul = strongMode ? 0.80 : (isPickup ? 0.78 : 0.68);
-        const double effectiveGate = (config_.mode == Mode::mono && lastMonoHz_ > 0.0)
-            ? std::max(1e-6, baseGate * sustainGateMul)
-            : (config_.mode == Mode::mono ? baseGate * idleMonoGateMul : baseGate);
+        const double baseGate = strongMode ? std::min(0.05623413, gate_ * 1.50) : gate_;
+        const double timeGateBase = (config_.mode == Mode::mono && strongMode)
+            ? std::min(0.05623413, gate_ * 1.08)
+            : baseGate;
+        const bool pllHighConfSustain = (config_.mode == Mode::mono && hmm_.isVoiced() && !isPickup &&
+                                         lockIn_.isActive() && lockIn_.maxConfidence() >= (strongMode ? 0.48 : 0.52));
+        const double sustainGateMul = pllHighConfSustain
+            ? (strongMode ? 0.088 : 0.086)
+            : (strongMode ? (isPickup ? 0.36 : 0.140) : (isPickup ? 0.34 : 0.145));
+        const bool attackBridging = (config_.mode == Mode::mono && strongMode && !hmm_.isVoiced() && attackHoldHops_ > 0);
+        if (attackHoldHops_ > 0) --attackHoldHops_;
+        const double idleMonoGateMul = attackBridging
+            ? (isPickup ? 0.58 : 0.58)
+            : (strongMode ? 0.88 : (isPickup ? 0.78 : 0.90));
+        const double effectiveGate = (config_.mode == Mode::mono && hmm_.isVoiced())
+            ? std::max(1e-6, timeGateBase * sustainGateMul)
+            : (config_.mode == Mode::mono ? timeGateBase * idleMonoGateMul : baseGate);
 
-        if (muted_ || rms < effectiveGate || end_ < shortSize) {
+        const std::size_t minReadySamples = (config_.mode == Mode::mono && config_.inputProfile == InputProfile::mic)
+            ? middleSize
+            : shortSize;
+        if (muted_ || rms < effectiveGate || end_ < minReadySamples) {
             strings_.lostSignal();
             if (!muted_) {
+                if (idleSilenceHops_ < 10000u) ++idleSilenceHops_;
+                const bool fastCalibrating = (idleSilenceHops_ <= 30u || middle_.isSettling() || long_.isSettling());
                 clearMonoTrackState();
+                hmm_.tickIdleSilence(rms);
+                prevCleanSpecRms_ *= 0.82;
+                prevMusicalSpecRms_ *= 0.82;
+                prevHighBandRms_ *= 0.82;
+                envMusicalRms_ *= 0.85;
+                if (end_ >= middleSize && (fastCalibrating || (sequence_ & 3u) == 0u)) {
+                    middle_.learnIdleFloor(ring_, end_, config_.noiseSuppression);
+                }
+                if (end_ >= longSize && (fastCalibrating ? ((sequence_ & 1u) == 0u) : ((sequence_ & 7u) == 2u))) {
+                    long_.learnIdleFloor(ring_, end_, config_.noiseSuppression);
+                }
+                if (fastCalibrating ? ((sequence_ & 3u) == 0u) : ((sequence_ & 15u) == 4u)) {
+                    if (subEnd_ >= 2048) {
+                        subSpec2048_.learnIdleFloor(subRing_, subEnd_, config_.noiseSuppression);
+                    } else if (subEnd_ >= 1024) {
+                        subSpec1024_.learnIdleFloor(subRing_, subEnd_, config_.noiseSuppression);
+                    }
+                }
+                if (config_.mode == Mode::mono && config_.inputProfile == InputProfile::mic) {
+                    const std::uint64_t nsdfMask = fastCalibrating ? 3u : 15u;
+                    if (end_ >= middleSize && (sequence_ & nsdfMask) == 1u) {
+                        (void)nsdf_.analyse(ring_, end_, middleSize, rate_, 16.0, 1200.0,
+                                            {}, false, config_.noiseSuppression, config_.inputProfile, baseGate, false, false);
+                    }
+                    if (end_ >= longSize && (sequence_ & nsdfMask) == (fastCalibrating ? 2u : 6u)) {
+                        (void)nsdf_.analyse(ring_, end_, longSize, rate_, 16.0, 1200.0,
+                                            {}, false, config_.noiseSuppression, config_.inputProfile, baseGate, false, false);
+                    }
+                    if (subEnd_ >= 1024 && (sequence_ & nsdfMask) == (fastCalibrating ? 3u : 11u)) {
+                        const std::size_t sWin = (subEnd_ >= 2048) ? 2048 : 1024;
+                        (void)subNsdf_.analyse(subRing_, subEnd_, sWin, rate_ * 0.25, 16.0, 1200.0,
+                                               {}, false, config_.noiseSuppression, config_.inputProfile, baseGate, true, false, 0.0);
+                    }
+                }
             }
             return result;
         }
+        idleSilenceHops_ = 0;
 
         const Spectrum& refSpec = useLowPolyWindow_ ? long_ : middle_;
         FreezeMask freeze{};
         if (config_.mode == Mode::poly) {
             const bool floorReady = !refSpec.isSettling();
             if (floorReady && (strings_.hasActiveStrings() || onsetActiveHops_ > 0)) {
-                polyFreezeTailHops_ = 68;  // Hold freeze for ~1.6s through chord tail decay so repeated strums never self-cancel!
+                polyFreezeTailHops_ = 68;
             } else if (polyFreezeTailHops_ > 0) {
                 --polyFreezeTailHops_;
             }
@@ -2737,8 +4855,8 @@ private:
             if (floorReady) {
                 strings_.fillFreezeMask(freeze, protectTargets);
             }
-        } else if (lastMonoHz_ > 0.0) {
-            freeze.hz[0] = (anchorMonoHz_ > 0.0) ? anchorMonoHz_ : lastMonoHz_;
+        } else if (hmm_.isVoiced()) {
+            freeze.hz[0] = (lastMonoHz_ > 0.0) ? lastMonoHz_ : hmm_.activeHz_;
             freeze.count = 1;
         }
 
@@ -2751,14 +4869,13 @@ private:
                              ((lastMonoHz_ > 0.0 && lastMonoHz_ < subLowWindowHz) ||
                               (config_.lockedTargetHz > 0.0 && config_.lockedTargetHz < subLowWindowHz)));
         ++sustainHops_;
-        const bool freshAttack = (sustainHops_ <= 10 && lastMonoHz_ <= 0.0);
+        const bool freshAttack = (sustainHops_ <= 6 && (!hmm_.isVoiced() || onsetActiveHops_ > 0));
         const bool ultraDeepLocked = (config_.lockedTargetHz > 0.0 && config_.lockedTargetHz < 27.0) ||
                                      (config_.stringCount > 0 && lowerHz < 19.5);
-        // Capture Bass (B0=30.87 Hz, E1=41.20 Hz) & Chromatic attacks rapidly on nimble 2048 window (170 ms),
-        // then promote to 4096 (341 ms) immediately once locked (or in same hop via finishMonoFrame fallback)!
-        const bool deepBass = (!freshAttack || ultraDeepLocked) &&
-                              ((lowerHz < 45.0 && lastMonoHz_ > 0.0) || (lastMonoHz_ > 0.0 && lastMonoHz_ < 92.0) || ultraDeepLocked);
-        const bool sustainLow = (config_.mode == Mode::mono && sustainHops_ >= 14 &&
+        const bool fastPitchGlide = (hmm_.isVoiced() && monoKalman_.initialized && std::abs(monoKalman_.vel) > 52.0 && lastMonoHz_ >= 102.0);
+        const bool deepBass = (!freshAttack || ultraDeepLocked) && !fastPitchGlide &&
+                              ((lowerHz < 45.0 && hmm_.isVoiced()) || (lastMonoHz_ > 0.0 && lastMonoHz_ < 115.0) || ultraDeepLocked);
+        const bool sustainLow = (config_.mode == Mode::mono && sustainHops_ >= 8 && !fastPitchGlide &&
                                  (useLowPolyWindow_ || (lastMonoHz_ > 0.0 && lastMonoHz_ < lowWindowHz)));
         const bool low = (config_.mode == Mode::poly ? useLowPolyWindow_ : (deepBass || sustainLow));
         std::size_t size = (end_ >= middleSize + hop_) ? middleSize : shortSize;
@@ -2781,32 +4898,47 @@ private:
         result.windowSamples = size * factor_;
         result.centerSample = inputSamples_ - (size / 2 - 1) * factor_ - filter_.size() / 2;
 
-        // Detect whitened mid/treble pluck onset & narrowband spectral flux (immune to loud dehumidifier fan hiss!)
-        const double minOnsetFloor = std::max(0.00036, baseGate * 0.82);
+        const double minOnsetFloor = std::max(0.00032, baseGate * 0.68);
+        const double refMusPrev = (!isPickup && prevMusicalSpecRms_ > 1e-6) ? prevMusicalSpecRms_ : prevCleanSpecRms_;
         const bool cleanTrebleJump = (prevHighBandRms_ > 1e-6 &&
                                       peaks.highBandRms > prevHighBandRms_ * 1.68 &&
-                                      peaks.highBandRms > minOnsetFloor * 0.85);
-        const double fluxRatioReq = (peaks.bgNoiseRatio >= 0.34) ? 0.92 : 0.68;
-        const bool narrowbandFluxJump = (prevCleanSpecRms_ > 1e-6 &&
-                                         peaks.onsetFluxRms > prevCleanSpecRms_ * fluxRatioReq &&
-                                         peaks.onsetFluxRms > minOnsetFloor);
-        const bool strongPolyRestrum = (config_.mode == Mode::poly && prevCleanSpecRms_ > 1e-6 &&
-                                        peaks.onsetFluxRms > prevCleanSpecRms_ * 1.05 &&
+                                      peaks.highBandRms > minOnsetFloor * 0.80);
+        const bool musicalEnvJump = (!isPickup &&
+                                     ((prevMusicalSpecRms_ <= minOnsetFloor * 0.50 && peaks.musicalRms > minOnsetFloor * 0.92) ||
+                                      (prevMusicalSpecRms_ > 1e-6 && peaks.musicalRms > prevMusicalSpecRms_ * 1.52 && peaks.musicalRms > minOnsetFloor) ||
+                                      (envMusicalRms_ > 1e-6 && peaks.musicalRms > envMusicalRms_ * 1.62 && peaks.musicalRms > minOnsetFloor)));
+        envMusicalRms_ = (peaks.musicalRms > envMusicalRms_)
+            ? peaks.musicalRms
+            : (envMusicalRms_ * 0.90 + peaks.musicalRms * 0.10);
+        const double fluxRatioReq = (peaks.bgNoiseRatio >= 0.34) ? 0.92 : ((peaks.bgNoiseRatio < 0.24) ? 0.50 : 0.68);
+        const bool narrowbandFluxJump = (refMusPrev > 1e-6 &&
+                                         peaks.onsetFluxRms > refMusPrev * fluxRatioReq &&
+                                         peaks.onsetFluxRms > minOnsetFloor * 0.85);
+        const bool strongMusicalJump = (!isPickup && peaks.musicalRms > minOnsetFloor * 1.55 &&
+                                        (prevMusicalSpecRms_ <= minOnsetFloor * 0.55 || peaks.musicalRms > prevMusicalSpecRms_ * 1.68));
+        const bool genuineHarmonicImpact = strongMusicalJump ||
+                                           (refMusPrev > 1e-6 && peaks.onsetFluxRms > refMusPrev * 1.15 && peaks.onsetFluxRms > minOnsetFloor * 1.35) ||
+                                           (peaks.highBandRms > prevHighBandRms_ * 1.92 && peaks.highBandRms > minOnsetFloor * 1.65 &&
+                                            peaks.onsetFluxRms > minOnsetFloor * 1.10);
+        const bool strongPolyRestrum = (config_.mode == Mode::poly && refMusPrev > 1e-6 &&
+                                        peaks.onsetFluxRms > refMusPrev * 1.05 &&
                                         peaks.onsetFluxRms > minOnsetFloor * 1.25);
-        if (!muted_ && (cleanTrebleJump || narrowbandFluxJump)) {
+        const bool ambientWindowFilling = (config_.inputProfile == InputProfile::mic &&
+                                           !hmm_.isVoiced() &&
+                                           peaks.liveWinFrac < 0.96 &&
+                                           peaks.rawSpectralRms < std::max(0.0035, baseGate * 6.8));
+        if (!muted_ && !ambientWindowFilling && rms >= timeGateBase * 0.85 &&
+            (cleanTrebleJump || narrowbandFluxJump || musicalEnvJump)) {
             if (config_.mode == Mode::poly && (!strings_.hasActiveStrings() || strongPolyRestrum)) {
                 attackBlankHops_ = std::max(attackBlankHops_, 4u);
                 onsetActiveHops_ = std::max(onsetActiveHops_, 9u);
             } else {
-                onsetActiveHops_ = std::max(onsetActiveHops_, 7u);
+                onsetActiveHops_ = std::max(onsetActiveHops_, 10u);
+                if (genuineHarmonicImpact) {
+                    hardOnsetHops_ = std::max(hardOnsetHops_, 16u);
+                }
             }
             sustainHops_ = 0;
-            releaseCooldownHops_ = 0;
-        }
-        if (onsetActiveHops_ > 0 || (releaseCooldownHops_ > 0 && peaks.spectralRms > releaseRms_ * 1.65)) {
-            releaseCooldownHops_ = 0;
-        } else if (releaseCooldownHops_ > 0 && lastMonoHz_ <= 0.0) {
-            --releaseCooldownHops_;
         }
         prevHighBandRms_ = (peaks.highBandRms > prevHighBandRms_)
             ? peaks.highBandRms
@@ -2814,24 +4946,15 @@ private:
         prevCleanSpecRms_ = (peaks.spectralRms > prevCleanSpecRms_)
             ? peaks.spectralRms
             : (prevCleanSpecRms_ * 0.88 + peaks.spectralRms * 0.12);
-
-        // If raw RMS passed effectiveGate solely due to stationary background roar and clean residual is silent:
-        if (peaks.spectralRms < effectiveGate * 0.65 && peaks.maxSnr < 3.3) {
-            strings_.lostSignal();
-            if (monoHoldGrace_ > 0 && lastMonoHz_ > 0.0 && lastTargetHz_ > 0.0) {
-                --monoHoldGrace_;
-                lastClarity_ *= 0.80;
-                result.clarity = lastClarity_;
-                result.matchedString = lastMatchedString_;
-                result.mono = tracked(lastMonoHz_, lastTargetHz_);
-                result.harmonics = lastHarmonics_;
-                return result;
-            }
-            clearMonoTrackState();
-            return result;
-        }
+        prevMusicalSpecRms_ = (peaks.musicalRms > prevMusicalSpecRms_)
+            ? peaks.musicalRms
+            : (prevMusicalSpecRms_ * 0.86 + peaks.musicalRms * 0.14);
 
         if (config_.mode == Mode::poly) {
+            if (peaks.spectralRms < effectiveGate * 0.65 && peaks.maxSnr < 3.3) {
+                strings_.lostSignal();
+                return result;
+            }
             if (onsetActiveHops_ > 0) --onsetActiveHops_;
             if (specPtr->isSettling() && peaks.bgNoiseRatio >= 0.30) {
                 strings_.lostSignal();
@@ -2839,17 +4962,36 @@ private:
             }
             if (attackBlankHops_ > 0) {
                 --attackBlankHops_;
-                // Blank the pick-impact pitch stretch transient so POLY bars never flash sharp red on strum!
                 strings_.restorePublished(result);
                 return result;
             }
-            strings_.analyse(peaks, config_.inputProfile, config_.noiseSuppression, config_.responseMode, result);
+            strings_.analyse(peaks, config_.inputProfile, config_.noiseSuppression, config_.responseMode, baseGate, result);
             return result;
         }
 
-        // Run Stage 1 NSDF on nimble 2048 window during fresh attacks (even for 30.87 Hz 5B0 & 41.20 Hz 4E1!),
-        // with instant same-hop promotion to 4096 if sub-48 Hz periodicity needs a longer window.
-        const bool nimbleAttackWin = (sustainHops_ < 12 && lastMonoHz_ <= 0.0 && !ultraDeepLocked && end_ >= middleSize);
+        const bool anyMainSettling = specPtr->isSettling() || (end_ >= longSize && long_.isSettling());
+        if (config_.inputProfile == InputProfile::mic && !hmm_.isVoiced() && onsetActiveHops_ == 0 &&
+            (peaks.bgNoiseRatio >= 0.10 || peaks.rawSpectralRms < baseGate * 11.0) && anyMainSettling) {
+            if (specPtr != &long_ && end_ >= longSize) {
+                long_.learnIdleFloor(ring_, end_, config_.noiseSuppression);
+            }
+            if (end_ >= middleSize) {
+                (void)nsdf_.analyse(ring_, end_, (end_ >= longSize) ? longSize : middleSize, rate_, lowerHz, upperHz,
+                                    freeze, false, config_.noiseSuppression, config_.inputProfile, baseGate, allowInfrasonic, false);
+            }
+            if (subEnd_ >= 1024) {
+                const bool useS2048 = (subEnd_ >= 2048);
+                if (useS2048) subSpec2048_.learnIdleFloor(subRing_, subEnd_, config_.noiseSuppression);
+                else subSpec1024_.learnIdleFloor(subRing_, subEnd_, config_.noiseSuppression);
+                const double subR = rate_ * 0.25;
+                (void)subNsdf_.analyse(subRing_, subEnd_, useS2048 ? 2048 : 1024, subR, lowerHz, std::min(upperHz, subR * 0.44),
+                                       freeze, false, config_.noiseSuppression, config_.inputProfile, baseGate, lowerHz < 36.0, false, 0.0);
+            }
+            return result;
+        }
+
+        // Stage 1 Periodicity Analysis (2048 nimble attack -> 4096 high-resolution sustain)
+        const bool nimbleAttackWin = (sustainHops_ < 12 && (!hmm_.isVoiced() || onsetActiveHops_ > 0) && !ultraDeepLocked && end_ >= middleSize);
         const std::size_t nsdfWin = nimbleAttackWin ? middleSize : ((end_ >= longSize) ? longSize : size);
         NsdfResult nsdf = nsdf_.analyse(ring_, end_, nsdfWin, rate_, lowerHz, upperHz,
                                         freeze, onsetActiveHops_ > 0, config_.noiseSuppression,
@@ -2859,34 +5001,35 @@ private:
                                  freeze, onsetActiveHops_ > 0, config_.noiseSuppression,
                                  config_.inputProfile, baseGate, allowInfrasonic, false);
         }
-        // High-band (>142 Hz) periodicity assist: if 50-135 Hz fan/compressor rumble buries 6E2/5A2/Bass 1f
-        // and crushes wideband NSDF clarity, check T0 beat periodicity of the clean 2f..8f upper harmonics!
-        const bool needLowRumbleAssist = (lowerHz < 125.0 && peaks.bgNoiseRatio >= 0.22) &&
-            ((!nsdf.valid || nsdf.clarity < 0.56) ||
-             (lastMonoHz_ > 0.0 && lastMonoHz_ < 138.0 && nsdf_.clarityNearHz(nsdf, lastMonoHz_, 55.0) < 0.54));
+        const bool subBassDominated = (!isPickup && peaks.musicalRms > baseGate * 0.35 &&
+                                       peaks.musicalRms < peaks.rawSpectralRms * 0.76);
+        const bool needLowRumbleAssist = (lowerHz < 125.0 && (peaks.bgNoiseRatio >= 0.22 || subBassDominated)) &&
+            ((!nsdf.valid || nsdf.clarity < 0.58 || subBassDominated) ||
+             (lastMonoHz_ > 0.0 && lastMonoHz_ < 360.0 && nsdf_.clarityNearHz(nsdf, lastMonoHz_, 55.0) < 0.56));
         if (needLowRumbleAssist) {
             const std::size_t assistWin = (end_ >= longSize) ? longSize : nsdfWin;
             const NsdfResult upperNsdf = nsdf_.analyse(ring_, end_, assistWin, rate_, lowerHz, upperHz,
                                                        freeze, onsetActiveHops_ > 0, config_.noiseSuppression,
                                                        config_.inputProfile, baseGate, false, true);
-            if (upperNsdf.valid) {
-                if (!nsdf.valid || upperNsdf.clarity > nsdf.clarity + 0.08) {
-                    // Merge upper-band key maxima so both fresh low-string entry and sustaining hold see true T0 clarity!
-                    NsdfResult merged = (upperNsdf.hz < 150.0 && (!nsdf.valid || upperNsdf.clarity > nsdf.clarity + 0.12))
-                        ? upperNsdf
-                        : nsdf;
-                    for (const auto& km : upperNsdf.maxima) {
-                        if (km.hz < 155.0) {
-                            merged.maxima.push_back(km);
-                            merged.maxClarity = std::max(merged.maxClarity, km.clarity);
-                        }
+            if (upperNsdf.valid && (!nsdf.valid || subBassDominated || upperNsdf.clarity > nsdf.clarity + 0.06)) {
+                NsdfResult merged = nsdf;
+                for (const auto& km : upperNsdf.maxima) {
+                    if (lastMonoHz_ > 0.0 && km.hz < lastMonoHz_ * 0.88 && !subBassDominated) continue;
+                    if (km.hz < 420.0) {
+                        merged.maxima.push_back(km);
+                        merged.maxClarity = std::max(merged.maxClarity, km.clarity);
                     }
-                    nsdf = std::move(merged);
                 }
+                if (!merged.valid && upperNsdf.valid) {
+                    merged.valid = true;
+                    merged.hz = upperNsdf.hz;
+                    merged.clarity = upperNsdf.clarity;
+                }
+                nsdf = std::move(merged);
             }
         }
 
-        return finishMonoFrame(result, nsdf, peaks, size, lowerHz, upperHz, freeze, baseGate);
+        return finishMonoFrame(result, nsdf, peaks, size, lowerHz, upperHz, freeze, baseGate, effectiveGate);
     }
 
     Frame finishMonoFrame(Frame& result,
@@ -2896,121 +5039,312 @@ private:
                           double lowerHz,
                           double upperHz,
                           const FreezeMask& freeze,
-                          double baseGate) {
+                          double baseGate,
+                          double effectiveGate) {
+        const bool chromaticMode = (config_.stringCount == 0 && config_.lockedTargetHz <= 0.0);
+        const bool strongMode = (config_.noiseSuppression == NoiseSuppression::strong);
         const bool onsetActive = (onsetActiveHops_ > 0);
+        const bool hardPluckOnset = (hardOnsetHops_ > 0);
         const bool inAttackBlank = (attackBlankHops_ > 0);
         if (attackBlankHops_ > 0) --attackBlankHops_;
         if (onsetActiveHops_ > 0) --onsetActiveHops_;
+        if (hardOnsetHops_ > 0) --hardOnsetHops_;
 
-        MonoCandidate monoCand = evaluateMono(nsdf, peaks, lowerHz, upperHz, lastMonoHz_, onsetActive);
+        // Pre-HMM Carrier-Tracking PLL Step:
+        // Demodulates 1f..6f continuously BEFORE candidate scoring so late single-partial tails (e.g. 2f or 3f alone
+        // on 6E2/D2/C#2 after 0.7s) and live cross-semitone peg turns remain phase-locked down to the true CNR floor!
+        bool pllSteppedPreHmm = false;
+        double prePllF0 = 0.0;
+        double prePllConf = 0.0;
+        int prePllTracks = 0;
+        if (hmm_.isVoiced() && lockIn_.isActive() && !inAttackBlank) {
+            const double refTarget = (lastTargetHz_ > 0.0) ? lastTargetHz_ : hmm_.activeTargetHz_;
+            lockIn_.stepHop(0.0, refTarget, ring_, end_, hop_, rate_, config_.inputProfile, baseGate, &peaks, fletcher_.alphaB, false);
+            pllSteppedPreHmm = true;
+            lockIn_.estimateFundamentalHz(fletcher_.alphaB, prePllF0, prePllConf, prePllTracks);
+        }
+
+        const bool pllHoldingMusical = (pllSteppedPreHmm && prePllConf >= (strongMode ? 0.45 : 0.48) &&
+                                        prePllF0 >= 65.0 && !lockIn_.hasPartialSurge());
+        if (config_.inputProfile == InputProfile::mic && hmm_.isVoiced() &&
+            hmm_.activeHz_ >= 68.0 && !pllHoldingMusical &&
+            peaks.musicalRms < effectiveGate * (strongMode ? 0.28 : 0.42) && !onsetActive) {
+            clearMonoTrackState();
+            return result;
+        }
+
         const PeakFrame* activeMonoPeaks = &peaks;
         std::optional<PeakFrame> promotedPeaks;
+        std::optional<PeakFrame> subBassPeaks;
+        std::array<bool, CausalPitchHmm::kMaxVoices + 1> fromSubBass{};
 
-        if (!monoCand.valid && size != longSize && end_ >= longSize + hop_) {
+        std::array<SwipeCandidate, CausalPitchHmm::kMaxVoices + 1> stateObs{};
+        evaluateSwipeCandidates(nsdf, peaks, lowerHz, upperHz, baseGate, onsetActive, stateObs);
+
+        const int nActiveVoices = activeHmmVoiceCount();
+        double bestMainScore = 0.0;
+        for (int s = 1; s <= nActiveVoices; ++s) {
+            if (stateObs[static_cast<std::size_t>(s)].valid) {
+                bestMainScore = std::max(bestMainScore, stateObs[static_cast<std::size_t>(s)].score);
+            }
+        }
+        // Dual-Window (2048 + 4096) Cold & Weak-Observation Promotion:
+        // Never allow a weak 2048 candidate or a stray >1.5 kHz transient spike to block 4096 (2.93 Hz/bin) bass resolution!
+        const double decisiveScore = !hmm_.isVoiced()
+            ? ((sustainHops_ <= 6) ? (strongMode ? 1.92 : 1.72) : (strongMode ? 2.65 : 2.45))
+            : (onsetActive ? 1.90 : 1.55);
+        if (bestMainScore < decisiveScore && size != longSize && end_ >= longSize + hop_) {
             if (!long_.isFloorSeeded() && middle_.isFloorSeeded()) {
                 long_.seedFloorFrom(middle_);
             }
             promotedPeaks.emplace(long_.analyse(ring_, end_, rate_, hop_, lowerHz, freeze, onsetActive,
                                                 config_.noiseSuppression, config_.inputProfile, baseGate));
-            const MonoCandidate retry = evaluateMono(nsdf, *promotedPeaks, lowerHz, upperHz, lastMonoHz_, onsetActive);
-            if (retry.valid) {
-                monoCand = retry;
+            std::array<SwipeCandidate, CausalPitchHmm::kMaxVoices + 1> longObs{};
+            evaluateSwipeCandidates(nsdf, *promotedPeaks, lowerHz, upperHz, baseGate, onsetActive, longObs);
+            bool promotedWonTop = false;
+            double topMerged = bestMainScore;
+            for (int s = 1; s <= nActiveVoices; ++s) {
+                const auto idx = static_cast<std::size_t>(s);
+                if (!longObs[idx].valid) continue;
+                // On a sharp pluck switch away from an already-voiced note, don't let 4096's 341ms old-note tail override 2048!
+                if (hmm_.isVoiced() && hardPluckOnset && s == hmm_.activeState_ && bestMainScore >= 1.65) {
+                    continue;
+                }
+                if (!stateObs[idx].valid || longObs[idx].score > stateObs[idx].score) {
+                    stateObs[idx] = longObs[idx];
+                    if (longObs[idx].score > topMerged) {
+                        topMerged = longObs[idx].score;
+                        promotedWonTop = true;
+                    }
+                }
+            }
+            if (promotedWonTop) {
                 activeMonoPeaks = &*promotedPeaks;
                 result.windowSamples = longSize * factor_;
                 result.centerSample = inputSamples_ - (longSize / 2 - 1) * factor_ - filter_.size() / 2;
             }
         }
 
-        bool continuesLast = false;
-        if (monoCand.valid) {
-            continuesLast = (lastMonoHz_ > 0.0 && std::abs(cents(monoCand.hz, lastMonoHz_)) <= 58.0);
-            const bool ultraCleanGenerator = (!inAttackBlank &&
-                                              config_.responseMode != ResponseMode::stable &&
-                                              monoCand.clarity >= 0.92 &&
-                                              activeMonoPeaks->maxSnr >= 45.0 &&
-                                              monoCand.cov >= 0.85);
-            if (continuesLast) {
-                pendingMonoHz_ = monoCand.hz;
-                pendingStreak_ = 4;
-            } else if (inAttackBlank && config_.responseMode != ResponseMode::fast) {
-                // Hold off seeding acquisition buffer while violent pick-impact stretch is still centered in the FFT window
-                monoCand.valid = false;
-            } else {
-                if (pendingMonoHz_ > 0.0 && std::abs(cents(monoCand.hz, pendingMonoHz_)) <= 14.0) {
-                    pendingMonoHz_ = 0.5 * pendingMonoHz_ + 0.5 * monoCand.hz;
-                    if (acqCount_ < acqBuf_.size()) acqBuf_[acqCount_++] = monoCand.hz;
-                    if (pendingStreak_ < 10) ++pendingStreak_;
+        // Parallel 4:1 Decimated Sub-Bass Analyzer (~3 kHz rate, 1.465 Hz/bin @ 2048 or 2.93 Hz/bin @ 1024):
+        // Runs continuously without waiting for lastMonoHz_ < 26 Hz, breaking the ultraSize deadlock so
+        // cold-start C0 (16.35 Hz) and B0 (30.87 Hz) resolve every harmonic & T0 period immediately!
+        const double subRate = rate_ * 0.25;
+        const std::size_t subHop = std::max<std::size_t>(1, hop_ / 4);
+        if (lowerHz < 68.0 && subEnd_ >= 1024 + subHop && subRate >= 1500.0) {
+            const bool useSub2048 = (subEnd_ >= 2048 + subHop);
+            Spectrum& activeSubSpec = useSub2048 ? subSpec2048_ : subSpec1024_;
+            if (useSub2048 && !subSpec2048_.isFloorSeeded() && subSpec1024_.isFloorSeeded()) {
+                subSpec2048_.seedFloorFrom(subSpec1024_);
+            }
+            subBassPeaks.emplace(activeSubSpec.analyse(subRing_, subEnd_, subRate, subHop, lowerHz, freeze,
+                                                       onsetActive, config_.noiseSuppression,
+                                                       config_.inputProfile, baseGate));
+            const bool subSettlingNoise = activeSubSpec.isSettling() &&
+                                          (subBassPeaks->bgNoiseRatio >= 0.10 || subBassPeaks->rawSpectralRms < baseGate * 11.0) &&
+                                          !onsetActive &&
+                                          config_.inputProfile == InputProfile::mic;
+            const std::size_t subWin = useSub2048 ? 2048 : 1024;
+            const double subUpperHz = std::min(upperHz, subRate * 0.44);
+            const bool allowSubInfra = (config_.inputProfile == InputProfile::pickup) || (lowerHz < 36.0);
+            NsdfResult subNsdf = subNsdf_.analyse(subRing_, subEnd_, subWin, subRate, lowerHz, subUpperHz,
+                                                  freeze, onsetActive, config_.noiseSuppression,
+                                                  config_.inputProfile, baseGate, allowSubInfra, false, 0.0);
+            // If <65 Hz room rumble dominates MIC, also run a >74 Hz overtone-band sub-NSDF pass that strips
+            // 30.35 Hz fan hum (-31 dB) while recovering exact T0 periodicity from C0 (5f..18f) & B0 (3f..16f)!
+            const bool subRumbleHeavy = (config_.inputProfile == InputProfile::mic) &&
+                (subBassPeaks->musicalRms < subBassPeaks->rawSpectralRms * 0.78 || subBassPeaks->bgNoiseRatio >= 0.24);
+            if (subRumbleHeavy) {
+                const NsdfResult cleanOverNsdf = subNsdf_.analyse(subRing_, subEnd_, subWin, subRate, lowerHz, subUpperHz,
+                                                                  freeze, onsetActive, config_.noiseSuppression,
+                                                                  config_.inputProfile, baseGate, false, true, 74.0);
+                for (const auto& km : cleanOverNsdf.maxima) {
+                    if (km.hz < 95.0) {
+                        subNsdf.maxima.push_back(km);
+                        subNsdf.maxClarity = std::max(subNsdf.maxClarity, km.clarity);
+                    }
+                }
+                if ((!subNsdf.valid || cleanOverNsdf.clarity > subNsdf.clarity) && cleanOverNsdf.valid) {
+                    subNsdf.valid = true;
+                    subNsdf.hz = cleanOverNsdf.hz;
+                    subNsdf.clarity = cleanOverNsdf.clarity;
+                }
+            }
+
+            std::array<SwipeCandidate, CausalPitchHmm::kMaxVoices + 1> subObs{};
+            evaluateSwipeCandidates(subNsdf, *subBassPeaks, lowerHz, subUpperHz, baseGate, onsetActive, subObs);
+
+            // Identify strongest >= 68 Hz main-rate fundamental so sub-octaves of active guitar notes never intrude
+            double bestUpperMainScore = 0.0;
+            double bestUpperMainHz = 0.0;
+            const int nVoices = activeHmmVoiceCount();
+            for (int s = 1; s <= nVoices; ++s) {
+                const auto& mc = stateObs[static_cast<std::size_t>(s)];
+                if (mc.valid && mc.hz >= 68.0 && mc.score > bestUpperMainScore) {
+                    bestUpperMainScore = mc.score;
+                    bestUpperMainHz = mc.hz;
+                }
+            }
+
+            for (int s = 1; s <= nVoices; ++s) {
+                if (subSettlingNoise) break;
+                const auto& sc = subObs[static_cast<std::size_t>(s)];
+                if (!sc.valid || sc.hz >= 68.0) continue;
+                // Block sub-harmonic ghosts of an already strong >= 68 Hz main-band note (e.g. 6E2 -> E1/E0, B3 -> B0)
+                if (bestUpperMainHz >= 68.0 && bestUpperMainScore >= 1.45) {
+                    const double ratio = bestUpperMainHz / std::max(1.0, sc.hz);
+                    const double nearInt = std::round(ratio);
+                    if (nearInt >= 2.0 && nearInt <= 12.0 && std::abs(ratio - nearInt) <= 0.045) {
+                        continue;
+                    }
+                    // On fresh string switch during rapid walk (>= 68 Hz onset), prefer nimble 12 kHz window over 682 ms tail
+                    if (onsetActive && sc.score < bestUpperMainScore + 0.45) {
+                        continue;
+                    }
+                }
+                auto& dst = stateObs[static_cast<std::size_t>(s)];
+                if (!dst.valid || sc.score > dst.score) {
+                    dst = sc;
+                    fromSubBass[static_cast<std::size_t>(s)] = true;
+                }
+            }
+        }
+
+        // Record early pre-lock pitch samples for initial pluck-stretch de-biasing
+        for (int s = 1; s <= activeHmmVoiceCount(); ++s) {
+            const auto& c = stateObs[static_cast<std::size_t>(s)];
+            if (c.valid && !hmm_.isVoiced()) {
+                if (acqCount_ == 0 || std::abs(cents(c.hz, acqBuf_[acqCount_ - 1])) <= 18.0) {
+                    if (acqCount_ < acqBuf_.size()) {
+                        acqBuf_[acqCount_++] = c.hz;
+                    } else {
+                        for (std::size_t k = 1; k < acqBuf_.size(); ++k) acqBuf_[k - 1] = acqBuf_[k];
+                        acqBuf_[acqBuf_.size() - 1] = c.hz;
+                    }
                 } else {
-                    pendingMonoHz_ = monoCand.hz;
-                    acqBuf_[0] = monoCand.hz;
+                    acqBuf_[0] = c.hz;
                     acqCount_ = 1;
-                    pendingStreak_ = 1;
                 }
-                const bool switchingStrings = (config_.stringCount > 0 && lastMatchedString_ >= 0 && monoCand.matchedString != lastMatchedString_);
-                const unsigned defaultStreak = (config_.responseMode == ResponseMode::stable) ? 4u : 3u;
-                const unsigned neededStreak = inAttackBlank
-                    ? 4u
-                    : (ultraCleanGenerator ? 1u : (switchingStrings ? defaultStreak : defaultStreak));
-                if (pendingStreak_ < neededStreak) {
-                    monoCand.valid = false;
+                break;
+            }
+        }
+
+        // Carrier-Tracking PLL Sustain Coasting & Live Peg-Turn Observation Injection:
+        // Once a note has been verified by multi-harmonic SWIPE'+HMM (>=4 hops), allow high-coherence narrowband
+        // PLL tracks (even a single surviving 2f or 3f partial!) to sustain the note and glide smoothly across
+        // chromatic semitones while turning the peg, yielding immediately if a fresh pluck onset excites another string!
+        const unsigned maxPllCoastHops = strongMode ? 132u : 265u;
+        if (hmm_.isVoiced() && hmm_.voicedHops_ >= 4 && !inAttackBlank && !hardPluckOnset && !onsetActive &&
+            pllSteppedPreHmm && prePllConf >= (strongMode ? 0.46 : 0.50) && prePllF0 >= lowerHz && prePllF0 <= upperHz &&
+            !lockIn_.hasPartialSurge() && pllCoastHops_ < maxPllCoastHops) {
+            bool strongCompetingNewNote = false;
+            const double compThresh = strongMode ? 1.62 : 1.45;
+            for (int s = 1; s <= nActiveVoices; ++s) {
+                const auto& c = stateObs[static_cast<std::size_t>(s)];
+                if (c.valid && std::abs(cents(c.hz, prePllF0)) > 85.0 && c.score >= compThresh) {
+                    if (CausalPitchHmm::isUpperIntegerOvertone(c.hz, prePllF0)) continue;
+                    strongCompetingNewNote = true;
+                    break;
                 }
             }
+            if (!strongCompetingNewNote) {
+                double coastTarget = 0.0;
+                int coastStr = -1;
+                if (resolveMonoTarget(prePllF0, coastTarget, coastStr)) {
+                    const int coastState = resolveHmmStateIndex(prePllF0, coastStr);
+                    const bool validTrackStep = (coastState == hmm_.activeState_) ||
+                        (chromaticMode && std::abs(coastState - hmm_.activeState_) <= 1);
+                    if (validTrackStep && coastState >= 1 && coastState <= CausalPitchHmm::kMaxVoices) {
+                        auto& slot = stateObs[static_cast<std::size_t>(coastState)];
+                        const double selfHoldThresh = strongMode ? 1.25 : 1.10;
+                        if (slot.valid && slot.score >= selfHoldThresh) {
+                            pllCoastHops_ = 0;
+                        } else {
+                            ++pllCoastHops_;
+                            double coastHz = prePllF0;
+                            if (lastMonoHz_ > 0.0 && prePllTracks <= 2) {
+                                const double maxStepC = (pllCoastHops_ <= 3) ? 1.10 : 2.85;
+                                const double dcCoast = std::clamp(cents(prePllF0, lastMonoHz_), -maxStepC, maxStepC);
+                                coastHz = lastMonoHz_ * std::exp2(dcCoast / 1200.0);
+                            }
+                            slot.valid = true;
+                            slot.stateIdx = coastState;
+                            slot.matchedString = coastStr;
+                            slot.hz = coastHz;
+                            slot.targetHz = coastTarget;
+                            slot.score = std::max(slot.score, (strongMode ? 1.22 : 1.08) + 0.65 * prePllConf);
+                            slot.clarity = std::max(slot.clarity, prePllConf);
+                            slot.snrProm = std::max(slot.snrProm, std::clamp(0.22 + 0.68 * prePllConf * prePllConf, 0.12, 0.88));
+                        }
+                    }
+                }
+            }
+        }
+
+        const double hmmEnvRms = (config_.inputProfile == InputProfile::mic && lowerHz >= 25.0)
+            ? std::max(activeMonoPeaks->musicalRms, lockIn_.compositeCarrierRms())
+            : activeMonoPeaks->spectralRms;
+        const bool wasVoicedBeforeHmm = hmm_.isVoiced();
+        const SwipeCandidate win = hmm_.step(stateObs, nActiveVoices, onsetActive, hardPluckOnset, inAttackBlank,
+                                             strongMode, chromaticMode, hmmEnvRms, baseGate);
+
+        if (!win.valid) {
+            resetNoteLoopOnly();
+            return result;
+        }
+        if (strongMode && !wasVoicedBeforeHmm && win.hz >= 65.0) {
+            onsetActiveHops_ = std::min(onsetActiveHops_, 2u);
+            hardOnsetHops_ = 0;
+        }
+        if (win.stateIdx >= 1 && win.stateIdx <= CausalPitchHmm::kMaxVoices &&
+            fromSubBass[static_cast<std::size_t>(win.stateIdx)] && subBassPeaks.has_value()) {
+            activeMonoPeaks = &*subBassPeaks;
+        }
+
+        // If holding across brief 3-4 hop attack blanking, publish calm locked reading
+        if (inAttackBlank && lastMonoHz_ > 0.0 && lastTargetHz_ > 0.0) {
+            result.clarity = lastClarity_;
+            result.matchedString = lastMatchedString_;
+            result.mono = tracked(lastMonoHz_, lastTargetHz_);
+            result.harmonics = lastHarmonics_;
+            return result;
+        }
+
+        double prelimTarget = win.targetHz;
+        int prelimStr = win.matchedString;
+        if (prelimTarget <= 0.0 && !resolveMonoTarget(win.hz, prelimTarget, prelimStr)) {
+            return result;
+        }
+
+        // Check whether HMM remained on the same continuous note track (including adjacent-semitone peg bend!)
+        const bool sameNoteTrack = (trackedStateIdx_ > 0) &&
+            ((win.stateIdx == trackedStateIdx_) ||
+             (chromaticMode && std::abs(win.stateIdx - trackedStateIdx_) <= 1 &&
+              lastMonoHz_ > 0.0 && std::abs(cents(win.hz, lastMonoHz_)) <= 85.0));
+
+        if (!sameNoteTrack) {
+            fletcher_.reset();
+            pllCoastHops_ = 0;
+            trackedStateIdx_ = win.stateIdx;
+            lockIn_.stepHop(win.hz, prelimTarget, ring_, end_, hop_, rate_, config_.inputProfile, baseGate, activeMonoPeaks, 0.0, true);
         } else {
-            pendingMonoHz_ = 0.0;
-            pendingStreak_ = 0;
-            acqCount_ = 0;
-        }
-
-        if (!monoCand.valid) {
-            if (monoHoldGrace_ > 0 && lastMonoHz_ > 0.0 && lastTargetHz_ > 0.0) {
-                --monoHoldGrace_;
-                lastClarity_ *= 0.86;
-                result.clarity = lastClarity_;
-                result.matchedString = lastMatchedString_;
-                result.mono = tracked(lastMonoHz_, lastTargetHz_);
-                result.harmonics = lastHarmonics_;
-                return result;
-            }
-            const double keepPendingHz = pendingMonoHz_;
-            const unsigned keepStreak = pendingStreak_;
-            const auto keepAcqBuf = acqBuf_;
-            const std::size_t keepAcqCnt = acqCount_;
-            clearMonoTrackState();
-            pendingMonoHz_ = keepPendingHz;
-            pendingStreak_ = keepStreak;
-            acqBuf_ = keepAcqBuf;
-            acqCount_ = keepAcqCnt;
-            return result;
-        }
-
-        double prelimTarget = monoCand.targetHz;
-        int prelimStr = monoCand.matchedString;
-        if (prelimTarget <= 0.0 && !resolveMonoTarget(monoCand.hz, prelimTarget, prelimStr)) {
-            return result;
-        }
-
-        // Step the 4-track Heterodyne Lock-In Amplifier directly on the continuous decimated PCM stream!
-        lockIn_.stepHop(prelimTarget, ring_, end_, hop_, rate_, config_.responseMode, config_.inputProfile, baseGate);
-
-        // Update slow physical string inharmonicity stretch offsets (2f..4f relative to 1f) ONLY after the full
-        // 4096 analysis window has settled (sustainHops_ >= 18) and 1f is directly measured!
-        const auto rawHarms = extractHarmonics(monoCand.hz, prelimTarget, *activeMonoPeaks, upperHz);
-        harmonicStretchCents_[0] = 0.0;
-        if (sustainHops_ >= 18 && rawHarms[0].detection == Detection::tracked) {
-            const double c1 = rawHarms[0].cents;
-            for (std::size_t k = 1; k < harmonicCount; ++k) {
-                if (rawHarms[k].detection == Detection::tracked) {
-                    const double instStretch = std::clamp(rawHarms[k].cents - c1, 0.0, 14.0);
-                    harmonicStretchCents_[k] = 0.92 * harmonicStretchCents_[k] + 0.08 * instStretch;
-                }
+            trackedStateIdx_ = win.stateIdx;
+            if (!pllSteppedPreHmm || !lockIn_.isNearFundamental(win.hz, 92.0)) {
+                lockIn_.stepHop(win.hz, prelimTarget, ring_, end_, hop_, rate_, config_.inputProfile, baseGate,
+                                activeMonoPeaks, fletcher_.alphaB, !lockIn_.isNearFundamental(win.hz, 92.0));
             }
         }
 
-        const double filteredHz = filterSustainingHz(monoCand.hz, prelimTarget, monoCand.clarity, continuesLast, onsetActive);
+        // Layer 3: Update 1f..14f Fletcher Stiff-String Inharmonicity Slope alpha_B >= 0 immediately from hop 1
+        fletcher_.update(prelimTarget, lockIn_, *activeMonoPeaks, baseGate);
+
+        // Layer 4b: Step Carrier-Envelope & PLL-Coherence Gated Pitch Loop
+        const double noiseFloorRms = activeMonoPeaks->rawSpectralRms * activeMonoPeaks->bgNoiseRatio;
+        const double filteredHz = stepQuadraturePitchLoop(win, prelimTarget, *activeMonoPeaks,
+                                                          noiseFloorRms, baseGate, sameNoteTrack, onsetActive);
+
         double resolvedTarget = prelimTarget;
         int resolvedStr = prelimStr;
-        if (config_.stringCount == 0 && config_.lockedTargetHz <= 0.0) {
-            // In Chromatic mode, keep target hysteresis (+-56c) so hovering near +-50c doesn't chatter between semitones
+        if (chromaticMode) {
             if (lastTargetHz_ > 0.0 && std::abs(cents(filteredHz, lastTargetHz_)) <= 56.0) {
                 resolvedTarget = lastTargetHz_;
             } else {
@@ -3020,83 +5354,59 @@ private:
             resolvedTarget = prelimTarget;
             resolvedStr = prelimStr;
         }
+        lockIn_.setDisplayTarget(resolvedTarget);
 
         const double finalCents = cents(filteredHz, resolvedTarget);
-        result.clarity = std::clamp(std::max(monoCand.clarity, lockIn_.maxConfidence()), 0.0, 1.0);
+        result.clarity = std::clamp(std::max(win.clarity, lockIn_.maxConfidence()), 0.0, 1.0);
         result.matchedString = resolvedStr;
         result.mono = {Detection::tracked, resolvedTarget, filteredHz, finalCents};
 
-        // Populate 1f..4f strobe bands from Lock-In tracks (smooth, phase-continuous, noise-faded!)
+        // Populate 1f..4f independent harmonic strobe rings (preserving physical string inharmonicity!)
+        const auto rawHarms = extractHarmonics(filteredHz, resolvedTarget, *activeMonoPeaks, upperHz);
         result.harmonics = rawHarms;
+        const double hopDt = std::max(0.005, static_cast<double>(hop_) / rate_);
+        const double harmFcMin = (config_.inputProfile == InputProfile::pickup) ? 0.18 : 0.060;
         for (std::size_t k = 0; k < harmonicCount; ++k) {
             auto& h = result.harmonics[k];
             h.order = static_cast<unsigned>(k + 1);
             h.targetHz = resolvedTarget * static_cast<double>(k + 1);
-            const double liConf = lockIn_.isLockedTo(resolvedTarget) ? lockIn_.trackConfidence(k) : 0.0;
-            if (liConf >= 0.30 && std::abs(finalCents) <= 52.0) {
+            const double stretchK = fletcher_.stretchAtOrder(k);
+            const double liConf = lockIn_.isActive() ? lockIn_.trackConfidence(k) : 0.0;
+            if (liConf >= 0.34 && std::abs(finalCents) <= 58.0) {
+                const double rawTrackCents = lockIn_.trackCentsRelativeTo(k, resolvedTarget);
+                const double trackAmp = std::max(h.amplitude, lockIn_.trackMagnitude(k));
+                const double indepCents = (liConf >= 0.48 && std::abs(rawTrackCents - (finalCents + stretchK)) <= 36.0)
+                    ? rawTrackCents
+                    : (finalCents + stretchK);
+                const double smoothHarmC = harmKalman_[k].step(indepCents, trackAmp, liConf, hopDt,
+                                                               config_.inputProfile, harmFcMin, 0.145);
                 h.detection = Detection::tracked;
-                h.cents = finalCents + harmonicStretchCents_[k];
+                h.cents = smoothHarmC;
                 h.hz = h.targetHz * std::exp2(h.cents / 1200.0);
-                h.amplitude = std::max(h.amplitude, lockIn_.trackMagnitude(k));
+                h.amplitude = trackAmp;
                 h.confidence = liConf;
                 h.phaseRad = lockIn_.trackPhaseRad(k);
             } else if (h.detection == Detection::tracked && h.targetHz > 0.0) {
-                h.cents = finalCents + harmonicStretchCents_[k];
+                const double fallbackC = finalCents + stretchK;
+                const double smoothHarmC = harmKalman_[k].step(fallbackC, std::max(1e-6, h.amplitude), 0.35, hopDt,
+                                                               config_.inputProfile, harmFcMin, 0.145);
+                h.cents = smoothHarmC;
                 h.hz = h.targetHz * std::exp2(h.cents / 1200.0);
-                h.confidence = std::max(0.35, liConf);
+                h.confidence = std::max(0.32, liConf);
                 h.phaseRad = lockIn_.trackPhaseRad(k);
             } else {
+                harmKalman_[k].reset();
                 h.confidence = liConf;
                 h.phaseRad = lockIn_.trackPhaseRad(k);
             }
         }
 
-        unsigned trackedHarmCnt = 0;
-        for (const auto& h : result.harmonics) {
-            if (h.detection == Detection::tracked) ++trackedHarmCnt;
-        }
-        const double curSpecRms = activeMonoPeaks->spectralRms;
-        if (!continuesLast || anchorMonoHz_ <= 0.0) {
-            anchorMonoHz_ = filteredHz;
-            settledMonoHz_ = filteredHz;
-            peakNoteRms_ = curSpecRms;
-            prevTailRms_ = curSpecRms;
-            deepTailFlatHops_ = 0;
-        } else {
-            if (onsetActive) {
-                peakNoteRms_ = std::max(peakNoteRms_, curSpecRms);
-                deepTailFlatHops_ = 0;
-            } else {
-                peakNoteRms_ = std::max(peakNoteRms_, curSpecRms);
-                // Continuously follow natural string pitch relaxation (+7c -> -3c) whenever >=2 harmonics or real sustain energy remain,
-                // but pin settledMonoHz_ once collapsed into a weak single-partial tail (<0.24 * peakNoteRms_) so 333.8 Hz USB spurs can't pull it!
-                if ((trackedHarmCnt >= 2 && monoCand.clarity >= 0.45) ||
-                    (curSpecRms >= peakNoteRms_ * 0.25 && monoCand.clarity >= 0.78)) {
-                    settledMonoHz_ = (settledMonoHz_ > 0.0)
-                        ? (0.85 * settledMonoHz_ + 0.15 * filteredHz)
-                        : filteredHz;
-                    anchorMonoHz_ = settledMonoHz_;
-                }
-                if (trackedHarmCnt <= 1 && peakNoteRms_ > 0.0 && curSpecRms < peakNoteRms_ * 0.14) {
-                    if (curSpecRms >= prevTailRms_ * 0.965) {
-                        if (deepTailFlatHops_ < 200) ++deepTailFlatHops_;
-                    } else if (deepTailFlatHops_ > 0) {
-                        --deepTailFlatHops_;
-                    }
-                } else {
-                    deepTailFlatHops_ = 0;
-                }
-                prevTailRms_ = curSpecRms * 0.15 + prevTailRms_ * 0.85;
-            }
-        }
-
+        acqCount_ = 0;
         lastMonoHz_ = filteredHz;
         lastTargetHz_ = resolvedTarget;
         lastClarity_ = result.clarity;
         lastMatchedString_ = resolvedStr;
         lastHarmonics_ = result.harmonics;
-        monoHoldGrace_ = (config_.noiseSuppression == NoiseSuppression::strong) ? 6
-                       : (config_.inputProfile == InputProfile::pickup ? 5 : 8);
         return result;
     }
 
@@ -3111,34 +5421,45 @@ private:
     bool useLowPolyWindow_ = false;
     bool muted_ = false;
     std::size_t delayIndex_ = 0;
-    std::uint64_t sequence_ = 0, inputSamples_ = 0, end_ = 0;
+    std::size_t subDelayIndex_ = 0;
+    std::uint64_t sequence_ = 0, inputSamples_ = 0, end_ = 0, subEnd_ = 0;
     double hopSum_ = 0.0, energy_ = 0.0, hopPeak_ = 0.0;
-    double prevRms_ = 0.0, envRms_ = 0.0, prevHighBandRms_ = 0.0, prevCleanSpecRms_ = 0.0, lastBgNoiseRatio_ = 0.0;
+    double prevRms_ = 0.0, envRms_ = 0.0, envMusicalRms_ = 0.0, prevHighBandRms_ = 0.0, prevCleanSpecRms_ = 0.0, prevMusicalSpecRms_ = 0.0, lastBgNoiseRatio_ = 0.0;
 
-    double lastMonoHz_ = 0.0, anchorMonoHz_ = 0.0, settledMonoHz_ = 0.0, peakNoteRms_ = 0.0, prevTailRms_ = 0.0;
-    double releaseAnchorHz_ = 0.0, releaseRms_ = 0.0;
-    double lastTargetHz_ = 0.0, lastClarity_ = 0.0, pendingMonoHz_ = 0.0;
+    CausalPitchHmm hmm_{};
+    FletcherStiffStringModel fletcher_{};
+    int trackedStateIdx_ = 0;
+    double lastMonoHz_ = 0.0, lastTargetHz_ = 0.0, lastClarity_ = 0.0;
     int lastMatchedString_ = -1;
-    unsigned deepTailFlatHops_ = 0, releaseCooldownHops_ = 0, polyFreezeTailHops_ = 0;
-    unsigned pendingStreak_ = 0;
+    unsigned polyFreezeTailHops_ = 0;
+    unsigned idleSilenceHops_ = 0;
     std::size_t acqCount_ = 0;
     std::array<double, 4> acqBuf_{};
-    unsigned monoHoldGrace_ = 0;
     unsigned attackBlankHops_ = 0;
+    unsigned attackHoldHops_ = 0;
     unsigned onsetActiveHops_ = 0;
+    unsigned hardOnsetHops_ = 0;
     unsigned repluckClampHops_ = 0;
     unsigned sustainHops_ = 0;
     std::array<double, 7> pitchHist_{};
     std::size_t pitchHistCount_ = 0, pitchHistHead_ = 0;
     unsigned noteTrackHops_ = 0;
-    double filtStage1Cents_ = 0.0, filtStage2Cents_ = 0.0, filtTargetHz_ = 0.0;
-    std::array<double, harmonicCount> harmonicStretchCents_{};
+    unsigned pllCoastHops_ = 0;
+    double filtTargetHz_ = 0.0;
+    KalmanOneEuroTracker monoKalman_{};
+    std::array<KalmanOneEuroTracker, harmonicCount> harmKalman_{};
     std::array<Harmonic, harmonicCount> lastHarmonics_{};
 
     bool hopClipped_ = false;
+    bool streamLive_ = false;
+    std::array<double, 33> subFilter_{};
+    std::array<float, 33> subDelay_{};
     std::array<float, ringSize> ring_{};
+    std::array<float, ringSize> subRing_{};
     Spectrum short_{shortSize}, middle_{middleSize}, long_{longSize}, ultra_{ultraSize};
+    Spectrum subSpec1024_{1024}, subSpec2048_{2048};
     NsdfDetector nsdf_{longSize};
+    NsdfDetector subNsdf_{2048};
     LockInStrobeBank lockIn_{};
 };
 

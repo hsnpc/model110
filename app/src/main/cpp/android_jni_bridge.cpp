@@ -1,4 +1,5 @@
 #include "tuner.hpp"
+#include "tone_synth.hpp"
 
 #include <jni.h>
 #include <oboe/Oboe.h>
@@ -8,14 +9,13 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <iomanip>
-#include <locale>
 #include <memory>
 #include <mutex>
-#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -116,78 +116,339 @@ Config parseConfigJson(const std::string& json, const Config& base) {
     return next;
 }
 
-const char* modeToJson(Mode m) {
+const char* modeToJson(Mode m) noexcept {
     return (m == Mode::poly) ? "POLY" : "MONO";
 }
 
-void appendPitchJson(std::ostringstream& os, const Pitch& p) {
-    const bool valid = (p.detection == Detection::tracked);
-    const char* st = valid ? "tracked" : (p.detection == Detection::ambiguous ? "ambiguous" : "missing");
-    os << "{\"status\":\"" << st << "\",\"targetHz\":";
-    if (p.targetHz > 0.0) os << p.targetHz;
-    else os << "null";
-    if (valid) os << ",\"hz\":" << p.hz << ",\"cents\":" << p.cents;
-    else os << ",\"hz\":null,\"cents\":null";
-    os << '}';
-}
+// Fast stack-buffered JSON builder (eliminates per-poll std::ostringstream & std::locale allocations)
+struct StackJsonWriter {
+    char buf[8192];
+    std::size_t len = 0;
 
-std::string serializeFrameJson(const Frame& f) {
-    std::ostringstream os;
-    os.imbue(std::locale::classic());
-    os << std::setprecision(7);
+    void appendRaw(const char* s) noexcept {
+        if (!s || len >= sizeof(buf) - 1) return;
+        const std::size_t n = std::strlen(s);
+        const std::size_t copyN = std::min(n, sizeof(buf) - 1 - len);
+        std::memcpy(buf + len, s, copyN);
+        len += copyN;
+        buf[len] = '\0';
+    }
 
-    const bool monoActive = (f.activeMode == Mode::mono);
-    os << "{\"sequence\":" << f.sequence
-       << ",\"mode\":\"" << modeToJson(f.mode)
-       << "\",\"activeMode\":\"" << modeToJson(f.activeMode)
-       << "\",\"rmsDbfs\":" << f.rmsDbfs
-       << ",\"peakDbfs\":" << f.peakDbfs
-       << ",\"clarity\":" << f.clarity
-       << ",\"clipped\":" << (f.clipped ? "true" : "false")
-       << ",\"muted\":" << (f.muted ? "true" : "false")
-       << ",\"matchedString\":" << f.matchedString
-       << ",\"mono\":";
-    if (monoActive) appendPitchJson(os, f.mono);
-    else os << "null";
-
-    os << ",\"harmonics\":[";
-    if (monoActive) {
-        for (std::size_t i = 0; i < harmonicCount; ++i) {
-            if (i) os << ',';
-            const auto& h = f.harmonics[i];
-            const bool valid = (h.detection == Detection::tracked);
-            os << "{\"order\":" << h.order
-               << ",\"status\":\"" << (valid ? "tracked" : "missing") << "\",\"targetHz\":";
-            if (h.targetHz > 0.0) os << h.targetHz;
-            else os << "null";
-            if (valid) {
-                os << ",\"hz\":" << h.hz << ",\"cents\":" << h.cents
-                   << ",\"amplitude\":" << h.amplitude
-                   << ",\"confidence\":" << h.confidence
-                   << ",\"phaseRad\":" << h.phaseRad;
-            } else {
-                os << ",\"hz\":null,\"cents\":null,\"amplitude\":null,\"confidence\":0,\"phaseRad\":0";
-            }
-            os << '}';
+    void appendChar(char c) noexcept {
+        if (len < sizeof(buf) - 1) {
+            buf[len++] = c;
+            buf[len] = '\0';
         }
     }
-    os << "],\"strings\":[";
-    for (std::size_t i = 0; i < f.stringCount; ++i) {
-        if (i) os << ',';
-        appendPitchJson(os, f.strings[i]);
+
+    void appendFmt(const char* fmt, ...) noexcept {
+        if (len >= sizeof(buf) - 1) return;
+        va_list args;
+        va_start(args, fmt);
+        const int w = std::vsnprintf(buf + len, sizeof(buf) - len, fmt, args);
+        va_end(args);
+        if (w > 0) {
+            const std::size_t added = std::min<std::size_t>(static_cast<std::size_t>(w), sizeof(buf) - 1 - len);
+            len += added;
+        }
     }
-    os << "]}";
-    return os.str();
+
+    void appendNum(double v) noexcept {
+        if (!std::isfinite(v)) {
+            appendRaw("0");
+            return;
+        }
+        const std::size_t start = len;
+        appendFmt("%.7g", v);
+        // Ensure decimal point is always '.' regardless of device C locale
+        for (std::size_t i = start; i < len; ++i) {
+            if (buf[i] == ',') buf[i] = '.';
+        }
+    }
+};
+
+void appendPitchJson(StackJsonWriter& w, const Pitch& p) noexcept {
+    const bool valid = (p.detection == Detection::tracked);
+    const char* st = valid ? "tracked" : (p.detection == Detection::ambiguous ? "ambiguous" : "missing");
+    w.appendRaw("{\"status\":\"");
+    w.appendRaw(st);
+    w.appendRaw("\",\"targetHz\":");
+    if (p.targetHz > 0.0) w.appendNum(p.targetHz);
+    else w.appendRaw("null");
+    if (valid) {
+        w.appendRaw(",\"hz\":");
+        w.appendNum(p.hz);
+        w.appendRaw(",\"cents\":");
+        w.appendNum(p.cents);
+    } else {
+        w.appendRaw(",\"hz\":null,\"cents\":null");
+    }
+    w.appendChar('}');
 }
 
-// Zero-distortion linear ceiling pre-gain:
-// Keeps waveform 100% linear (0.000% THD — never synthesizes odd harmonics that could fool POLY/MONO)
-// by stepping down scalar block gain instantaneously whenever a loud signal approaches 0.62 FS.
-inline float updateLinearBlockGain(float currentGain, float targetGain, float blockPeak) noexcept {
-    if (blockPeak >= 0.995f) return 1.0f;  // Preserve raw hardware ADC clip (>= 0.999 FS)
-    const float maxSafe = (blockPeak > 1e-6f) ? (0.62f / blockPeak) : targetGain;
-    if (currentGain > maxSafe) return std::max(1.0f, maxSafe);  // Instant zero-clip ceiling
-    return std::min({targetGain, maxSafe, currentGain * 1.04f});
+void serializeFrameJson(const Frame& f, StackJsonWriter& w) noexcept {
+    w.len = 0;
+    w.buf[0] = '\0';
+    const bool monoActive = (f.activeMode == Mode::mono);
+
+    w.appendFmt("{\"sequence\":%llu,\"mode\":\"%s\",\"activeMode\":\"%s\",\"rmsDbfs\":",
+                static_cast<unsigned long long>(f.sequence),
+                modeToJson(f.mode),
+                modeToJson(f.activeMode));
+    w.appendNum(f.rmsDbfs);
+    w.appendRaw(",\"peakDbfs\":");
+    w.appendNum(f.peakDbfs);
+    w.appendRaw(",\"clarity\":");
+    w.appendNum(f.clarity);
+    w.appendFmt(",\"clipped\":%s,\"muted\":%s,\"matchedString\":%d,\"mono\":",
+                f.clipped ? "true" : "false",
+                f.muted ? "true" : "false",
+                f.matchedString);
+    if (monoActive) appendPitchJson(w, f.mono);
+    else w.appendRaw("null");
+
+    w.appendRaw(",\"harmonics\":[");
+    if (monoActive) {
+        for (std::size_t i = 0; i < harmonicCount; ++i) {
+            if (i) w.appendChar(',');
+            const auto& h = f.harmonics[i];
+            const bool valid = (h.detection == Detection::tracked);
+            w.appendFmt("{\"order\":%u,\"status\":\"%s\",\"targetHz\":",
+                        static_cast<unsigned>(h.order),
+                        valid ? "tracked" : "missing");
+            if (h.targetHz > 0.0) w.appendNum(h.targetHz);
+            else w.appendRaw("null");
+            if (valid) {
+                w.appendRaw(",\"hz\":");
+                w.appendNum(h.hz);
+                w.appendRaw(",\"cents\":");
+                w.appendNum(h.cents);
+                w.appendRaw(",\"amplitude\":");
+                w.appendNum(h.amplitude);
+                w.appendRaw(",\"confidence\":");
+                w.appendNum(h.confidence);
+                w.appendRaw(",\"phaseRad\":");
+                w.appendNum(h.phaseRad);
+            } else {
+                w.appendRaw(",\"hz\":null,\"cents\":null,\"amplitude\":null,\"confidence\":0,\"phaseRad\":0");
+            }
+            w.appendChar('}');
+        }
+    }
+    w.appendRaw("],\"strings\":[");
+    if (!monoActive) {
+        for (std::size_t i = 0; i < f.stringCount; ++i) {
+            if (i) w.appendChar(',');
+            appendPitchJson(w, f.strings[i]);
+        }
+    }
+    w.appendRaw("]}");
+}
+
+inline float applySmoothPreGainBlock(float* monoBuf,
+                                     std::size_t chunk,
+                                     float currentGain,
+                                     float targetGain,
+                                     float blockPeak,
+                                     int& holdSamples) noexcept {
+    if (chunk == 0) return currentGain;
+    float nextGain = currentGain;
+    if (blockPeak >= 0.995f) {
+        nextGain = 1.0f;
+        holdSamples = 10560;
+    } else {
+        const float maxSafe = (blockPeak > 1e-6f) ? (0.84f / blockPeak) : targetGain;
+        if (currentGain > maxSafe) {
+            nextGain = std::max(1.0f, maxSafe);
+            holdSamples = 10560;
+        } else if (holdSamples > 0) {
+            holdSamples = std::max(0, holdSamples - static_cast<int>(chunk));
+            nextGain = std::min(currentGain, maxSafe);
+        } else {
+            nextGain = std::min({targetGain, maxSafe, currentGain * 1.015f});
+        }
+    }
+    const float invN = 1.0f / static_cast<float>(chunk);
+    const float dG = (nextGain - currentGain) * invN;
+    float g = currentGain;
+    for (std::size_t i = 0; i < chunk; ++i) {
+        g += dG;
+        const float s = monoBuf[i];
+        const float absS = std::abs(s);
+        if (blockPeak < 0.995f && absS * g > 0.88f && absS > 1e-6f) {
+            g = std::max(1.0f, 0.88f / absS);
+        }
+        monoBuf[i] = s * g;
+    }
+    return nextGain;
+}
+
+// ============================================================================
+// AndroidOboeOutputHost: Low-Latency C++17 Oboe Guide Tone & UI Click Output
+// Automatically sleeps after ~2.5s of idle silence so Android Audio HAL &
+// external USB DACs enter deep power-save when Guide Tone is off!
+// ============================================================================
+class AndroidOboeOutputHost : public oboe::AudioStreamDataCallback,
+                              public oboe::AudioStreamErrorCallback {
+public:
+    AndroidOboeOutputHost() = default;
+
+    ~AndroidOboeOutputHost() override {
+        stop();
+    }
+
+    void ensureActiveForSound() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        idleSilentFrames_.store(0, std::memory_order_relaxed);
+        wantSoundStream_ = true;
+        if (outStream_) {
+            const oboe::StreamState st = outStream_->getState();
+            if (st == oboe::StreamState::Started || st == oboe::StreamState::Starting) {
+                return;
+            }
+            if (st == oboe::StreamState::Paused || st == oboe::StreamState::Stopped) {
+                if (outStream_->requestStart() == oboe::Result::OK) {
+                    return;
+                }
+            }
+            closeOutputStreamLocked();
+        }
+        openOutputStreamLocked();
+    }
+
+    void stop() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++generation_;
+        wantSoundStream_ = false;
+        guideToneWanted_.store(false, std::memory_order_relaxed);
+        synth_.setGuideTone(false, 440.0f);
+        closeOutputStreamLocked();
+        synth_.resetState();
+        idleSilentFrames_.store(0, std::memory_order_relaxed);
+    }
+
+    void setMasterVolume(float volume01, bool muted) noexcept {
+        synth_.setMasterVolume(volume01, muted);
+    }
+
+    void setGuideTone(bool active, double freqHz) {
+        guideToneWanted_.store(active, std::memory_order_relaxed);
+        synth_.setGuideTone(active, static_cast<float>(freqHz));
+        if (active) {
+            ensureActiveForSound();
+        }
+    }
+
+    void triggerUiSound(int kind) {
+        synth_.triggerUiSound(kind);
+        ensureActiveForSound();
+    }
+
+    oboe::DataCallbackResult onAudioReady(oboe::AudioStream* audioStream,
+                                          void* audioData,
+                                          int32_t numFrames) override {
+        if (!audioData || numFrames <= 0) return oboe::DataCallbackResult::Continue;
+        const bool hadSound = synth_.isActiveOrPending();
+        const int32_t channels = std::max<int32_t>(1, audioStream->getChannelCount());
+        if (audioStream->getFormat() == oboe::AudioFormat::Float) {
+            synth_.renderFloat(static_cast<float*>(audioData), numFrames, channels);
+        } else if (audioStream->getFormat() == oboe::AudioFormat::I16) {
+            synth_.renderInt16(static_cast<std::int16_t*>(audioData), numFrames, channels);
+        } else {
+            const std::size_t bytes = static_cast<std::size_t>(numFrames) *
+                                      static_cast<std::size_t>(audioStream->getBytesPerFrame());
+            std::memset(audioData, 0, bytes);
+        }
+
+        if (hadSound || synth_.isActiveOrPending() || guideToneWanted_.load(std::memory_order_relaxed)) {
+            idleSilentFrames_.store(0, std::memory_order_relaxed);
+            return oboe::DataCallbackResult::Continue;
+        }
+
+        const std::int64_t sr = std::max<std::int64_t>(8000, audioStream->getSampleRate());
+        const std::int64_t prevIdle = idleSilentFrames_.fetch_add(numFrames, std::memory_order_relaxed);
+        // Auto-sleep output stream after ~2.5 seconds of complete silence
+        if (prevIdle + numFrames >= (sr * 5) / 2) {
+            idleSilentFrames_.store(0, std::memory_order_relaxed);
+            return oboe::DataCallbackResult::Stop;
+        }
+        return oboe::DataCallbackResult::Continue;
+    }
+
+    void onErrorAfterClose(oboe::AudioStream*, oboe::Result error) override {
+        if (error == oboe::Result::ErrorDisconnected) {
+            const std::uint64_t snapGen = generation_.load(std::memory_order_acquire);
+            std::thread([this, snapGen]() {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (generation_.load(std::memory_order_relaxed) != snapGen) return;
+                closeOutputStreamLocked();
+                if (wantSoundStream_ && (guideToneWanted_.load(std::memory_order_relaxed) || synth_.isActiveOrPending())) {
+                    openOutputStreamLocked();
+                }
+            }).detach();
+        }
+    }
+
+private:
+    bool openOutputStreamLocked() {
+        oboe::Result res = tryOpenLocked(oboe::ChannelCount::Stereo);
+        if (res != oboe::Result::OK || !outStream_) {
+            res = tryOpenLocked(oboe::ChannelCount::Unspecified);
+        }
+        if (res != oboe::Result::OK || !outStream_) {
+            outStream_.reset();
+            return false;
+        }
+        const int sr = outStream_->getSampleRate();
+        if (sr >= 8000 && sr <= 192000) {
+            synth_.setSampleRate(static_cast<float>(sr));
+        }
+        idleSilentFrames_.store(0, std::memory_order_relaxed);
+        if (outStream_->requestStart() != oboe::Result::OK) {
+            outStream_->close();
+            outStream_.reset();
+            return false;
+        }
+        return true;
+    }
+
+    oboe::Result tryOpenLocked(int channelCount) {
+        oboe::AudioStreamBuilder builder;
+        builder.setDirection(oboe::Direction::Output)
+               ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+               ->setSharingMode(oboe::SharingMode::Shared)
+               ->setUsage(oboe::Usage::Media)
+               ->setContentType(oboe::ContentType::Music)
+               ->setFormat(oboe::AudioFormat::Float)
+               ->setFormatConversionAllowed(true)
+               ->setDataCallback(this)
+               ->setErrorCallback(this);
+        if (channelCount > 0) {
+            builder.setChannelCount(channelCount);
+        }
+        return builder.openStream(outStream_);
+    }
+
+    void closeOutputStreamLocked() {
+        if (outStream_) {
+            outStream_->requestStop();
+            outStream_->close();
+            outStream_.reset();
+        }
+    }
+
+    std::mutex mutex_;
+    std::shared_ptr<oboe::AudioStream> outStream_;
+    ToneSynthCore synth_{};
+    std::atomic<std::int64_t> idleSilentFrames_{0};
+    std::atomic<bool> guideToneWanted_{false};
+    std::atomic<std::uint64_t> generation_{0};
+    bool wantSoundStream_ = false;
+};
+
+AndroidOboeOutputHost& outputHostInstance() {
+    static AndroidOboeOutputHost instance;
+    return instance;
 }
 
 // ============================================================================
@@ -202,9 +463,9 @@ public:
         stop();
     }
 
-    // selectedChannel == 0 enables automatic active-channel / dual-mono capture on 2+ ch USB interfaces.
     bool start(int preferredDeviceId, int selectedChannel) {
         std::lock_guard<std::mutex> lock(lifecycleMutex_);
+        ++streamGen_;
         preferredDeviceId_ = preferredDeviceId;
         selectedChannel_.store(std::max(0, selectedChannel), std::memory_order_relaxed);
 
@@ -220,6 +481,7 @@ public:
 
     void stop() {
         std::lock_guard<std::mutex> lock(lifecycleMutex_);
+        ++streamGen_;
         stopLocked();
     }
 
@@ -236,16 +498,16 @@ public:
         realtime_.setMuted(muted);
     }
 
-    std::string pollLatestFrameJson() {
+    bool pollLatestFrameJson(StackJsonWriter& outWriter) {
         Frame snap{};
-        if (!realtime_.readLatestFrame(snap)) return std::string();
+        if (!realtime_.readLatestFrame(snap)) return false;
         const std::uint64_t prev = lastPolledSeq_.load(std::memory_order_relaxed);
-        if (snap.sequence == prev) return std::string();
+        if (snap.sequence == prev) return false;
         lastPolledSeq_.store(snap.sequence, std::memory_order_relaxed);
-        return serializeFrameJson(snap);
+        serializeFrameJson(snap, outWriter);
+        return outWriter.len > 2;
     }
 
-    // Oboe Real-Time Audio Callback (SCHED_FIFO): 100% wait-free, zero mutexes, zero heap allocs!
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream* audioStream,
                                           void* audioData,
                                           int32_t numFrames) override {
@@ -256,6 +518,7 @@ public:
         const int fixedCh = std::clamp(std::max(1, reqCh), 1, channels) - 1;
         const float targetGain = preGainLinear_.load(std::memory_order_relaxed);
         float liveGain = activeLinearGain_.load(std::memory_order_relaxed);
+        int gainHold = gainHoldSamples_.load(std::memory_order_relaxed);
         float env0 = ch0Env_.load(std::memory_order_relaxed);
         float env1 = ch1Env_.load(std::memory_order_relaxed);
 
@@ -297,10 +560,7 @@ public:
                         blockPeak = std::max(blockPeak, std::abs(clean));
                     }
                 }
-                liveGain = updateLinearBlockGain(liveGain, targetGain, blockPeak);
-                for (std::size_t i = 0; i < chunk; ++i) {
-                    monoScratch[i] *= liveGain;
-                }
+                liveGain = applySmoothPreGainBlock(monoScratch.data(), chunk, liveGain, targetGain, blockPeak, gainHold);
                 realtime_.writeAudioFloat(monoScratch.data(), chunk, 1, 1);
                 offset += chunk;
             }
@@ -336,10 +596,7 @@ public:
                         blockPeak = std::max(blockPeak, std::abs(raw));
                     }
                 }
-                liveGain = updateLinearBlockGain(liveGain, targetGain, blockPeak);
-                for (std::size_t i = 0; i < chunk; ++i) {
-                    monoScratch[i] *= liveGain;
-                }
+                liveGain = applySmoothPreGainBlock(monoScratch.data(), chunk, liveGain, targetGain, blockPeak, gainHold);
                 realtime_.writeAudioFloat(monoScratch.data(), chunk, 1, 1);
                 offset += chunk;
             }
@@ -347,16 +604,19 @@ public:
         ch0Env_.store(env0, std::memory_order_relaxed);
         ch1Env_.store(env1, std::memory_order_relaxed);
         activeLinearGain_.store(liveGain, std::memory_order_relaxed);
+        gainHoldSamples_.store(gainHold, std::memory_order_relaxed);
         wakeFlag_.store(true, std::memory_order_release);
         return oboe::DataCallbackResult::Continue;
     }
 
     void onErrorAfterClose(oboe::AudioStream*, oboe::Result error) override {
         if (error == oboe::Result::ErrorDisconnected) {
-            std::thread([this]() {
+            const std::uint64_t snapGen = streamGen_.load(std::memory_order_acquire);
+            std::thread([this, snapGen]() {
                 std::lock_guard<std::mutex> lock(lifecycleMutex_);
-                if (!wantActive_) return;
+                if (!wantActive_ || streamGen_.load(std::memory_order_relaxed) != snapGen) return;
                 stopStreamOnlyLocked();
+                preferredDeviceId_ = oboe::kUnspecified;
                 startStreamOnlyLocked(oboe::kUnspecified);
             }).detach();
         }
@@ -377,9 +637,6 @@ private:
     bool startStreamOnlyLocked(int deviceId) {
         const bool isExternalUsb = (deviceId != oboe::kUnspecified && deviceId > 0);
 
-        // Built-in mic ALWAYS uses SharingMode::Shared + InputPreset::VoiceRecognition (both Standard & Strong!)
-        // so Samsung Galaxy HAL never engages AI speech-only noise suppression that chokes musical instruments.
-        // External USB interface / ADC (e.g. Momix-Cab + Piezo) opens raw Unprocessed first.
         oboe::Result res = oboe::Result::ErrorInternal;
         if (isExternalUsb) {
             res = openCaptureStream(deviceId, oboe::InputPreset::Unprocessed, oboe::SharingMode::Exclusive);
@@ -398,12 +655,10 @@ private:
             return false;
         }
 
-        // Clean zero-THD linear ceiling gain:
-        // - External USB / passive piezo clip: up to 26.0x (+28.3 dB)
-        // - Built-in mic (Standard & Strong): 14.0x (+22.9 dB on top of +20 dB VoiceRecognition hardware PGA)
-        const float targetPreGain = isExternalUsb ? 26.0f : 14.0f;
+        const float targetPreGain = isExternalUsb ? 22.0f : 15.5f;
         preGainLinear_.store(targetPreGain, std::memory_order_relaxed);
         activeLinearGain_.store(targetPreGain, std::memory_order_relaxed);
+        gainHoldSamples_.store(0, std::memory_order_relaxed);
         ch0Env_.store(0.0f, std::memory_order_relaxed);
         ch1Env_.store(0.0f, std::memory_order_relaxed);
 
@@ -484,13 +739,15 @@ private:
     int preferredDeviceId_ = oboe::kUnspecified;
     int activeStreamDeviceId_ = oboe::kUnspecified;
     std::atomic<int> selectedChannel_{0};
-    std::atomic<float> preGainLinear_{14.0f};
-    std::atomic<float> activeLinearGain_{14.0f};
+    std::atomic<float> preGainLinear_{15.5f};
+    std::atomic<float> activeLinearGain_{15.5f};
+    std::atomic<int> gainHoldSamples_{0};
     std::atomic<float> ch0Env_{0.0f};
     std::atomic<float> ch1Env_{0.0f};
     std::atomic<bool> running_{false};
     std::atomic<bool> wakeFlag_{false};
     std::atomic<std::uint64_t> lastPolledSeq_{0};
+    std::atomic<std::uint64_t> streamGen_{0};
     bool wantActive_ = false;
 };
 
@@ -512,6 +769,7 @@ Java_com_model110_tuner_MainActivity_nativeStart(JNIEnv*, jclass, jint preferred
 
 JNIEXPORT void JNICALL
 Java_com_model110_tuner_MainActivity_nativeStop(JNIEnv*, jclass) {
+    outputHostInstance().stop();
     hostInstance().stop();
 }
 
@@ -532,8 +790,26 @@ Java_com_model110_tuner_MainActivity_nativeSetMuted(JNIEnv*, jclass, jboolean mu
 
 JNIEXPORT jstring JNICALL
 Java_com_model110_tuner_MainActivity_nativePollFrame(JNIEnv* env, jclass) {
-    const std::string json = hostInstance().pollLatestFrameJson();
-    return env->NewStringUTF(json.c_str());
+    StackJsonWriter writer;
+    if (!hostInstance().pollLatestFrameJson(writer)) {
+        return nullptr;
+    }
+    return env->NewStringUTF(writer.buf);
+}
+
+JNIEXPORT void JNICALL
+Java_com_model110_tuner_MainActivity_nativeSetOutputVolume(JNIEnv*, jclass, jfloat volume01, jboolean muted) {
+    outputHostInstance().setMasterVolume(static_cast<float>(volume01), muted == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_model110_tuner_MainActivity_nativeSetGuideTone(JNIEnv*, jclass, jboolean active, jdouble freqHz) {
+    outputHostInstance().setGuideTone(active == JNI_TRUE, static_cast<double>(freqHz));
+}
+
+JNIEXPORT void JNICALL
+Java_com_model110_tuner_MainActivity_nativeTriggerUiSound(JNIEnv*, jclass, jint kind) {
+    outputHostInstance().triggerUiSound(static_cast<int>(kind));
 }
 
 }  // extern "C"

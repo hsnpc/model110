@@ -5,21 +5,21 @@
   // 2. Presets (Basic 5 + Pro Comprehensive Library)
   // ======================================================================
   const BASIC_PRESETS = [
-    { id: 'basic_chromatic', nameKo: '크로매틱', nameEn: 'Chromatic', popKo: '크로매틱', popEn: 'Chromatic', lcdMode: 'CHROMATIC', headstock: 'none', polyAllowed: false, strings: [] },
+    { id: 'basic_chromatic', nameEn: 'Chromatic', nameKo: '크로매틱', popEn: 'Chromatic', popKo: '크로매틱', lcdMode: 'CHROMATIC', headstock: 'none', polyAllowed: false, strings: [] },
     {
-      id: 'basic_gtr_3x3', nameKo: '기타', nameEn: 'Guitar', popKo: '기타 1', popEn: 'Guitar 1', lcdMode: 'GUITAR', headstock: 'gtr_3x3', polyAllowed: true,
+      id: 'basic_gtr_3x3', nameEn: 'Guitar', nameKo: '기타', popEn: 'Guitar 1', popKo: '기타 1', lcdMode: 'GUITAR', headstock: 'gtr_3x3', polyAllowed: true,
       strings: [{ num: 6, midi: 40 }, { num: 5, midi: 45 }, { num: 4, midi: 50 }, { num: 3, midi: 55 }, { num: 2, midi: 59 }, { num: 1, midi: 64 }]
     },
     {
-      id: 'basic_gtr_6l', nameKo: '기타', nameEn: 'Guitar', popKo: '기타 2', popEn: 'Guitar 2', lcdMode: 'GUITAR', headstock: 'gtr_6l', polyAllowed: true,
+      id: 'basic_gtr_6l', nameEn: 'Guitar', nameKo: '기타', popEn: 'Guitar 2', popKo: '기타 2', lcdMode: 'GUITAR', headstock: 'gtr_6l', polyAllowed: true,
       strings: [{ num: 6, midi: 40 }, { num: 5, midi: 45 }, { num: 4, midi: 50 }, { num: 3, midi: 55 }, { num: 2, midi: 59 }, { num: 1, midi: 64 }]
     },
     {
-      id: 'basic_bass_4l', nameKo: '베이스', nameEn: 'Bass', popKo: '베이스', popEn: 'Bass', lcdMode: 'BASS', headstock: 'bass_4l', polyAllowed: true,
+      id: 'basic_bass_4l', nameEn: 'Bass', nameKo: '베이스', popEn: 'Bass', popKo: '베이스', lcdMode: 'BASS', headstock: 'bass_4l', polyAllowed: true,
       strings: [{ num: 4, midi: 28 }, { num: 3, midi: 33 }, { num: 2, midi: 38 }, { num: 1, midi: 43 }]
     },
     {
-      id: 'basic_uke_2x2', nameKo: '우쿨렐레', nameEn: 'Ukulele', popKo: '우쿨렐레', popEn: 'Ukulele', lcdMode: 'UKULELE', headstock: 'uke_2x2', polyAllowed: true,
+      id: 'basic_uke_2x2', nameEn: 'Ukulele', nameKo: '우쿨렐레', popEn: 'Ukulele', popKo: '우쿨렐레', lcdMode: 'UKULELE', headstock: 'uke_2x2', polyAllowed: true,
       strings: [{ num: 4, midi: 67 }, { num: 3, midi: 60 }, { num: 2, midi: 64 }, { num: 1, midi: 69 }]
     }
   ];
@@ -215,161 +215,158 @@
 
   const PRO_INSTRUMENTS = [
     {
-      id: 'pro_chromatic', cat: 'chromatic', nameKo: '크로매틱 (무제약)', nameEn: 'Chromatic (Full)',
-      tunings: [{ id: 'pro_chr_all', nameKo: '12반음계 자동 감지', nameEn: '12-Note Auto', poly: false, strings: [] }]
+      id: 'pro_chromatic', cat: 'chromatic', nameEn: 'Chromatic (Full)', nameKo: '크로매틱 (무제약)',
+      tunings: [{ id: 'pro_chr_all', nameEn: '12-Note Auto', nameKo: '12반음계 자동 감지', poly: false, strings: [] }]
     },
     {
       id: 'pro_free_custom', cat: 'chromatic', isFreeCustom: true,
-      nameKo: '자유 커스텀 (일회용)', nameEn: 'Free Custom (Disposable)',
-      tunings: [{ id: 'pro_free_1str', nameKo: '1~49현 즉석 구성 · 비저장', nameEn: '1–49 Str Scratchpad · Unsaved', poly: true, strings: [{ num: 1, midi: 57, centsOffset: 0, alias: '' }] }]
+      nameEn: 'Free Custom (Disposable)', nameKo: '자유 커스텀 (일회용)',
+      tunings: [{ id: 'pro_free_1str', nameEn: '1–49 Str Scratchpad · Unsaved', nameKo: '1~49현 즉석 구성 · 비저장', poly: true, strings: [{ num: 1, midi: 57, centsOffset: 0, alias: '' }] }]
     },
     {
-      id: 'gtr6', cat: 'guitar', nameKo: '6현 기타', nameEn: '6-String Guitar',
+      id: 'gtr6', cat: 'guitar', nameEn: '6-String Guitar', nameKo: '6현 기타',
       tunings: [
-        { id: 'gtr6_std', nameKo: 'Standard (E2–E4)', nameEn: 'Standard (E2–E4)', poly: true, strings: mkStrings([40, 45, 50, 55, 59, 64]) },
-        { id: 'gtr6_dropd', nameKo: 'Drop D (D2–E4)', nameEn: 'Drop D (D2–E4)', poly: true, strings: mkStrings([38, 45, 50, 55, 59, 64]) },
-        { id: 'gtr6_eb', nameKo: 'Half-Step Down (E♭2–E♭4)', nameEn: 'E♭ Standard', poly: true, notation: { acc: 'flat', white: 'off' }, strings: mkStrings([39, 44, 49, 54, 58, 63]) },
-        { id: 'gtr6_dstd', nameKo: 'D Standard (D2–D4)', nameEn: 'D Standard', poly: true, strings: mkStrings([38, 43, 48, 53, 57, 62]) },
-        { id: 'gtr6_dadgad', nameKo: 'DADGAD (D2–D4)', nameEn: 'DADGAD', poly: true, strings: mkStrings([38, 45, 50, 55, 57, 62]) },
-        { id: 'gtr6_opend', nameKo: 'Open D (D2–D4)', nameEn: 'Open D', poly: true, strings: mkStrings([38, 45, 50, 54, 57, 62]) },
-        { id: 'gtr6_openg', nameKo: 'Open G (D2–D4)', nameEn: 'Open G', poly: true, strings: mkStrings([38, 43, 50, 55, 59, 62]) }
+        { id: 'gtr6_std', nameEn: 'Standard (E2–E4)', nameKo: 'Standard (E2–E4)', poly: true, strings: mkStrings([40, 45, 50, 55, 59, 64]) },
+        { id: 'gtr6_dropd', nameEn: 'Drop D (D2–E4)', nameKo: 'Drop D (D2–E4)', poly: true, strings: mkStrings([38, 45, 50, 55, 59, 64]) },
+        { id: 'gtr6_eb', nameEn: 'E♭ Standard', nameKo: 'Half-Step Down (E♭2–E♭4)', poly: true, notation: { acc: 'flat', white: 'off' }, strings: mkStrings([39, 44, 49, 54, 58, 63]) },
+        { id: 'gtr6_dstd', nameEn: 'D Standard', nameKo: 'D Standard (D2–D4)', poly: true, strings: mkStrings([38, 43, 48, 53, 57, 62]) },
+        { id: 'gtr6_dadgad', nameEn: 'DADGAD', nameKo: 'DADGAD (D2–D4)', poly: true, strings: mkStrings([38, 45, 50, 55, 57, 62]) },
+        { id: 'gtr6_opend', nameEn: 'Open D', nameKo: 'Open D (D2–D4)', poly: true, strings: mkStrings([38, 45, 50, 54, 57, 62]) },
+        { id: 'gtr6_openg', nameEn: 'Open G', nameKo: 'Open G (D2–D4)', poly: true, strings: mkStrings([38, 43, 50, 55, 59, 62]) }
       ]
     },
     {
-      id: 'gtr7', cat: 'guitar', nameKo: '7현 기타', nameEn: '7-String Guitar',
+      id: 'gtr7', cat: 'guitar', nameEn: '7-String Guitar', nameKo: '7현 기타',
       tunings: [
-        { id: 'gtr7_std', nameKo: 'Standard (B1–E4)', nameEn: 'Standard (B1–E4)', poly: false, strings: mkStrings([35, 40, 45, 50, 55, 59, 64]) },
-        { id: 'gtr7_dropa', nameKo: 'Drop A (A1–E4)', nameEn: 'Drop A (A1–E4)', poly: false, strings: mkStrings([33, 40, 45, 50, 55, 59, 64]) }
+        { id: 'gtr7_std', nameEn: 'Standard (B1–E4)', nameKo: 'Standard (B1–E4)', poly: false, strings: mkStrings([35, 40, 45, 50, 55, 59, 64]) },
+        { id: 'gtr7_dropa', nameEn: 'Drop A (A1–E4)', nameKo: 'Drop A (A1–E4)', poly: false, strings: mkStrings([33, 40, 45, 50, 55, 59, 64]) }
       ]
     },
     {
-      id: 'gtr8', cat: 'guitar', nameKo: '8현 기타', nameEn: '8-String Guitar',
+      id: 'gtr8', cat: 'guitar', nameEn: '8-String Guitar', nameKo: '8현 기타',
       tunings: [
-        { id: 'gtr8_std', nameKo: 'Standard (F♯1–E4)', nameEn: 'Standard (F♯1–E4)', poly: false, notation: { acc: 'sharp', white: 'off' }, strings: mkStrings([30, 35, 40, 45, 50, 55, 59, 64]) },
-        { id: 'gtr8_drope', nameKo: 'Drop E (E1–E4)', nameEn: 'Drop E (E1–E4)', poly: false, strings: mkStrings([28, 35, 40, 45, 50, 55, 59, 64]) }
+        { id: 'gtr8_std', nameEn: 'Standard (F♯1–E4)', nameKo: 'Standard (F♯1–E4)', poly: false, notation: { acc: 'sharp', white: 'off' }, strings: mkStrings([30, 35, 40, 45, 50, 55, 59, 64]) },
+        { id: 'gtr8_drope', nameEn: 'Drop E (E1–E4)', nameKo: 'Drop E (E1–E4)', poly: false, strings: mkStrings([28, 35, 40, 45, 50, 55, 59, 64]) }
       ]
     },
     {
-      id: 'gtr9', cat: 'guitar', nameKo: '9현 기타', nameEn: '9-String Guitar',
+      id: 'gtr9', cat: 'guitar', nameEn: '9-String Guitar', nameKo: '9현 기타',
       tunings: [
-        { id: 'gtr9_std', nameKo: 'Standard (C♯1–E4)', nameEn: 'Standard (C♯1–E4)', poly: false, notation: { acc: 'sharp', white: 'off' }, strings: mkStrings([25, 30, 35, 40, 45, 50, 55, 59, 64]) }
+        { id: 'gtr9_std', nameEn: 'Standard (C♯1–E4)', nameKo: 'Standard (C♯1–E4)', poly: false, notation: { acc: 'sharp', white: 'off' }, strings: mkStrings([25, 30, 35, 40, 45, 50, 55, 59, 64]) }
       ]
     },
     {
-      id: 'baritone', cat: 'guitar', nameKo: '바리톤 기타 · Bass VI', nameEn: 'Baritone & Bass VI',
+      id: 'baritone', cat: 'guitar', nameEn: 'Baritone & Bass VI', nameKo: '바리톤 기타 · Bass VI',
       tunings: [
-        { id: 'bari_b', nameKo: 'B Standard (B1–B3)', nameEn: 'B Standard (B1–B3)', poly: false, notation: { acc: 'sharp', white: 'off' }, strings: mkStrings([35, 40, 45, 50, 54, 59]) },
-        { id: 'bari_a', nameKo: 'A Standard (A1–A3)', nameEn: 'A Standard (A1–A3)', poly: false, strings: mkStrings([33, 38, 43, 48, 52, 57]) },
-        { id: 'bass_vi', nameKo: 'Bass VI (E1–E3)', nameEn: 'Bass VI (E1–E3)', poly: false, strings: mkStrings([28, 33, 38, 43, 47, 52]) }
+        { id: 'bari_b', nameEn: 'B Standard (B1–B3)', nameKo: 'B Standard (B1–B3)', poly: false, notation: { acc: 'sharp', white: 'off' }, strings: mkStrings([35, 40, 45, 50, 54, 59]) },
+        { id: 'bari_a', nameEn: 'A Standard (A1–A3)', nameKo: 'A Standard (A1–A3)', poly: false, strings: mkStrings([33, 38, 43, 48, 52, 57]) },
+        { id: 'bass_vi', nameEn: 'Bass VI (E1–E3)', nameKo: 'Bass VI (E1–E3)', poly: false, strings: mkStrings([28, 33, 38, 43, 47, 52]) }
       ]
     },
     {
-      id: 'gtr12', cat: 'guitar', nameKo: '12현 기타', nameEn: '12-String Guitar',
+      id: 'gtr12', cat: 'guitar', nameEn: '12-String Guitar', nameKo: '12현 기타',
       tunings: [
-        { id: 'gtr12_std', nameKo: 'Standard 12현 (E3·E2–E4)', nameEn: 'Standard 12-Str', poly: false, strings: mkStrings([52, 40, 57, 45, 62, 50, 67, 55, 59, 59, 64, 64]) }
+        { id: 'gtr12_std', nameEn: 'Standard 12-Str', nameKo: 'Standard 12현 (E3·E2–E4)', poly: false, strings: mkStrings([52, 40, 57, 45, 62, 50, 67, 55, 59, 59, 64, 64]) }
       ]
     },
     {
-      id: 'bass4', cat: 'bass', nameKo: '4현 베이스', nameEn: '4-String Bass',
+      id: 'bass4', cat: 'bass', nameEn: '4-String Bass', nameKo: '4현 베이스',
       tunings: [
-        { id: 'bass4_std', nameKo: 'Standard (E1–G2)', nameEn: 'Standard (E1–G2)', poly: false, strings: mkStrings([28, 33, 38, 43]) },
-        { id: 'bass4_dropd', nameKo: 'Drop D (D1–G2)', nameEn: 'Drop D (D1–G2)', poly: false, strings: mkStrings([26, 33, 38, 43]) }
+        { id: 'bass4_std', nameEn: 'Standard (E1–G2)', nameKo: 'Standard (E1–G2)', poly: false, strings: mkStrings([28, 33, 38, 43]) },
+        { id: 'bass4_dropd', nameEn: 'Drop D (D1–G2)', nameKo: 'Drop D (D1–G2)', poly: false, strings: mkStrings([26, 33, 38, 43]) }
       ]
     },
     {
-      id: 'bass5', cat: 'bass', nameKo: '5현 베이스', nameEn: '5-String Bass',
+      id: 'bass5', cat: 'bass', nameEn: '5-String Bass', nameKo: '5현 베이스',
       tunings: [
-        { id: 'bass5_lowb', nameKo: 'Low B Standard (B0–G2)', nameEn: 'Low B (B0–G2)', poly: false, strings: mkStrings([23, 28, 33, 38, 43]) },
-        { id: 'bass5_highc', nameKo: 'Tenor High C (E1–C3)', nameEn: 'High C (E1–C3)', poly: false, strings: mkStrings([28, 33, 38, 43, 48]) }
+        { id: 'bass5_lowb', nameEn: 'Low B (B0–G2)', nameKo: 'Low B Standard (B0–G2)', poly: false, strings: mkStrings([23, 28, 33, 38, 43]) },
+        { id: 'bass5_highc', nameEn: 'High C (E1–C3)', nameKo: 'Tenor High C (E1–C3)', poly: false, strings: mkStrings([28, 33, 38, 43, 48]) }
       ]
     },
     {
-      id: 'bass6', cat: 'bass', nameKo: '6현 베이스', nameEn: '6-String Bass',
+      id: 'bass6', cat: 'bass', nameEn: '6-String Bass', nameKo: '6현 베이스',
       tunings: [
-        { id: 'bass6_std', nameKo: 'Standard (B0–C3)', nameEn: 'Standard (B0–C3)', poly: false, strings: mkStrings([23, 28, 33, 38, 43, 48]) }
+        { id: 'bass6_std', nameEn: 'Standard (B0–C3)', nameKo: 'Standard (B0–C3)', poly: false, strings: mkStrings([23, 28, 33, 38, 43, 48]) }
       ]
     },
     {
-      id: 'violin', cat: 'bowed', nameKo: '바이올린 (4·5·6현·옥타브)', nameEn: 'Violin Family',
+      id: 'violin', cat: 'bowed', nameEn: 'Violin Family', nameKo: '바이올린 (4·5·6현·옥타브)',
       tunings: [
-        { id: 'vln_4', nameKo: '4현 Standard (G3–E5)', nameEn: '4-Str Standard (G3–E5)', poly: false, strings: mkStrings([55, 62, 69, 76]) },
-        { id: 'vln_5', nameKo: '5현 바이올린 (C3–E5)', nameEn: '5-Str Violin (C3–E5)', poly: false, strings: mkStrings([48, 55, 62, 69, 76]) },
-        { id: 'vln_6', nameKo: '6현 일렉 바이올린 (F2–E5)', nameEn: '6-Str Electric (F2–E5)', poly: false, strings: mkStrings([41, 48, 55, 62, 69, 76]) },
-        { id: 'vln_oct', nameKo: '옥타브 바이올린 (G2–E4)', nameEn: 'Octave Violin (G2–E4)', poly: false, strings: mkStrings([43, 50, 57, 64]) }
+        { id: 'vln_4', nameEn: '4-Str Standard (G3–E5)', nameKo: '4현 Standard (G3–E5)', poly: false, strings: mkStrings([55, 62, 69, 76]) },
+        { id: 'vln_5', nameEn: '5-Str Violin (C3–E5)', nameKo: '5현 바이올린 (C3–E5)', poly: false, strings: mkStrings([48, 55, 62, 69, 76]) },
+        { id: 'vln_6', nameEn: '6-Str Electric (F2–E5)', nameKo: '6현 일렉 바이올린 (F2–E5)', poly: false, strings: mkStrings([41, 48, 55, 62, 69, 76]) },
+        { id: 'vln_oct', nameEn: 'Octave Violin (G2–E4)', nameKo: '옥타브 바이올린 (G2–E4)', poly: false, strings: mkStrings([43, 50, 57, 64]) }
       ]
     },
     {
-      id: 'viola', cat: 'bowed', nameKo: '비올라', nameEn: 'Viola',
-      tunings: [{ id: 'vla_std', nameKo: 'Standard (C3–A4)', nameEn: 'Standard (C3–A4)', poly: false, strings: mkStrings([48, 55, 62, 69]) }]
+      id: 'viola', cat: 'bowed', nameEn: 'Viola', nameKo: '비올라',
+      tunings: [{ id: 'vla_std', nameEn: 'Standard (C3–A4)', nameKo: 'Standard (C3–A4)', poly: false, strings: mkStrings([48, 55, 62, 69]) }]
     },
     {
-      id: 'cello', cat: 'bowed', nameKo: '첼로 (4·5현)', nameEn: 'Cello (4 & 5-Str)',
+      id: 'cello', cat: 'bowed', nameEn: 'Cello (4 & 5-Str)', nameKo: '첼로 (4·5현)',
       tunings: [
-        { id: 'vc_4', nameKo: '4현 Standard (C2–A3)', nameEn: '4-Str Standard (C2–A3)', poly: false, strings: mkStrings([36, 43, 50, 57]) },
-        { id: 'vc_5e', nameKo: '5현 High-E (C2–E4)', nameEn: '5-Str High-E (C2–E4)', poly: false, strings: mkStrings([36, 43, 50, 57, 64]) },
-        { id: 'vc_5f', nameKo: '5현 Low-F (F1–A3)', nameEn: '5-Str Low-F (F1–A3)', poly: false, strings: mkStrings([29, 36, 43, 50, 57]) }
+        { id: 'vc_4', nameEn: '4-Str Standard (C2–A3)', nameKo: '4현 Standard (C2–A3)', poly: false, strings: mkStrings([36, 43, 50, 57]) },
+        { id: 'vc_5e', nameEn: '5-Str High-E (C2–E4)', nameKo: '5현 High-E (C2–E4)', poly: false, strings: mkStrings([36, 43, 50, 57, 64]) },
+        { id: 'vc_5f', nameEn: '5-Str Low-F (F1–A3)', nameKo: '5현 Low-F (F1–A3)', poly: false, strings: mkStrings([29, 36, 43, 50, 57]) }
       ]
     },
     {
-      id: 'contrabass', cat: 'bowed', nameKo: '콘트라베이스 (4·5현·Ext)', nameEn: 'Double Bass',
+      id: 'contrabass', cat: 'bowed', nameEn: 'Double Bass', nameKo: '콘트라베이스 (4·5현·Ext)',
       tunings: [
-        { id: 'db_4', nameKo: '4현 오케스트라 (E1–G2)', nameEn: 'Orchestral (E1–G2)', poly: false, strings: mkStrings([28, 33, 38, 43]) },
-        { id: 'db_solo', nameKo: '솔로 튜닝 (F♯1–A2)', nameEn: 'Solo (F♯1–A2)', poly: false, notation: { acc: 'sharp', white: 'off' }, strings: mkStrings([30, 35, 40, 45]) },
-        { id: 'db_5b', nameKo: '5현 Low-B (B0–G2)', nameEn: '5-Str Low-B (B0–G2)', poly: false, strings: mkStrings([23, 28, 33, 38, 43]) },
-        { id: 'db_cext', nameKo: 'Low-C 익스텐션 (C1–G2)', nameEn: 'Low-C Ext (C1–G2)', poly: false, strings: mkStrings([24, 33, 38, 43]) }
+        { id: 'db_4', nameEn: 'Orchestral (E1–G2)', nameKo: '4현 오케스트라 (E1–G2)', poly: false, strings: mkStrings([28, 33, 38, 43]) },
+        { id: 'db_solo', nameEn: 'Solo (F♯1–A2)', nameKo: '솔로 튜닝 (F♯1–A2)', poly: false, notation: { acc: 'sharp', white: 'off' }, strings: mkStrings([30, 35, 40, 45]) },
+        { id: 'db_5b', nameEn: '5-Str Low-B (B0–G2)', nameKo: '5현 Low-B (B0–G2)', poly: false, strings: mkStrings([23, 28, 33, 38, 43]) },
+        { id: 'db_cext', nameEn: 'Low-C Ext (C1–G2)', nameKo: 'Low-C 익스텐션 (C1–G2)', poly: false, strings: mkStrings([24, 33, 38, 43]) }
       ]
     },
     {
-      id: 'gamba', cat: 'bowed', nameKo: '비올라 다 감바 (6현)', nameEn: 'Viola da Gamba',
-      tunings: [{ id: 'gamba_bass', nameKo: '6현 베이스 비올 (D2–D4)', nameEn: '6-Str Bass Viol (D2–D4)', poly: false, strings: mkStrings([38, 43, 48, 52, 57, 62]) }]
+      id: 'gamba', cat: 'bowed', nameEn: 'Viola da Gamba', nameKo: '비올라 다 감바 (6현)',
+      tunings: [{ id: 'gamba_bass', nameEn: '6-Str Bass Viol (D2–D4)', nameKo: '6현 베이스 비올 (D2–D4)', poly: false, strings: mkStrings([38, 43, 48, 52, 57, 62]) }]
     },
     {
-      id: 'ukulele', cat: 'plucked', nameKo: '우쿨렐레', nameEn: 'Ukulele',
+      id: 'ukulele', cat: 'plucked', nameEn: 'Ukulele', nameKo: '우쿨렐레',
       tunings: [
-        { id: 'uke_hg', nameKo: 'High-G (G4–A4)', nameEn: 'High-G (G4–A4)', poly: true, strings: mkStrings([67, 60, 64, 69]) },
-        { id: 'uke_lg', nameKo: 'Low-G (G3–A4)', nameEn: 'Low-G (G3–A4)', poly: true, strings: mkStrings([55, 60, 64, 69]) },
-        { id: 'uke_bari', nameKo: 'Baritone (D3–E4)', nameEn: 'Baritone (D3–E4)', poly: true, strings: mkStrings([50, 55, 59, 64]) }
+        { id: 'uke_hg', nameEn: 'High-G (G4–A4)', nameKo: 'High-G (G4–A4)', poly: true, strings: mkStrings([67, 60, 64, 69]) },
+        { id: 'uke_lg', nameEn: 'Low-G (G3–A4)', nameKo: 'Low-G (G3–A4)', poly: true, strings: mkStrings([55, 60, 64, 69]) },
+        { id: 'uke_bari', nameEn: 'Baritone (D3–E4)', nameKo: 'Baritone (D3–E4)', poly: true, strings: mkStrings([50, 55, 59, 64]) }
       ]
     },
     {
-      id: 'mandolin', cat: 'plucked', nameKo: '만돌린', nameEn: 'Mandolin',
-      tunings: [{ id: 'mando_std', nameKo: 'Standard (G3–E5)', nameEn: 'Standard (G3–E5)', poly: true, strings: mkStrings([55, 62, 69, 76]) }]
+      id: 'mandolin', cat: 'plucked', nameEn: 'Mandolin', nameKo: '만돌린',
+      tunings: [{ id: 'mando_std', nameEn: 'Standard (G3–E5)', nameKo: 'Standard (G3–E5)', poly: true, strings: mkStrings([55, 62, 69, 76]) }]
     },
     {
-      id: 'banjo5', cat: 'plucked', nameKo: '밴조', nameEn: 'Banjo',
+      id: 'banjo5', cat: 'plucked', nameEn: 'Banjo', nameKo: '밴조',
       tunings: [
-        { id: 'banjo_og', nameKo: '5현 Open G (g4·D3·G3·B3·D4)', nameEn: '5-Str Open G (g4·D3·G3·B3·D4)', poly: true, strings: mkStrings([67, 50, 55, 59, 62]) },
-        { id: 'banjo_dc', nameKo: '5현 Double C (g4·C3·G3·C4·D4)', nameEn: '5-Str Double C (g4·C3·G3·C4·D4)', poly: true, strings: mkStrings([67, 48, 55, 60, 62]) },
-        { id: 'banjo_sawmill', nameKo: '5현 Sawmill (g4·D3·G3·C4·D4)', nameEn: '5-Str Sawmill (g4·D3·G3·C4·D4)', poly: true, strings: mkStrings([67, 50, 55, 60, 62]) },
-        { id: 'banjo_tenor', nameKo: '4현 Tenor Standard (C3·G3·D4·A4)', nameEn: '4-Str Tenor Standard (C3–A4)', poly: true, strings: mkStrings([48, 55, 62, 69]) },
-        { id: 'banjo_irish', nameKo: '4현 Irish Tenor (G2·D3·A3·E4)', nameEn: '4-Str Irish Tenor (G2–E4)', poly: true, strings: mkStrings([43, 50, 57, 64]) },
-        { id: 'banjo_plectrum', nameKo: '4현 Plectrum (C3·G3·B3·D4)', nameEn: '4-Str Plectrum (C3–D4)', poly: true, strings: mkStrings([48, 55, 59, 62]) },
-        { id: 'banjo_chicago', nameKo: '4현 Chicago (D3·G3·B3·E4)', nameEn: '4-Str Chicago (D3–E4)', poly: true, strings: mkStrings([50, 55, 59, 64]) },
-        { id: 'banjo_gtr6', nameKo: '6현 Guitar Banjo (E2–E4)', nameEn: '6-Str Guitar Banjo (E2–E4)', poly: true, strings: mkStrings([40, 45, 50, 55, 59, 64]) }
+        { id: 'banjo_og', nameEn: '5-Str Open G (g4·D3·G3·B3·D4)', nameKo: '5현 Open G (g4·D3·G3·B3·D4)', poly: true, strings: mkStrings([67, 50, 55, 59, 62]) },
+        { id: 'banjo_dc', nameEn: '5-Str Double C (g4·C3·G3·C4·D4)', nameKo: '5현 Double C (g4·C3·G3·C4·D4)', poly: true, strings: mkStrings([67, 48, 55, 60, 62]) },
+        { id: 'banjo_sawmill', nameEn: '5-Str Sawmill (g4·D3·G3·C4·D4)', nameKo: '5현 Sawmill (g4·D3·G3·C4·D4)', poly: true, strings: mkStrings([67, 50, 55, 60, 62]) },
+        { id: 'banjo_tenor', nameEn: '4-Str Tenor Standard (C3–A4)', nameKo: '4현 Tenor Standard (C3·G3·D4·A4)', poly: true, strings: mkStrings([48, 55, 62, 69]) },
+        { id: 'banjo_irish', nameEn: '4-Str Irish Tenor (G2–E4)', nameKo: '4현 Irish Tenor (G2·D3·A3·E4)', poly: true, strings: mkStrings([43, 50, 57, 64]) },
+        { id: 'banjo_plectrum', nameEn: '4-Str Plectrum (C3–D4)', nameKo: '4현 Plectrum (C3·G3·B3·D4)', poly: true, strings: mkStrings([48, 55, 59, 62]) },
+        { id: 'banjo_chicago', nameEn: '4-Str Chicago (D3–E4)', nameKo: '4현 Chicago (D3·G3·B3·E4)', poly: true, strings: mkStrings([50, 55, 59, 64]) },
+        { id: 'banjo_gtr6', nameEn: '6-Str Guitar Banjo (E2–E4)', nameKo: '6현 Guitar Banjo (E2–E4)', poly: true, strings: mkStrings([40, 45, 50, 55, 59, 64]) }
       ]
     },
     {
-      id: 'harp47', cat: 'plucked', cfMarkers: true, nameKo: '47현 콘서트 페달 하프', nameEn: '47-String Concert Harp',
+      id: 'harp47', cat: 'plucked', cfMarkers: true, nameEn: '47-String Concert Harp', nameKo: '47현 콘서트 페달 하프',
       tunings: [
         {
           id: 'harp47_cmaj',
-          nameKo: 'C장조 표준 (C1–G7 · 47현)',
-          nameEn: 'C Major Standard (C1–G7 · 47-Str)',
+          nameEn: 'C Major Standard (C1–G7 · 47-Str)', nameKo: 'C장조 표준 (C1–G7 · 47현)',
           poly: false,
           strings: mkDiatonicHarp(24, 103, PCS_C_MAJ)
         },
         {
           id: 'harp47_cbmaj',
-          nameKo: 'C♭장조 플랫 원조 (C♭1–G♭7 · 47현)',
-          nameEn: 'C♭ Major Flat Open (C♭1–G♭7 · 47-Str)',
+          nameEn: 'C♭ Major Flat Open (C♭1–G♭7 · 47-Str)', nameKo: 'C♭장조 플랫 원조 (C♭1–G♭7 · 47현)',
           poly: false,
           notation: { acc: 'flat', white: 'flat_cb_fb' },
           strings: mkDiatonicHarp(24, 103, PCS_C_MAJ, -1)
         },
         {
           id: 'harp47_ebmaj',
-          nameKo: 'E♭장조 세팅 (C1–G7 · 47현)',
-          nameEn: 'E♭ Major Setting (C1–G7 · 47-Str)',
+          nameEn: 'E♭ Major Setting (C1–G7 · 47-Str)', nameKo: 'E♭장조 세팅 (C1–G7 · 47현)',
           poly: false,
           notation: { acc: 'flat', white: 'off' },
           strings: mkDiatonicHarp(24, 103, PCS_EB_MAJ)
@@ -377,69 +374,61 @@
       ]
     },
     {
-      id: 'harp_lever', cat: 'plucked', cfMarkers: true, nameKo: '34·38현 레버 하프', nameEn: '34 & 38-String Lever Harp',
+      id: 'harp_lever', cat: 'plucked', cfMarkers: true, nameEn: '34 & 38-String Lever Harp', nameKo: '34·38현 레버 하프',
       tunings: [
         {
           id: 'harp34_eb',
-          nameKo: '34현 E♭장조 표준 (C2–A6)',
-          nameEn: '34-Str E♭ Major Standard (C2–A6)',
+          nameEn: '34-Str E♭ Major Standard (C2–A6)', nameKo: '34현 E♭장조 표준 (C2–A6)',
           poly: false,
           notation: { acc: 'flat', white: 'off' },
           strings: mkDiatonicHarp(36, 93, PCS_EB_MAJ)
         },
         {
           id: 'harp34_c',
-          nameKo: '34현 C장조 (C2–A6)',
-          nameEn: '34-Str C Major (C2–A6)',
+          nameEn: '34-Str C Major (C2–A6)', nameKo: '34현 C장조 (C2–A6)',
           poly: false,
           strings: mkDiatonicHarp(36, 93, PCS_C_MAJ)
         },
         {
           id: 'harp38_eb',
-          nameKo: '38현 E♭장조 (A♭1–C7)',
-          nameEn: '38-Str E♭ Major (A♭1–C7)',
+          nameEn: '38-Str E♭ Major (A♭1–C7)', nameKo: '38현 E♭장조 (A♭1–C7)',
           poly: false,
           notation: { acc: 'flat', white: 'off' },
           strings: mkDiatonicHarp(32, 96, PCS_EB_MAJ)
         },
         {
           id: 'harp38_c',
-          nameKo: '38현 C장조 (A1–C7)',
-          nameEn: '38-Str C Major (A1–C7)',
+          nameEn: '38-Str C Major (A1–C7)', nameKo: '38현 C장조 (A1–C7)',
           poly: false,
           strings: mkDiatonicHarp(33, 96, PCS_C_MAJ)
         }
       ]
     },
     {
-      id: 'harp_lap', cat: 'plucked', cfMarkers: true, nameKo: '22·26현 소형(랩) 하프', nameEn: '22 & 26-String Lap Harp',
+      id: 'harp_lap', cat: 'plucked', cfMarkers: true, nameEn: '22 & 26-String Lap Harp', nameKo: '22·26현 소형(랩) 하프',
       tunings: [
         {
           id: 'harp26_c',
-          nameKo: '26현 C장조 표준 (C3–G6)',
-          nameEn: '26-Str C Major (C3–G6)',
+          nameEn: '26-Str C Major (C3–G6)', nameKo: '26현 C장조 표준 (C3–G6)',
           poly: false,
           strings: mkDiatonicHarp(48, 91, PCS_C_MAJ)
         },
         {
           id: 'harp26_eb',
-          nameKo: '26현 E♭장조 (C3–G6)',
-          nameEn: '26-Str E♭ Major (C3–G6)',
+          nameEn: '26-Str E♭ Major (C3–G6)', nameKo: '26현 E♭장조 (C3–G6)',
           poly: false,
           notation: { acc: 'flat', white: 'off' },
           strings: mkDiatonicHarp(48, 91, PCS_EB_MAJ)
         },
         {
           id: 'harp22_c',
-          nameKo: '22현 C장조 (C3–C6)',
-          nameEn: '22-Str C Major (C3–C6)',
+          nameEn: '22-Str C Major (C3–C6)', nameKo: '22현 C장조 (C3–C6)',
           poly: false,
           strings: mkDiatonicHarp(48, 84, PCS_C_MAJ)
         },
         {
           id: 'harp22_g',
-          nameKo: '22현 G장조 (G2–G5)',
-          nameEn: '22-Str G Major (G2–G5)',
+          nameEn: '22-Str G Major (G2–G5)', nameKo: '22현 G장조 (G2–G5)',
           poly: false,
           notation: { acc: 'sharp', white: 'off' },
           strings: mkDiatonicHarp(43, 79, PCS_G_MAJ)
@@ -447,47 +436,42 @@
       ]
     },
     {
-      id: 'lyre_harp', cat: 'plucked', cfMarkers: true, nameKo: '16·19현 리라 하프', nameEn: '16 & 19-String Lyre Harp',
+      id: 'lyre_harp', cat: 'plucked', cfMarkers: true, nameEn: '16 & 19-String Lyre Harp', nameKo: '16·19현 리라 하프',
       tunings: [
         {
           id: 'lyre16_c',
-          nameKo: '16현 C장조 표준 (G3–A5)',
-          nameEn: '16-Str C Major (G3–A5)',
+          nameEn: '16-Str C Major (G3–A5)', nameKo: '16현 C장조 표준 (G3–A5)',
           poly: false,
           strings: mkDiatonicHarp(55, 81, PCS_C_MAJ)
         },
         {
           id: 'lyre19_c',
-          nameKo: '19현 C장조 표준 (F3–C6)',
-          nameEn: '19-Str C Major (F3–C6)',
+          nameEn: '19-Str C Major (F3–C6)', nameKo: '19현 C장조 표준 (F3–C6)',
           poly: false,
           strings: mkDiatonicHarp(53, 84, PCS_C_MAJ)
         }
       ]
     },
     {
-      id: 'kalimba17', cat: 'idiophone', nameKo: '17음 칼림바', nameEn: '17-Key Kalimba',
+      id: 'kalimba17', cat: 'idiophone', nameEn: '17-Key Kalimba', nameKo: '17음 칼림바',
       tunings: [
         {
           id: 'kal17_c_sym',
           layout: 'kalimba_sym',
-          nameKo: 'C장조 · 실물 좌우 대칭 (C4–E6)',
-          nameEn: 'C Major · Physical Layout (C4–E6)',
+          nameEn: 'C Major · Physical Layout (C4–E6)', nameKo: 'C장조 · 실물 좌우 대칭 (C4–E6)',
           poly: false,
           strings: mkKalimbaSymFromAsc([60,62,64,65,67,69,71,72,74,76,77,79,81,83,84,86,88])
         },
         {
           id: 'kal17_c_seq',
-          nameKo: 'C장조 · 음계순 (C4–E6)',
-          nameEn: 'C Major · Scale Order (C4–E6)',
+          nameEn: 'C Major · Scale Order (C4–E6)', nameKo: 'C장조 · 음계순 (C4–E6)',
           poly: false,
           strings: mkKalimbaSeq([60,62,64,65,67,69,71,72,74,76,77,79,81,83,84,86,88])
         },
         {
           id: 'kal17_b_sym',
           layout: 'kalimba_sym',
-          nameKo: 'B장조 · 실물 좌우 대칭 (B3–D♯6)',
-          nameEn: 'B Major · Physical Layout (B3–D♯6)',
+          nameEn: 'B Major · Physical Layout (B3–D♯6)', nameKo: 'B장조 · 실물 좌우 대칭 (B3–D♯6)',
           poly: false,
           notation: { acc: 'sharp', white: 'off' },
           strings: mkKalimbaSymFromAsc([59,61,63,64,66,68,70,71,73,75,76,78,80,82,83,85,87])
@@ -495,8 +479,7 @@
         {
           id: 'kal17_g_sym',
           layout: 'kalimba_sym',
-          nameKo: 'G장조 · 실물 좌우 대칭 (G3–B5)',
-          nameEn: 'G Major · Physical Layout (G3–B5)',
+          nameEn: 'G Major · Physical Layout (G3–B5)', nameKo: 'G장조 · 실물 좌우 대칭 (G3–B5)',
           poly: false,
           notation: { acc: 'sharp', white: 'off' },
           strings: mkKalimbaSymFromAsc([55,57,59,60,62,64,66,67,69,71,72,74,76,78,79,81,83])
@@ -504,117 +487,104 @@
       ]
     },
     {
-      id: 'kalimba21', cat: 'idiophone', nameKo: '21음 칼림바', nameEn: '21-Key Kalimba',
+      id: 'kalimba21', cat: 'idiophone', nameEn: '21-Key Kalimba', nameKo: '21음 칼림바',
       tunings: [
         {
           id: 'kal21_f_sym',
           layout: 'kalimba_sym',
-          nameKo: 'F3 확장 · 실물 좌우 대칭 (F3–E6)',
-          nameEn: 'F3–E6 · Physical Layout (21-Key)',
+          nameEn: 'F3–E6 · Physical Layout (21-Key)', nameKo: 'F3 확장 · 실물 좌우 대칭 (F3–E6)',
           poly: false,
           strings: mkKalimbaSymFromAsc([53,55,57,59,60,62,64,65,67,69,71,72,74,76,77,79,81,83,84,86,88])
         },
         {
           id: 'kal21_f_seq',
-          nameKo: 'F3 확장 · 음계순 (F3–E6)',
-          nameEn: 'F3–E6 · Scale Order (21-Key)',
+          nameEn: 'F3–E6 · Scale Order (21-Key)', nameKo: 'F3 확장 · 음계순 (F3–E6)',
           poly: false,
           strings: mkKalimbaSeq([53,55,57,59,60,62,64,65,67,69,71,72,74,76,77,79,81,83,84,86,88])
         }
       ]
     },
     {
-      id: 'kalimba_mini', cat: 'idiophone', nameKo: '8·10음 미니 칼림바', nameEn: '8 & 10-Key Kalimba',
+      id: 'kalimba_mini', cat: 'idiophone', nameEn: '8 & 10-Key Kalimba', nameKo: '8·10음 미니 칼림바',
       tunings: [
         {
           id: 'kal10_c_sym',
           layout: 'kalimba_sym',
-          nameKo: '10음 C장조 · 실물 대칭 (C4–E5)',
-          nameEn: '10-Key C Maj · Physical (C4–E5)',
+          nameEn: '10-Key C Maj · Physical (C4–E5)', nameKo: '10음 C장조 · 실물 대칭 (C4–E5)',
           poly: false,
           strings: mkKalimbaSymFromAsc([60,62,64,65,67,69,71,72,74,76])
         },
         {
           id: 'kal10_c_seq',
-          nameKo: '10음 C장조 · 음계순 (C4–E5)',
-          nameEn: '10-Key C Maj · Scale (C4–E5)',
+          nameEn: '10-Key C Maj · Scale (C4–E5)', nameKo: '10음 C장조 · 음계순 (C4–E5)',
           poly: false,
           strings: mkKalimbaSeq([60,62,64,65,67,69,71,72,74,76])
         },
         {
           id: 'kal8_c_sym',
           layout: 'kalimba_sym',
-          nameKo: '8음 C장조 · 실물 대칭 (C4–C5)',
-          nameEn: '8-Key C Maj · Physical (C4–C5)',
+          nameEn: '8-Key C Maj · Physical (C4–C5)', nameKo: '8음 C장조 · 실물 대칭 (C4–C5)',
           poly: false,
           strings: mkKalimbaSymFromAsc([60,62,64,65,67,69,71,72])
         },
         {
           id: 'kal8_c_seq',
-          nameKo: '8음 C장조 · 음계순 (C4–C5)',
-          nameEn: '8-Key C Maj · Scale (C4–C5)',
+          nameEn: '8-Key C Maj · Scale (C4–C5)', nameKo: '8음 C장조 · 음계순 (C4–C5)',
           poly: false,
           strings: mkKalimbaSeq([60,62,64,65,67,69,71,72])
         }
       ]
     },
     {
-      id: 'tongue_drum', cat: 'idiophone', nameKo: '스틸 텅드럼 (8·11·15음)', nameEn: 'Steel Tongue Drum',
+      id: 'tongue_drum', cat: 'idiophone', nameEn: 'Steel Tongue Drum', nameKo: '스틸 텅드럼 (8·11·15음)',
       tunings: [
         {
           id: 'tdrum_8c',
-          nameKo: '8음 C장조 1옥타브 (C4–C5)',
-          nameEn: '8-Note C Major (C4–C5)',
+          nameEn: '8-Note C Major (C4–C5)', nameKo: '8음 C장조 1옥타브 (C4–C5)',
           poly: false,
           strings: mkKalimbaSeq([60,62,64,65,67,69,71,72])
         },
         {
           id: 'tdrum_11c',
-          nameKo: '11음 C장조 표준 (G3–C5)',
-          nameEn: '11-Note C Major (G3–C5)',
+          nameEn: '11-Note C Major (G3–C5)', nameKo: '11음 C장조 표준 (G3–C5)',
           poly: false,
           strings: mkKalimbaSeq([55,57,59,60,62,64,65,67,69,71,72])
         },
         {
           id: 'tdrum_11d',
-          nameKo: '11음 D장조 표준 (A3–D5)',
-          nameEn: '11-Note D Major (A3–D5)',
+          nameEn: '11-Note D Major (A3–D5)', nameKo: '11음 D장조 표준 (A3–D5)',
           poly: false,
           notation: { acc: 'sharp', white: 'off' },
           strings: mkKalimbaSeq([57,59,61,62,64,66,67,69,71,73,74])
         },
         {
           id: 'tdrum_15c',
-          nameKo: '15음 C장조 2옥타브 (C4–C6)',
-          nameEn: '15-Note C Major 2-Oct (C4–C6)',
+          nameEn: '15-Note C Major 2-Oct (C4–C6)', nameKo: '15음 C장조 2옥타브 (C4–C6)',
           poly: false,
           strings: mkKalimbaSeq([60,62,64,65,67,69,71,72,74,76,77,79,81,83,84])
         }
       ]
     },
     {
-      id: 'handpan', cat: 'idiophone', nameKo: '핸드팬 (D Kurd · Amara)', nameEn: 'Handpan (9 & 10-Note)',
+      id: 'handpan', cat: 'idiophone', nameEn: 'Handpan (9 & 10-Note)', nameKo: '핸드팬 (D Kurd · Amara)',
       tunings: [
         {
           id: 'hpan_dkurd9',
-          nameKo: 'D Kurd 9음 (D3 · A3–A4)',
-          nameEn: 'D Kurd 9 (D3 · A3–A4)',
+          nameEn: 'D Kurd 9 (D3 · A3–A4)', nameKo: 'D Kurd 9음 (D3 · A3–A4)',
           poly: false,
           notation: { acc: 'flat', white: 'off' },
           strings: mkKalimbaSeq([50, 57, 58, 60, 62, 64, 65, 67, 69])
         },
         {
           id: 'hpan_dkurd10',
-          nameKo: 'D Kurd 10음 (D3 · A3–C5)',
-          nameEn: 'D Kurd 10 (D3 · A3–C5)',
+          nameEn: 'D Kurd 10 (D3 · A3–C5)', nameKo: 'D Kurd 10음 (D3 · A3–C5)',
           poly: false,
           notation: { acc: 'flat', white: 'off' },
           strings: mkKalimbaSeq([50, 57, 58, 60, 62, 64, 65, 67, 69, 72])
         },
         {
           id: 'hpan_amara9',
-          nameKo: 'D Amara / Celtic 9음 (D3 · A3–C5)',
-          nameEn: 'D Amara / Celtic 9 (D3 · A3–C5)',
+          nameEn: 'D Amara / Celtic 9 (D3 · A3–C5)', nameKo: 'D Amara / Celtic 9음 (D3 · A3–C5)',
           poly: false,
           strings: mkKalimbaSeq([50, 57, 60, 62, 64, 65, 67, 69, 72])
         }

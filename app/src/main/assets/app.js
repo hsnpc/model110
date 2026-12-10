@@ -54,8 +54,8 @@
       optOrderNum: '#1 Str 1st',
       lblCentPrec: 'Display Precision',
       lblCFMarkers: 'C·F String Marks',
-      lblLowHzWarn: 'Low-Hz Piezo Tip',
-      lblLowHzBadge: '⚠ Sub-55Hz · Piezo/Pickup Recommended',
+      lblLowHzWarn: 'Low-Hz Line Tip',
+      lblLowHzBadge: '⚠ Sub-55Hz · Line / Pickup Recommended',
       lblStrobeBands: 'Strobe Bands',
       optBands4: '4-Band (1f–4f)',
       optBands3Oct: '3-Oct (1f·2f·4f)',
@@ -79,13 +79,15 @@
       mdlSmart: 'Smart',
       mdlClipOled: 'Clip OLED',
       mdlClipLcd: 'Clip LCD',
+      lblBasicNeedleSnap: 'Needle Snap',
+      lblGreenStrShort: 'Tuned String Green',
       lblBasicOctaveShort: 'String Oct (E₂)',
       lblBasicStrNumShort: 'String Number',
       msgSelectStrFirst: 'Select a string first to adjust pitch',
-      lblClickShort: 'Preview Sound',
+      lblClickShort: 'Control Click',
       lblTestBarShort: 'Simulator Bar',
-      lblVolTagBasic: 'Sound',
-      lblVolTagPro: 'Volume',
+      lblVolTagBasic: 'Click',
+      lblVolTagPro: 'Sound',
       lblChrBarShort: '12-Note Bar',
       chrBarAutoShort: 'On Lock',
       lblScreenShort: 'Screen',
@@ -98,15 +100,10 @@
       lblAdvA4Fine: 'Fine (.0 ~ .9 Decimal)',
       lblAdvInputProf: 'Input Profile',
       optInputMic: 'Mic (MIC)',
-      optInputPickup: 'Piezo · Pickup',
-      lblBasicResponse: 'Meter Response',
-      lblAdvResponse: 'Strobe Response',
-      optRespFast: 'Fast',
-      optRespStd: 'Standard',
-      optRespStable: 'Stable',
+      optInputPickup: 'Line · Pickup (LINE)',
       lblAudioInputRoute: 'Audio Input',
       optRouteBuiltin: 'Built-in Mic',
-      optRouteExternal: 'External (USB)',
+      optRouteExternal: 'External (Line)',
       lblNoiseSupp: 'Noise Filter',
       optNoiseStd: 'Standard',
       optNoiseStrong: 'Strong',
@@ -139,12 +136,12 @@
       lblStrobeMode: 'Strobe Mode',
       lblStrobeLcdDisabled: 'Strobe (No LCD)',
       lblBasicOctave: 'Show Octave Subscript on Strings (e.g. E₂)',
-      lblClickSound: 'Control & String Preview Sound',
+      lblClickSound: 'Play subtle click sound on button taps',
       lblShowTestBar: 'Show Test Sound / Simulator Bar',
-      lblVolumeBoost: 'Control & Preview Volume',
-      lblProVolume: 'Ref Tone & Sound Volume',
+      lblVolumeBoost: 'Control Click Volume',
+      lblProVolume: 'Guide Tone & Click Volume',
       lblChrBarMode: 'Chromatic 12-Note Bar',
-      chrBarAuto: 'On Lock/Tone',
+      chrBarAuto: 'On Lock / Guide',
       chrBarAlways: 'Always On',
       chrBarOff: 'Hidden',
       lblBackdrop: 'Backdrop Brightness',
@@ -160,8 +157,8 @@
       autoLocked: 'Locked',
       btnChrAddStr: 'Add Str',
       btnShow12Notes: '12 Notes',
-      droneOff: 'Ref Tone',
-      droneOn: 'Stop Tone',
+      droneOff: 'Guide Tone',
+      droneOn: 'Stop Guide',
       dlgPresetTitle: 'Instrument Preset',
       catChromatic: 'Chromatic',
       catGuitar: 'Guitar',
@@ -177,9 +174,12 @@
       msgConfirmResetCustoms: 'Reset custom presets back to the 2 default starters?',
       btnConfirmResetExec: 'Reset Now',
       btnSaveCustom: 'Save',
+      changelog002_1: 'Improved low-frequency tracking accuracy and ambient noise suppression',
+      changelog002_2: 'Optimized performance and UI responsiveness',
+      changelog002_3: 'Improved settings options and UI',
       changelog001_1: 'Initial working build',
       changelog001_2: 'Optical strobe and polyphonic (POLY) tuning',
-      changelog001_3: 'Built-in mic and USB / piezo external input',
+      changelog001_3: 'Built-in mic and external USB / line input',
       simBtnSim: 'Simulator',
       simBtnMic: 'Live Mic',
       simBtnPluck: 'Pluck Note',
@@ -273,7 +273,7 @@
       lblTuningForInst: 'Tuning ({inst})',
       dlgTitleSaveFreeCustom: 'Save Free Custom as Preset',
       dlgTitleCustomBuilder: 'Custom Preset Builder',
-      helpBodyHtml: '<div style="display:grid; gap:9px; font-size:12.5px; line-height:1.52;"><div><strong>Mode Switch (Basic / Pro):</strong> Toggle between the simple needle/clip tuner (<strong>Basic</strong>) and the multi-instrument 4-harmonic strobe pedal (<strong>Pro</strong>).</div><div><strong>Single &amp; Multi-String (MONO / POLY):</strong> <strong>MONO</strong> auto-detects each string with full precision; on supported presets, tap <strong>POLY</strong> to scan all strings at once and tap any lane to return to <strong>MONO</strong>.</div><div><strong>Reading the Display:</strong> Flat (<strong>♭</strong>) indicates left and sharp (<strong>♯</strong>) indicates right; pitch aligns with the target as the needle centers or the strobe pattern comes to rest.</div><div><strong>String Lock &amp; Pitch Shift:</strong> Tap a tuning peg (Basic) or string/note button (Pro) to lock onto a note (tap again for auto-detect), then use <strong>▼♭ │ ♯▲</strong> or <strong>Pitch…</strong> for semitone shifts.</div><div><strong>String Stepper &amp; Ref Tone (Pro):</strong> Adjust string count with <strong>&minus; / +</strong> (tap <strong>‹ NS ›</strong> to flip end direction), and set or play reference pitch with <code>440</code>·<code>442</code> and <strong>Ref Tone</strong>.</div></div>',
+      helpBodyHtml: '<div style="display:grid; gap:9px; font-size:12.5px; line-height:1.52;"><div><strong>Mode Switch (Basic / Pro):</strong> Toggle between the simple needle/clip tuner (<strong>Basic</strong>) and the multi-instrument 4-harmonic strobe pedal (<strong>Pro</strong>).</div><div><strong>Single &amp; Multi-String (MONO / POLY):</strong> <strong>MONO</strong> auto-detects each string with full precision; on supported presets, tap <strong>POLY</strong> to scan all strings at once and tap any lane to return to <strong>MONO</strong>.</div><div><strong>Reading the Display:</strong> Flat (<strong>♭</strong>) indicates left and sharp (<strong>♯</strong>) indicates right; pitch aligns with the target as the needle centers or the strobe pattern comes to rest.</div><div><strong>String Lock &amp; Pitch Shift:</strong> Tap a tuning peg (Basic) or string/note button (Pro) to lock onto a note (tap again for auto-detect), then use <strong>▼♭ │ ♯▲</strong> or <strong>Pitch…</strong> for semitone shifts.</div><div><strong>String Stepper &amp; Guide Tone (Pro):</strong> Adjust string count with <strong>&minus; / +</strong> (tap <strong>‹ NS ›</strong> to flip end direction), set reference pitch with <code>440</code>·<code>442</code>, play <strong>Guide Tone</strong>, or tap <strong>MIC / LINE</strong> on screen to mute input.</div></div>',
       aboutAppFullTitle: 'Instrument Tuner 110',
       aboutHistoryTitle: 'Version History',
       aboutPrivacyTitle: 'Privacy Policy',
@@ -282,18 +282,26 @@
       aboutPrivacyBody: 'This app never collects, stores, or transmits any personal data or microphone audio, and contains zero ads or analytics SDKs.',
       ariaBackToAbout: 'Back to app information',
       lblUsbAudioDevice: 'USB Audio Device',
-      extDlgTitlePro: 'External Audio Input Detected',
-      extDlgLeadPro: 'A USB audio device is connected ({device}). Did you connect an instrument pickup or interface?',
-      extBtnProExternal: 'Tune with External Input (Pickup · ADC)',
-      extBtnProBuiltin: 'Keep Built-in Mic (Earphones · Headphones)',
-      extDlgTitleBasic: 'What device did you connect?',
-      extCard1Title: 'Instrument Pickup · Audio Interface',
-      extCard1Sub: 'Tunes using the external signal (blocks room noise)',
-      extCard2Title: 'Earphones · Headphones',
-      extCard2Sub: 'Tunes with phone built-in mic (audio output only)',
-      extRememberDevice: 'Remember my choice for this device ({device})',
-      extRememberStatic: 'Remember my choice for this device',
-      extFootNote: 'You can change this anytime in Settings (⚙️) > Audio Input.',
+      extDlgTitleUnified: 'USB Audio Device Connected',
+      extDlgLeadUnified: 'Choose which audio input to use for tuning.',
+      extCardExternalTitle: 'Tune with Connected Device',
+      extCardExternalSub: 'Pickup, audio interface, or external USB mic input',
+      extCardBuiltinTitle: 'Keep Built-in Microphone',
+      extCardBuiltinSub: 'Tune via phone mic (for DACs, speakers, headphones, etc.)',
+      extRememberDevice: 'Don\'t ask again for this device ({device})',
+      extRememberStatic: 'Don\'t ask again for this device',
+      extFootNote: 'You can switch anytime in Settings > Audio Input.',
+      dlgConfirmResetBasicTitle: 'Reset Basic Settings?',
+      dlgConfirmResetBasicMsg: 'Restore all Basic mode display and audio settings back to their defaults?',
+      dlgConfirmResetProTitle: 'Reset Pro Settings?',
+      dlgConfirmResetProMsg: 'Restore Pro settings back to their defaults? Your selected instrument and custom presets will be kept.',
+      dlgConfirmDelCustomTitle: 'Delete Custom Preset?',
+      dlgConfirmDelCustomMsg: 'Delete \'{name}\'? This action cannot be undone.',
+      dlgConfirmResetCustomsTitle: 'Reset Custom Presets?',
+      dlgConfirmResetCustomsMsg: 'Restore the custom preset list back to the 2 default starter presets?',
+      btnConfirmResetAction: 'Reset',
+      btnConfirmDeleteAction: 'Delete',
+      toastDeletedCustom: 'Deleted \'{name}\'.',
       toastLiveMicOn: 'Live audio input enabled.',
       toastLiveMicNativeOnly: 'Live audio input runs via the Android C++ engine.',
       toastSwitchedExternal: 'Switched to external audio input.',
@@ -317,7 +325,7 @@
       toastDirRight: 'Switched to Right-end › ({role})',
       toastExitedFreeCustom: 'Exited Free Custom → Chromatic mode',
       toastClampedToLimit: 'Set to range limit {note} ({hz} Hz).',
-      toastLowHzPiezoTip: 'Sub-55Hz strings track best via clip piezo or line pickup.',
+      toastLowHzLineTip: 'Sub-55Hz strings track best via external line or pickup input.',
       toastBasicReset: 'Basic settings reset.',
       toastProReset: 'Pro settings reset (Instrument & custom presets preserved).',
       toastCustomsReset: 'Custom presets reset to the 2 default starters.',
@@ -326,37 +334,42 @@
       toastSavedAppliedCustom: 'Saved & applied \'{name}\'',
       toastSavedCustom: 'Saved \'{name}\'',
       tipStrobeBands: 'Display all 4 harmonics (1f–4f) or pure octaves (1f·2f·4f without 3f)',
-      tipLowHzWarn: 'Show piezo/pickup recommendation when tuning sub-55Hz strings via mic',
+      tipLowHzWarn: 'Show line/pickup recommendation when tuning sub-55Hz strings via mic',
       tipBasicLockTol: 'In-tune green lock tolerance in Basic mode',
-      tipCentPrec: 'Cent readout decimal precision on Pro display',
+      tipBasicNeedleSnap: 'Smoothly pull the needle to 0 over ~100 ms when in tune',
+      tipBasicGreenStr: 'Highlight tuned strings in green on the headstock',
+      tipProGreenStr: 'Highlight tuned string buttons in green (OFF by default)',
+      tipCentPrec: 'Cent readout precision on Pro display (0.01¢ unlocks on LINE input)',
+      tipCentPrecMicLocked: '0.01¢ precision unlocks when using LINE / external input',
+      tipHudMuteToggle: 'Tap MIC / LINE status to toggle input mute',
+      tipNoiseSuppLineOff: 'Noise Filter is bypassed automatically on LINE / external input',
       tipAddDir: 'End where strings are added or removed with [−/+]',
       tipResetStrAndTuning: 'Reset string count & tuning',
       tipProAdvActive: 'Non-default advanced settings are active',
       tipBasicAdvActive: 'Non-default advanced settings are active',
-      tipDeckVol: 'Ref tone & control sound volume',
-      tipProVol: 'Ref tone & sound effect volume',
+      tipDeckVol: 'Guide tone & control click volume',
+      tipProVol: 'Guide tone & control click volume',
       tipBasicResetAll: 'Reset all strings to default pitch',
       tipSemiDown: 'Semitone down (-1 semitone)',
       tipSemiUp: 'Semitone up (+1 semitone)',
       tipPedRuler: 'Tap a note or swipe left/right to adjust pitch',
-      tipAudioRoute: 'Choose built-in microphone or connected USB / pickup input',
+      tipAudioRoute: 'Choose built-in microphone or connected external line / USB input',
       tipOpenPitchEdit: 'Open pitch editor for single string or all strings',
       tipPedalMaxLen: 'Maximum outer pedal height in portrait layout',
-      tipRespMode: 'Display response & stabilization (remembered separately for Built-in Mic and External Pickup)',
       tipScrMaxLen: 'Maximum strobe screen height-to-width ratio (50%–Max, default 75%)',
       tipStrobeAngle: 'Strobe arc angle (0°–360° in 15° steps, default 75°)',
       tipAboutApp: 'App information',
       tipNoiseSupp: 'Choose Strong in loud fan, AC, or noisy room environments',
-      tipProLockRange: 'In-tune green highlight threshold (OFF or ±0.1¢ to ±2.0¢)',
-      tipBasicVol: 'Control & preview sound volume',
+      tipProLockRange: 'In-tune strobe green highlight threshold (OFF by default, or ±0.1¢ to ±2.0¢)',
+      tipBasicVol: 'Control click sound volume',
       tipShow12Bar: 'Show 12-note bar (tap a note to lock, tap again for auto-detect)',
       tipChrAddStr: 'Exit Chromatic and enter 1-Str Free Custom',
       tipLcdNoStrobe: 'Strobe mode is unavailable on the segment Clip-LCD model',
       tipOpenA4Cal: 'Tap to open A4 pitch calibration',
       tipSwitchToMono: 'Tap to switch to precision MONO mode',
       tipPickOctave: 'Tap to select reference octave (Oct 0–8)',
-      tipFootswitch: 'Tap to toggle input mute and reference tone mute',
-      tipOpenInputProf: 'Tap to open Input Profile (Mic / Piezo)',
+      tipFootswitch: 'Tap to toggle input mute and guide tone mute',
+      tipOpenInputProf: 'Tap to open Input Profile (MIC / LINE)',
       tipTapResume: 'Tap to resume tuning',
       tipFlipAddDir: 'Tap to flip string add/remove end (‹ Left / Right ›)',
       tipBasicStrNum: 'Show string number next to note name on display (default OFF)',
@@ -374,7 +387,7 @@
       ariaBasicNaming: 'Basic note naming',
       ariaBasicLockTol: 'Basic in-tune window',
       ariaProAdvTabs: 'Pro advanced settings tabs',
-      ariaProVol: 'Pro reference tone volume',
+      ariaProVol: 'Pro guide tone volume',
       ariaResetPro: 'Reset Pro settings',
       ariaSingleStrSemi: 'Single string semitone shift',
       ariaOpenAdv: 'Open advanced settings',
@@ -418,8 +431,8 @@
       optOrderNum: '1번줄부터',
       lblCentPrec: '표시 정밀도',
       lblCFMarkers: 'C·F 현 마커',
-      lblLowHzWarn: '초저음 피에조 안내',
-      lblLowHzBadge: '⚠ 55Hz 미만 저음 · 피에조/픽업 권장',
+      lblLowHzWarn: '초저음 외부입력 안내',
+      lblLowHzBadge: '⚠ 55Hz 미만 저음 · 외부 라인/픽업 권장',
       lblStrobeBands: '스트로브 배음',
       optBands4: '4단 (1f–4f)',
       optBands3Oct: '3단 (1f·2f·4f)',
@@ -443,15 +456,17 @@
       mdlSmart: '스마트',
       mdlClipOled: '클립 OLED',
       mdlClipLcd: '클립 LCD',
+      lblBasicNeedleSnap: '정조율 바늘 스냅',
+      lblGreenStrShort: '조율 완료 줄 녹색',
       lblBasicOctaveShort: '줄 옥타브 (E₂)',
       lblBasicStrNumShort: '줄 번호 표시',
       msgSelectStrFirst: '조절할 줄을 먼저 선택해 주세요',
-      lblClickShort: '조작 · 프리뷰 음',
+      lblClickShort: '조작음',
       lblTestBarShort: '테스트 사운드 바',
-      lblVolTagBasic: '효과음',
-      lblVolTagPro: '기준음',
+      lblVolTagBasic: '조작음',
+      lblVolTagPro: '가이드음',
       lblChrBarShort: '12음 바',
-      chrBarAutoShort: '고정·기준음',
+      chrBarAutoShort: '고정·가이드',
       lblScreenShort: '화면 테마',
       lblBodyShort: '바디 마감',
       advTabDsp: 'A4 · 감도',
@@ -462,15 +477,10 @@
       lblAdvA4Fine: '미동 (0.0 ~ 0.9 끝자리)',
       lblAdvInputProf: '입력 프로필',
       optInputMic: '마이크 (MIC)',
-      optInputPickup: '피에조 · 픽업',
-      lblBasicResponse: '표시 응답',
-      lblAdvResponse: '스트로브 응답',
-      optRespFast: '즉각',
-      optRespStd: '표준',
-      optRespStable: '안정',
+      optInputPickup: '라인 · 픽업 (LINE)',
       lblAudioInputRoute: '오디오 입력',
       optRouteBuiltin: '내장 마이크',
-      optRouteExternal: '외부 (USB·픽업)',
+      optRouteExternal: '외부 (라인·USB)',
       lblNoiseSupp: '주변 소음 억제',
       optNoiseStd: '표준',
       optNoiseStrong: '강함',
@@ -503,12 +513,12 @@
       lblStrobeMode: '스트로브 모드',
       lblStrobeLcdDisabled: '스트로브 (LCD 불가)',
       lblBasicOctave: '줄 음이름 옆 옥타브 숫자 표시 (예: E₂)',
-      lblClickSound: '조작음 및 줄 선택 프리뷰 음',
+      lblClickSound: '버튼 조작 시 짧은 클릭음을 재생합니다',
       lblShowTestBar: '테스트 사운드 · 시뮬레이터 바 표시',
-      lblVolumeBoost: '조작음 · 프리뷰 음량',
-      lblProVolume: '기준음 · 효과음 음량',
+      lblVolumeBoost: '조작음 음량',
+      lblProVolume: '가이드 음 · 조작음 음량',
       lblChrBarMode: '크로매틱 모드 하단 12음 바 표시',
-      chrBarAuto: '고정·기준음 시',
+      chrBarAuto: '고정 · 가이드 음 시',
       chrBarAlways: '항상 표시',
       chrBarOff: '숨김',
       lblBackdrop: '배경 밝기',
@@ -524,8 +534,8 @@
       autoLocked: '고정됨',
       btnChrAddStr: '현 추가',
       btnShow12Notes: '12음 표시',
-      droneOff: '기준음',
-      droneOn: '기준음 정지',
+      droneOff: '가이드 음',
+      droneOn: '가이드 정지',
       dlgPresetTitle: '악기 프리셋',
       catChromatic: '크로매틱',
       catGuitar: '기타·확장',
@@ -541,9 +551,12 @@
       msgConfirmResetCustoms: '커스텀 목록을 초기 상태(기본 2종)로 되돌릴까요?',
       btnConfirmResetExec: '초기화 실행',
       btnSaveCustom: '저장',
+      changelog002_1: '저음 추적 정확도 및 주변 소음 억제 개선',
+      changelog002_2: '성능 및 화면 반응성 최적화',
+      changelog002_3: '옵션 및 UI 개선',
       changelog001_1: '최초 동작 빌드',
       changelog001_2: '광학 스트로브 및 다중 현(POLY) 튜닝',
-      changelog001_3: '내장 마이크 및 USB·피에조 외부 입력 지원',
+      changelog001_3: '내장 마이크 및 외부 USB·라인 입력 지원',
       simBtnSim: '시뮬레이터',
       simBtnMic: '실제 마이크',
       simBtnPluck: '단음 튕기기',
@@ -637,7 +650,7 @@
       lblTuningForInst: '세부 튜닝 ({inst})',
       dlgTitleSaveFreeCustom: '자유 커스텀을 프리셋으로 저장',
       dlgTitleCustomBuilder: '커스텀 프리셋 빌더',
-      helpBodyHtml: '<div style="display:grid; gap:9px; font-size:12.5px; line-height:1.52;"><div><strong>모드 전환 (Basic / Pro):</strong> 상단 스위치로 간편한 바늘·클립형 튜너(<strong>Basic</strong>)와 다악기·4단 배음 스트로브 페달(<strong>Pro</strong>)을 전환합니다.</div><div><strong>단현 · 멀티현 모드 (MONO / POLY):</strong> 기본 <strong>MONO</strong>는 모든 현을 자동으로 정밀 추적하며, 다현 지원 프리셋에서는 <strong>POLY</strong>로 전체 현 상태를 스캔한 뒤 레인을 탭해 <strong>MONO</strong>로 바로 확대할 수 있습니다.</div><div><strong>바늘 · 스트로브 보기:</strong> 음이 낮으면(<strong>♭</strong>) 왼쪽, 높으면(<strong>♯</strong>) 오른쪽으로 표시·이동하며, 바늘이 중앙에 오거나 스트로브 패턴의 흐름이 멈출수록 기준 음정에 일치합니다.</div><div><strong>줄 · 음 고정 및 반음 조절:</strong> 헤드스톡 줄감개(Basic)나 현·음 버튼(Pro)을 탭하면 해당 음에 고정되며(재탭 시 자동 감지), <strong>▼♭ │ ♯▲</strong> 또는 <strong>음 편집…</strong>으로 반음·전체 음정을 조절합니다.</div><div><strong>현 증감 &amp; 기준음 (Pro):</strong> <strong>&minus; / +</strong>로 현 수를 가감하고 가운데 <strong>‹ N현 ›</strong>을 탭해 증감 방향을 바꿀 수 있으며, <code>440</code>·<code>442</code> 및 <strong>기준음</strong> 버튼으로 기준 피치를 설정·재생합니다.</div></div>',
+      helpBodyHtml: '<div style="display:grid; gap:9px; font-size:12.5px; line-height:1.52;"><div><strong>모드 전환 (Basic / Pro):</strong> 상단 스위치로 간편한 바늘·클립형 튜너(<strong>Basic</strong>)와 다악기·4단 배음 스트로브 페달(<strong>Pro</strong>)을 전환합니다.</div><div><strong>단현 · 멀티현 모드 (MONO / POLY):</strong> 기본 <strong>MONO</strong>는 모든 현을 자동으로 정밀 추적하며, 다현 지원 프리셋에서는 <strong>POLY</strong>로 전체 현 상태를 스캔한 뒤 레인을 탭해 <strong>MONO</strong>로 바로 확대할 수 있습니다.</div><div><strong>바늘 · 스트로브 보기:</strong> 음이 낮으면(<strong>♭</strong>) 왼쪽, 높으면(<strong>♯</strong>) 오른쪽으로 표시·이동하며, 바늘이 중앙에 오거나 스트로브 패턴의 흐름이 멈출수록 기준 음정에 일치합니다.</div><div><strong>줄 · 음 고정 및 반음 조절:</strong> 헤드스톡 줄감개(Basic)나 현·음 버튼(Pro)을 탭하면 해당 음에 고정되며(재탭 시 자동 감지), <strong>▼♭ │ ♯▲</strong> 또는 <strong>음 편집…</strong>으로 반음·전체 음정을 조절합니다.</div><div><strong>현 증감 &amp; 가이드 음 (Pro):</strong> <strong>&minus; / +</strong>로 현 수를 가감하고 가운데 <strong>‹ N현 ›</strong>을 탭해 증감 방향을 바꿀 수 있으며, <code>440</code>·<code>442</code>로 기준 피치를 맞추고 <strong>가이드 음</strong>을 재생하거나 화면 좌상단 <strong>MIC / LINE</strong>을 탭해 입력을 뮤트할 수 있습니다.</div></div>',
       aboutAppFullTitle: '악기 튜너 110',
       aboutHistoryTitle: '버전별 변경사항',
       aboutPrivacyTitle: '개인정보처리방침',
@@ -646,21 +659,29 @@
       aboutPrivacyBody: '본 앱은 어떠한 개인정보나 마이크 오디오도 수집·저장·전송하지 않으며 광고 및 분석 SDK를 포함하지 않습니다.',
       ariaBackToAbout: '앱 정보로 돌아가기',
       lblUsbAudioDevice: 'USB 오디오 장치',
-      extDlgTitlePro: '외부 오디오 입력 감지',
-      extDlgLeadPro: '연결된 USB 오디오 장치가 있습니다({device}). 악기 픽업이나 인터페이스를 연결하셨나요?',
-      extBtnProExternal: '외부 입력으로 조율 (픽업 · ADC)',
-      extBtnProBuiltin: '내장 마이크 유지 (이어폰 · 헤드폰)',
-      extDlgTitleBasic: '어떤 장치를 연결하셨나요?',
-      extCard1Title: '악기 픽업 · 오디오 인터페이스',
-      extCard1Sub: '외부 입력 신호로 조율합니다 (주변 소음 차단)',
-      extCard2Title: '일반 이어폰 · 헤드폰',
-      extCard2Sub: '본체 내장 마이크로 조율합니다 (소리만 이어폰 출력)',
-      extRememberDevice: '이 장치({device})는 다음에도 묻지 않고 자동 적용',
-      extRememberStatic: '이 장치는 다음에도 묻지 않고 자동 적용',
-      extFootNote: '설정(⚙️) > 오디오 입력에서 언제든 변경할 수 있습니다.',
+      extDlgTitleUnified: 'USB 오디오 장치 연결됨',
+      extDlgLeadUnified: '조율에 사용할 오디오 입력을 선택해 주세요.',
+      extCardExternalTitle: '연결한 외부 장치로 조율',
+      extCardExternalSub: '픽업 · 오디오 인터페이스 · 외부 USB 마이크 입력 사용',
+      extCardBuiltinTitle: '스마트폰 내장 마이크 유지',
+      extCardBuiltinSub: '조율은 본체 마이크로 계속 (DAC · 스피커 · 이어폰 등 출력 장치)',
+      extRememberDevice: '이 장치({device})에서는 다음부터 묻지 않기',
+      extRememberStatic: '이 장치에서는 다음부터 묻지 않기',
+      extFootNote: '설정 > 오디오 입력에서 언제든 변경할 수 있습니다.',
+      dlgConfirmResetBasicTitle: 'Basic 설정 초기화',
+      dlgConfirmResetBasicMsg: 'Basic 모드의 화면 및 소리 설정을 모두 초기 기본값으로 되돌릴까요?',
+      dlgConfirmResetProTitle: 'Pro 설정 초기화',
+      dlgConfirmResetProMsg: 'Pro 모드의 설정을 초기 기본값으로 되돌릴까요? 현재 선택한 악기와 커스텀 프리셋은 그대로 유지됩니다.',
+      dlgConfirmDelCustomTitle: '커스텀 프리셋 삭제',
+      dlgConfirmDelCustomMsg: '\'{name}\' 프리셋을 삭제할까요? 삭제한 항목은 되돌릴 수 없습니다.',
+      dlgConfirmResetCustomsTitle: '커스텀 목록 초기화',
+      dlgConfirmResetCustomsMsg: '저장된 커스텀 프리셋 목록을 초기 기본 2종 상태로 되돌릴까요?',
+      btnConfirmResetAction: '초기화',
+      btnConfirmDeleteAction: '삭제',
+      toastDeletedCustom: '\'{name}\' 프리셋이 삭제되었습니다.',
       toastLiveMicOn: '실시간 마이크 입력이 켜졌습니다.',
       toastLiveMicNativeOnly: '실시간 입력은 안드로이드 네이티브(C++ 엔진) 앱에서 동작합니다.',
-      toastSwitchedExternal: '외부 입력(USB·픽업)으로 전환되었습니다.',
+      toastSwitchedExternal: '외부 입력(라인·USB)으로 전환되었습니다.',
       toastUsingBuiltin: '본체 내장 마이크로 조율합니다.',
       toastExtDisconnected: '외부 장치가 해제되어 내장 마이크로 전환되었습니다.',
       toastExtRemembered: '저장된 외부 입력({device})으로 연결됨',
@@ -681,7 +702,7 @@
       toastDirRight: '우측 끝 › 증감으로 전환 ({role})',
       toastExitedFreeCustom: '자유 커스텀 종료 → 크로매틱 모드로 전환',
       toastClampedToLimit: '지원 음역 끝인 {note} ({hz} Hz)로 맞췄습니다.',
-      toastLowHzPiezoTip: '55Hz 미만 초저음 현은 피에조·픽업 연결 시 훨씬 정확하게 수음됩니다.',
+      toastLowHzLineTip: '55Hz 미만 초저음 현은 외부 라인·픽업 연결 시 훨씬 정확하게 수음됩니다.',
       toastBasicReset: 'Basic 설정이 초기화되었습니다.',
       toastProReset: 'Pro 설정이 초기화되었습니다 (악기·커스텀 프리셋은 유지됨).',
       toastCustomsReset: '커스텀 목록이 기본 2종 상태로 초기화되었습니다.',
@@ -690,37 +711,42 @@
       toastSavedAppliedCustom: '\'{name}\' 커스텀 프리셋으로 저장 및 적용됨',
       toastSavedCustom: '\'{name}\' 저장됨 (상단 완료 시 적용)',
       tipStrobeBands: '4단 전체 배음(1f–4f) 또는 5도 배음(3f)을 제외한 순수 옥타브 3단(1f·2f·4f) 표시',
-      tipLowHzWarn: '55Hz 미만 초저음 현을 마이크로 수음할 때 피에조·픽업 권장 안내 표시',
+      tipLowHzWarn: '55Hz 미만 초저음 현을 마이크로 수음할 때 외부 라인·픽업 권장 안내 표시',
       tipBasicLockTol: 'Basic 모드의 정조율(초록불) 허용 오차 기준',
-      tipCentPrec: 'Pro 메인 화면의 센트(¢) 소수점 표시 정밀도',
+      tipBasicNeedleSnap: '정조율 범위에 들어오면 바늘이 약 100ms 동안 0으로 부드럽게 흡착됩니다',
+      tipBasicGreenStr: '조율이 완료된 줄을 헤드스톡에서 녹색으로 표시합니다',
+      tipProGreenStr: '조율이 완료된 현 버튼을 녹색으로 표시합니다 (기본 꺼짐)',
+      tipCentPrec: 'Pro 메인 화면의 센트(¢) 표시 정밀도 (0.01¢는 LINE 외부 입력 시 활성화)',
+      tipCentPrecMicLocked: '0.01¢ 정밀도는 외부 라인 · 픽업(LINE) 입력 연결 시 활성화됩니다',
+      tipHudMuteToggle: '화면의 MIC / LINE 배지를 탭하여 입력 뮤트를 전환합니다',
+      tipNoiseSuppLineOff: '외부 라인 · 픽업(LINE) 입력 사용 중에는 주변 소음 억제가 자동 바이패스됩니다',
       tipAddDir: '[−/+] 현 증감 버튼을 누를 때 줄이 붙고 빠지는 방향',
       tipResetStrAndTuning: '기본 현 수 및 음정으로 원복',
       tipProAdvActive: '기본값과 다른 고급 보정이 적용 중입니다',
       tipBasicAdvActive: '기본값과 다른 고급 설정이 적용 중입니다',
-      tipDeckVol: '기준음 · 조작음 음량',
-      tipProVol: '기준음 · 효과음 음량',
+      tipDeckVol: '가이드 음 · 조작음 음량',
+      tipProVol: '가이드 음 · 조작음 음량',
       tipBasicResetAll: '모든 줄 기본 음정 원복',
       tipSemiDown: '반음 내림 (-1 반음)',
       tipSemiUp: '반음 올림 (+1 반음)',
       tipPedRuler: '보이는 음을 탭하거나 좌우로 밀어서 조절',
-      tipAudioRoute: '본체 내장 마이크 또는 연결된 외부 USB·픽업 입력 선택',
+      tipAudioRoute: '본체 내장 마이크 또는 연결된 외부 라인·USB 입력 선택',
       tipOpenPitchEdit: '선택 줄 및 전체 현 반음(♯/♭) 세부 편집 창 열기',
       tipPedalMaxLen: '세로 화면에서 페달 외곽 최대 길이 상한 (남는 길이는 하단 조작부에 배분)',
-      tipRespMode: '스트로브 및 센트 표시 반응 속도 (내장 마이크와 외부 픽업별로 각각 기억됩니다)',
       tipScrMaxLen: '스트로브 창의 가로 대비 세로 최대 비율 (50%~최대 · 기본 75%)',
       tipStrobeAngle: '스트로브 표시 각도 (0°~360°, 15° 단위 · 기본 75°)',
       tipAboutApp: '앱 정보',
       tipNoiseSupp: '에어컨·선풍기·제습기 등 심한 주변 소음 환경에서는 강함을 선택하세요',
       tipProLockRange: '정조율 녹색 강조 표시 범위 (꺼짐 · ±0.1¢ ~ ±2.0¢)',
-      tipBasicVol: '조작음 · 프리뷰 음량',
+      tipBasicVol: '조작음 음량',
       tipShow12Bar: '크로매틱 12음 선택 바 표시 (음 탭 시 고정·재탭 시 해제)',
       tipChrAddStr: '크로매틱 해제 및 자유 커스텀 1현 진입',
       tipLcdNoStrobe: '클립 LCD 모델에서는 세그먼트 화면 특성상 스트로브 모드가 비활성화됩니다',
       tipOpenA4Cal: '탭하여 A4 정밀 보정 열기',
       tipSwitchToMono: '탭하여 MONO 정밀 모드로 전환',
       tipPickOctave: '탭하여 기준 옥타브(Oct 0~8) 바로 선택',
-      tipFootswitch: '탭하여 입력 일시정지(MUTE) · 기준음 음소거 전환',
-      tipOpenInputProf: '탭하여 입력 프로필(마이크/피에조) 열기',
+      tipFootswitch: '탭하여 입력 일시정지(MUTE) · 가이드 음 음소거 전환',
+      tipOpenInputProf: '탭하여 입력 프로필(MIC / LINE) 열기',
       tipTapResume: '탭하여 튜닝 재개',
       tipFlipAddDir: '탭하여 현 증감 방향(‹ 좌측 / 우측 ›) 전환',
       tipBasicStrNum: '튜너 화면의 음이름 왼쪽에 줄 번호 표시 (기본 꺼짐)',
@@ -738,7 +764,7 @@
       ariaBasicNaming: 'Basic 음명 표기',
       ariaBasicLockTol: 'Basic 정조율 판정',
       ariaProAdvTabs: 'Pro 고급 설정 분류',
-      ariaProVol: 'Pro 기준음 음량',
+      ariaProVol: 'Pro 가이드 음 음량',
       ariaResetPro: 'Pro 설정 초기화',
       ariaSingleStrSemi: '개별 줄 반음 조절',
       ariaOpenAdv: '고급 설정 열기',
@@ -838,6 +864,10 @@
     basicNaming: 'english', // 'english' (C D E) | 'solfege' (Do Re Mi; Sol everywhere, So on Clip-LCD)
     basicAccMode: 'auto',   // 'auto' | 'sharp' | 'flat' — Basic accidental priority (no white-key enharmonics)
     basicLockPrecision: 'normal', // 'normal' (±3.0¢) | 'strict' (±1.5¢)
+    basicNeedleSnap: true,  // ~100ms magnetic pull to 0¢ + thicker stroke when in tune (Default ON)
+    basicGreenString: true, // Highlight tuned strings in green in Basic mode (Default ON)
+    basicNeedleCent: 0,
+    basicSnapWeight: 0,
     basicStrobe: false,
     basicShowOctave: false, // Optional octave subscript on string pills in Basic
     basicShowStrNum: false, // Optional string number next to tuner note in Basic (Default OFF)
@@ -894,7 +924,6 @@
     externalInputKey: '',
     rememberedExtDevices: {},     // { [deviceKey]: 'builtin' | 'external' }
     noiseGateDb: -66,
-    responseByRoute: { builtin: 'standard', external: 'standard' },
     basicLockLatched: false,
     proLockLatched: false,
     polyLockLatched: [false, false, false, false, false, false, false, false],
@@ -907,9 +936,14 @@
     selectedStrIdx: 0,
     inputSource: 'sim',
     droneOn: false,
+    guideToneHz: 440.00,
     nativeEngineRunning: false,
     nativeSignalActive: false,
     nativeLastTrackTs: 0,
+    nativeHasConfirmedNote: false,
+    nativePendingTargetHz: 0,
+    nativePendingHits: 0,
+    nativePendingSeq: -1,
     nativeClarity: 0,
     strobeLiveAlpha: 1,
     nativeHarmonics: [null, null, null, null],
@@ -929,17 +963,22 @@
     // M1-A + S1 + P1 + P6 Integrated State
     pedScope: 'single',       // 'single' | 'all' (P1 All-String Up/Down scope!)
     maxStrobeDeg: 75,         // 0..360 in 15° steps (Default 75°)
-    proLockRangeIdx: 4,       // PRO_LOCK_STEPS[4] = ±1.0¢ (0 = OFF, 6 = ±2.0¢ max)
+    proLockRangeIdx: 0,       // Default OFF (0 = OFF, 1..6 = ±0.1¢..±2.0¢)
+    proGreenString: false,    // Highlight tuned string buttons in green in Pro mode (Default OFF)
+    proStringLockLatched: false,
+    tunedStringsByPreset: {}, // { [presetKey]: { [strIdx]: true } }
+    inTuneHoldSec: 0,
+    inTuneHoldIdx: -1,
     proPedalMaxH: 780,        // 620..920 (920 = Fit to screen)
     proScreenRatio: 0.75,     // 0.50..1.45 (Default 0.75 = 75%, 1.45 = Max)
     proAuxScaleMode: 'off',   // 'off' | 'linear' | 'zoom' (U-3 Top S-5 Auxiliary Cent Scale)
     showStompBay: true,       // P-6 Footswitch + Twin Perforated Grilles (Default ON!)
-    tunerMuted: false,        // Transient stomp input-pause & drone mute state
+    tunerMuted: false,        // Transient stomp input-pause & guide-tone mute state
     scrollPx: [0, 0, 0, 0],   // Arc-length constant pixel scroll!
     proStrobeBands: '4band',  // '4band' (1f·2f·3f·4f) | '3oct' (1f·2f·4f pure octaves)
     stringOrder: 'lowFirst',  // 'lowFirst' | 'numFirst'
     addDirection: 'low',      // 'low' | 'high'
-    proCentPrecision: '0.1',  // '0.1' | '0.01'
+    proCentPrecision: '0.1',  // '1' | '0.1' | '0.01' (0.01¢ locked on MIC, unlocked on LINE)
     proReadoutCent: -5.2,
     proCentSmoothed: -5.2,
     lastProReadoutTs: 0,
@@ -1021,8 +1060,11 @@
       if (s.screenUserSet) state.screenUserSet = true;
       state.tuneMode = (s.tuneMode === 'POLY') ? 'POLY' : 'MONO';
       if (typeof s.maxStrobeDegV3 === 'number') state.maxStrobeDeg = Math.max(0, Math.min(360, Math.round(s.maxStrobeDegV3 / 15) * 15));
-      if (typeof s.proLockRangeV3 === 'number') {
-        state.proLockRangeIdx = Math.max(0, Math.min(6, Math.round(s.proLockRangeV3)));
+      if (typeof s.basicNeedleSnap === 'boolean') state.basicNeedleSnap = s.basicNeedleSnap;
+      if (typeof s.basicGreenString === 'boolean') state.basicGreenString = s.basicGreenString;
+      if (typeof s.proGreenString === 'boolean') state.proGreenString = s.proGreenString;
+      if (typeof s.proLockRangeV4 === 'number') {
+        state.proLockRangeIdx = Math.max(0, Math.min(6, Math.round(s.proLockRangeV4)));
       }
       if (typeof s.proPedalMaxH === 'number') state.proPedalMaxH = Math.max(620, Math.min(920, Math.round(s.proPedalMaxH / 20) * 20));
       if (typeof s.proScreenRatioV3 === 'number') state.proScreenRatio = Math.max(0.50, Math.min(1.45, Math.round(s.proScreenRatioV3 * 20) / 20));
@@ -1030,7 +1072,7 @@
       if (['4band', '3oct'].includes(s.proStrobeBands)) state.proStrobeBands = s.proStrobeBands;
       if (['lowFirst', 'numFirst'].includes(s.stringOrder)) state.stringOrder = s.stringOrder;
       if (['low', 'high'].includes(s.addDirection)) state.addDirection = s.addDirection;
-      if (['0.1', '0.01'].includes(s.proCentPrecision)) state.proCentPrecision = s.proCentPrecision;
+      if (['1', '0.1', '0.01'].includes(s.proCentPrecision)) state.proCentPrecision = s.proCentPrecision;
       if (typeof s.showCFMarkersV2 === 'boolean') {
         state.showCFMarkers = s.showCFMarkersV2;
       } else {
@@ -1044,14 +1086,6 @@
         state.rememberedExtDevices = s.rememberedExtDevices;
       }
       if (typeof s.noiseGateDbV5 === 'number') state.noiseGateDb = Math.max(-75, Math.min(-25, Math.round(s.noiseGateDbV5)));
-      if (s.responseByRouteV1 && typeof s.responseByRouteV1 === 'object') {
-        if (['fast', 'standard', 'stable'].includes(s.responseByRouteV1.builtin)) {
-          state.responseByRoute.builtin = s.responseByRouteV1.builtin;
-        }
-        if (['fast', 'standard', 'stable'].includes(s.responseByRouteV1.external)) {
-          state.responseByRoute.external = s.responseByRouteV1.external;
-        }
-      }
       if (typeof s.showLowHzWarn === 'boolean') state.showLowHzWarn = s.showLowHzWarn;
       if (typeof s.showLangInEnglish === 'boolean') state.showLangInEnglish = s.showLangInEnglish;
     }
@@ -1118,8 +1152,11 @@
         proTranspose: state.proTranspose,
         proAuxScaleMode: state.proAuxScaleMode,
         justThirdMarksV3: state.justThirdMarks,
+        basicNeedleSnap: state.basicNeedleSnap,
+        basicGreenString: state.basicGreenString,
+        proGreenString: state.proGreenString,
         maxStrobeDegV3: state.maxStrobeDeg,
-        proLockRangeV3: state.proLockRangeIdx,
+        proLockRangeV4: state.proLockRangeIdx,
         proPedalMaxH: state.proPedalMaxH,
         proScreenRatioV3: state.proScreenRatio,
         showStompBay: state.showStompBay,
@@ -1131,13 +1168,32 @@
         noiseSuppression: state.noiseSuppression,
         rememberedExtDevices: state.rememberedExtDevices,
         noiseGateDbV5: state.noiseGateDb,
-        responseByRouteV1: state.responseByRoute,
         showCFMarkersV2: state.showCFMarkers,
         showLowHzWarn: state.showLowHzWarn,
         showLangInEnglish: state.showLangInEnglish
       }));
     } catch (e) {}
   }
+
+  let saveStateTimer = null;
+  function scheduleSaveState() {
+    if (saveStateTimer !== null) return;
+    saveStateTimer = setTimeout(() => {
+      saveStateTimer = null;
+      saveState();
+    }, 180);
+  }
+  function flushSaveState() {
+    if (saveStateTimer !== null) {
+      clearTimeout(saveStateTimer);
+      saveStateTimer = null;
+      saveState();
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushSaveState();
+  });
+  window.addEventListener('pagehide', flushSaveState);
 
   function t(k, vars) {
     const dict = LOCALES[state.lang] || LOCALES.en;
@@ -1156,6 +1212,9 @@
     if (dict) {
       const map = (fieldBase === 'pop') ? dict.presetPopNames : dict.presetNames;
       if (map && obj.id && map[obj.id]) return map[obj.id];
+    }
+    if (state.lang === 'en') {
+      return obj[fieldBase + 'En'] || obj[fieldBase] || '';
     }
     if (state.lang === 'ko') {
       const koVal = obj[fieldBase + 'Ko'];
@@ -1302,7 +1361,7 @@
       const isSymKalimba = (cp.layout === 'kalimba_sym' || cp.id === 'kalimba17_c_sym');
       const cfOn = Boolean(cp.cfMarkers);
       const seedRef = seedDefaults.find(sd => sd.id === cp.id);
-      const unmodifiedSeed = seedRef && (cp.name === seedRef.name || cp.name === seedRef.nameKo || cp.name === seedRef.nameEn);
+      const unmodifiedSeed = seedRef && (cp.name === seedRef.name || cp.name === seedRef.nameEn || cp.name === seedRef.nameKo);
       const subLabel = t('customTuningSub', { count: cp.strings.length, badge });
       return {
         id: cp.id,
@@ -1311,15 +1370,15 @@
         cfMarkers: cfOn,
         layout: isSymKalimba ? 'kalimba_sym' : 'standard',
         name: cp.name,
-        nameKo: unmodifiedSeed ? seedRef.nameKo : (cp.nameKo || cp.name),
         nameEn: unmodifiedSeed ? seedRef.nameEn : (cp.nameEn || cp.name),
+        nameKo: unmodifiedSeed ? seedRef.nameKo : (cp.nameKo || cp.name),
         tunings: [{
           id: cp.id + '_t',
           cfMarkers: cfOn,
           layout: isSymKalimba ? 'kalimba_sym' : 'standard',
           name: subLabel,
-          nameKo: subLabel,
           nameEn: subLabel,
+          nameKo: subLabel,
           poly: polyOk,
           notation: notObj,
           strings: cp.strings
@@ -1387,9 +1446,22 @@
     return `±${val.toFixed(1)}¢`;
   }
 
+  function isExternalLineProfileActive() {
+    const usingExternal = Boolean(state.externalInputConnected && state.audioInputRoute === 'external');
+    return (state.appMode === 'basic') ? usingExternal : (usingExternal || state.inputProfile === 'pickup');
+  }
+
+  function getEffectiveProCentPrecision() {
+    if (state.proCentPrecision === '0.01' && !isExternalLineProfileActive()) {
+      return '0.1';
+    }
+    return ['1', '0.1', '0.01'].includes(state.proCentPrecision) ? state.proCentPrecision : '0.1';
+  }
+
   function formatProCentText(centVal) {
-    const digits = state.proCentPrecision === '0.01' ? 2 : 1;
-    const eps = digits === 2 ? 0.005 : 0.05;
+    const effPrec = getEffectiveProCentPrecision();
+    const digits = effPrec === '0.01' ? 2 : (effPrec === '1' ? 0 : 1);
+    const eps = digits === 2 ? 0.005 : (digits === 0 ? 0.5 : 0.05);
     const clean = Math.abs(centVal) < eps ? 0 : centVal;
     const sign = clean > 0 ? '+' : '';
     return { text: `${sign}${clean.toFixed(digits)}¢`, clean };
@@ -1576,9 +1648,14 @@
     const bounds = getSemitoneBoundsForString(presetKey, typeof baseMidi === 'number' ? baseMidi : 60);
     const clamped = Math.max(bounds.min, Math.min(bounds.max, Math.round(nextShift)));
     const key = `${presetKey}:${idx}`;
+    const prevVal = state.semitoneOffsets[key] || 0;
     if (clamped === 0) delete state.semitoneOffsets[key];
     else state.semitoneOffsets[key] = clamped;
-    saveState();
+    if (clamped !== prevVal && state.tunedStringsByPreset[presetKey]) {
+      delete state.tunedStringsByPreset[presetKey][idx];
+      lastTunedDomSig = '';
+    }
+    scheduleSaveState();
     return clamped;
   }
 
@@ -1723,8 +1800,32 @@
     return Math.min(0.95, baseGain * volRatio * lowComp);
   }
 
+  function hasNativeAudioSynthBridge() {
+    return Boolean(window.AndroidBridge && typeof window.AndroidBridge.setGuideTone === 'function');
+  }
+
+  function syncNativeAudioOutputState() {
+    const br = window.AndroidBridge;
+    if (!br || typeof br.setOutputVolume !== 'function') return;
+    const vol01 = Math.max(0, Math.min(1, getEffectiveVolume() / 100));
+    const effMuted = Boolean(state.muted || state.volume <= 0);
+    try {
+      br.setOutputVolume(vol01, effMuted);
+      const guideAudible = Boolean(state.appMode === 'pro' && state.droneOn && !state.tunerMuted && !effMuted);
+      const freq = state.guideToneHz || state.targetFreq || getEffectiveA4();
+      br.setGuideTone(guideAudible, Number.isFinite(freq) ? freq : 440.0);
+    } catch (e) {}
+  }
+
   function playClick(hi = false) {
     if (!state.clickSound || getEffectiveVolume() <= 0) return;
+    if (hasNativeAudioSynthBridge()) {
+      try {
+        syncNativeAudioOutputState();
+        window.AndroidBridge.triggerUiSound(hi ? 2 : 1);
+      } catch (e) {}
+      return;
+    }
     try {
       const ctx = ensureAudio();
       if (!ctx || !masterOutBus) return;
@@ -1742,52 +1843,14 @@
     } catch (e) {}
   }
 
-  function playPluck(freq) {
-    if (!state.clickSound || getEffectiveVolume() <= 0) return;
-    try {
-      const ctx = ensureAudio();
-      if (!ctx || !masterOutBus) return;
-      const now = ctx.currentTime;
+  // String-selection preview pluck intentionally removed so tuning / locking strings never emits stray notes.
+  function playPluck() {}
 
-      // Rich harmonic pluck (Fundamental + Sawtooth through warm Lowpass) so even E1/B0 rings loud & clear!
-      const oscFund = ctx.createOscillator();
-      const oscHarm = ctx.createOscillator();
-      const lpf = ctx.createBiquadFilter();
-      const g = ctx.createGain();
-
-      oscFund.type = 'triangle';
-      oscHarm.type = 'sawtooth';
-      oscFund.frequency.setValueAtTime(freq, now);
-      oscHarm.frequency.setValueAtTime(freq, now);
-
-      lpf.type = 'lowpass';
-      lpf.frequency.setValueAtTime(Math.min(4800, Math.max(520, freq * 6.5)), now);
-      lpf.frequency.exponentialRampToValueAtTime(Math.max(240, freq * 2.4), now + 0.7);
-
-      const harmGain = ctx.createGain();
-      harmGain.gain.value = freq < 140 ? 0.65 : 0.42;
-
-      const peak = getBoostedGain(0.42, freq);
-      g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(peak, now + 0.009);
-      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.95);
-
-      oscFund.connect(g);
-      oscHarm.connect(lpf).connect(harmGain).connect(g);
-      g.connect(masterOutBus);
-
-      oscFund.start(now);
-      oscHarm.start(now);
-      oscFund.stop(now + 1.0);
-      oscHarm.stop(now + 1.0);
-    } catch (e) {}
-  }
-
-  // Loud, Clear Harmonic Reference Drone (Audible on any mobile speaker from B0 to E5!)
+  // Native C++17 Oboe Guide Tone (with WebAudio fallback only for non-Android browser preview)
   function toggleDrone(force) {
     const next = typeof force === 'boolean' ? force : !state.droneOn;
     if (!next) {
-      if (droneNodes) {
+      if (droneNodes && audioCtx) {
         try {
           const now = audioCtx.currentTime;
           droneNodes.masterGain.gain.setTargetAtTime(0.0001, now, 0.025);
@@ -1796,101 +1859,100 @@
             try { old.osc1.stop(); old.osc2.stop(); old.osc3.stop(); } catch (e) {}
           }, 90);
         } catch (e) {}
-        droneNodes = null;
       }
+      droneNodes = null;
       state.droneOn = false;
+      syncNativeAudioOutputState();
     } else {
       if (state.appMode === 'pro' && getActivePresetInfo().strings.length === 0) {
         state.showChromaticBar = true;
       }
-      const ctx = ensureAudio();
-      if (!ctx || !masterOutBus) {
-        syncUI();
-        return;
-      }
-      if (droneNodes) toggleDrone(false);
-
-      const now = ctx.currentTime;
-      const freq = state.targetFreq || getEffectiveA4();
-
-      const osc1 = ctx.createOscillator(); // Fundamental
-      const osc2 = ctx.createOscillator(); // Warm Sawtooth Harmonics
-      const osc3 = ctx.createOscillator(); // 2nd Harmonic Octave reinforcement
-      const lpf = ctx.createBiquadFilter();
-      const g2 = ctx.createGain();
-      const g3 = ctx.createGain();
-      const masterGain = ctx.createGain();
-
-      osc1.type = 'triangle';
-      osc2.type = 'sawtooth';
-      osc3.type = 'sine';
-
-      osc1.frequency.setValueAtTime(freq, now);
-      osc2.frequency.setValueAtTime(freq, now);
-      osc3.frequency.setValueAtTime(freq * 2, now);
-
-      lpf.type = 'lowpass';
-      lpf.frequency.setValueAtTime(Math.min(3600, Math.max(480, freq * 5.2)), now);
-      lpf.Q.value = 0.9;
-
-      g2.gain.value = freq < 150 ? 0.62 : 0.36;
-      g3.gain.value = freq < 150 ? 0.45 : 0.20;
-
-      const targetAmp = (state.tunerMuted || state.muted || state.volume <= 0)
-        ? 0.0001
-        : getBoostedGain(0.46, freq);
-      masterGain.gain.setValueAtTime(0.0001, now);
-      masterGain.gain.linearRampToValueAtTime(targetAmp, now + 0.045);
-
-      osc1.connect(masterGain);
-      osc2.connect(lpf).connect(g2).connect(masterGain);
-      osc3.connect(g3).connect(masterGain);
-      masterGain.connect(masterOutBus);
-
-      osc1.start(now);
-      osc2.start(now);
-      osc3.start(now);
-
-      droneNodes = { osc1, osc2, osc3, lpf, g2, g3, masterGain };
+      state.guideToneHz = state.targetFreq || getEffectiveA4();
       state.droneOn = true;
+      if (hasNativeAudioSynthBridge()) {
+        syncNativeAudioOutputState();
+      } else {
+        const ctx = ensureAudio();
+        if (!ctx || !masterOutBus) {
+          syncUI();
+          return;
+        }
+        if (droneNodes) {
+          try { droneNodes.osc1.stop(); droneNodes.osc2.stop(); droneNodes.osc3.stop(); } catch (e) {}
+          droneNodes = null;
+        }
+        const now = ctx.currentTime;
+        const freq = state.guideToneHz || state.targetFreq || getEffectiveA4();
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        const osc3 = ctx.createOscillator();
+        const lpf = ctx.createBiquadFilter();
+        const g2 = ctx.createGain();
+        const g3 = ctx.createGain();
+        const masterGain = ctx.createGain();
+        osc1.type = 'triangle';
+        osc2.type = 'sawtooth';
+        osc3.type = 'sine';
+        osc1.frequency.setValueAtTime(freq, now);
+        osc2.frequency.setValueAtTime(freq, now);
+        osc3.frequency.setValueAtTime(freq * 2, now);
+        lpf.type = 'lowpass';
+        lpf.frequency.setValueAtTime(Math.min(3600, Math.max(480, freq * 5.2)), now);
+        lpf.Q.value = 0.9;
+        g2.gain.value = freq < 150 ? 0.62 : 0.36;
+        g3.gain.value = freq < 150 ? 0.45 : 0.20;
+        const targetAmp = (state.tunerMuted || state.muted || state.volume <= 0)
+          ? 0.0001
+          : getBoostedGain(0.46, freq);
+        masterGain.gain.setValueAtTime(0.0001, now);
+        masterGain.gain.linearRampToValueAtTime(targetAmp, now + 0.045);
+        osc1.connect(masterGain);
+        osc2.connect(lpf).connect(g2).connect(masterGain);
+        osc3.connect(g3).connect(masterGain);
+        masterGain.connect(masterOutBus);
+        osc1.start(now);
+        osc2.start(now);
+        osc3.start(now);
+        droneNodes = { osc1, osc2, osc3, lpf, g2, g3, masterGain };
+      }
     }
     syncUI();
   }
 
   function playFootswitchClunk(engaged) {
     if (!state.clickSound || getEffectiveVolume() <= 0) return;
+    if (hasNativeAudioSynthBridge()) {
+      try {
+        syncNativeAudioOutputState();
+        window.AndroidBridge.triggerUiSound(engaged ? 3 : 4);
+      } catch (e) {}
+      return;
+    }
     try {
       const ctx = ensureAudio();
       if (!ctx || !masterOutBus) return;
       const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(engaged ? 210 : 285, now);
-      osc.frequency.exponentialRampToValueAtTime(engaged ? 78 : 112, now + 0.034);
-      g.gain.setValueAtTime(getBoostedGain(0.16, 220), now);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.038);
-      osc.connect(g).connect(masterOutBus);
-      osc.start(now);
-      osc.stop(now + 0.042);
-
-      const oscLatch = ctx.createOscillator();
-      const gLatch = ctx.createGain();
-      oscLatch.type = 'square';
-      oscLatch.frequency.setValueAtTime(engaged ? 1620 : 1960, now + 0.004);
-      oscLatch.frequency.exponentialRampToValueAtTime(420, now + 0.018);
-      gLatch.gain.setValueAtTime(getBoostedGain(0.055, 1400), now + 0.004);
-      gLatch.gain.exponentialRampToValueAtTime(0.0001, now + 0.020);
-      oscLatch.connect(gLatch).connect(masterOutBus);
-      oscLatch.start(now + 0.004);
-      oscLatch.stop(now + 0.022);
+      const o1 = ctx.createOscillator();
+      const g1 = ctx.createGain();
+      o1.type = 'triangle';
+      o1.frequency.setValueAtTime(engaged ? 175 : 205, now);
+      o1.frequency.exponentialRampToValueAtTime(58, now + 0.032);
+      g1.gain.setValueAtTime(getBoostedGain(0.16, 150), now);
+      g1.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+      o1.connect(g1).connect(masterOutBus);
+      o1.start(now);
+      o1.stop(now + 0.038);
     } catch (e) {}
   }
 
   function updateDronePitch() {
-    if (!state.droneOn || !audioCtx || !droneNodes) return;
+    if (hasNativeAudioSynthBridge()) {
+      syncNativeAudioOutputState();
+      return;
+    }
+    if (!state.droneOn || !droneNodes || !audioCtx) return;
     const now = audioCtx.currentTime;
-    const freq = state.targetFreq || getEffectiveA4();
+    const freq = state.guideToneHz || state.targetFreq || getEffectiveA4();
     droneNodes.osc1.frequency.setTargetAtTime(freq, now, 0.02);
     droneNodes.osc2.frequency.setTargetAtTime(freq, now, 0.02);
     droneNodes.osc3.frequency.setTargetAtTime(freq * 2, now, 0.02);
@@ -1923,22 +1985,6 @@
     }
   }
 
-  function getActiveResponseRouteKey() {
-    const usingExternal = Boolean(state.externalInputConnected && state.audioInputRoute === 'external');
-    if (usingExternal) return 'external';
-    if (state.appMode === 'pro' && state.inputProfile === 'pickup') return 'external';
-    return 'builtin';
-  }
-
-  function getEffectiveResponseMode(forAppMode = state.appMode) {
-    const key = getActiveResponseRouteKey();
-    const raw = (state.responseByRoute && ['fast', 'standard', 'stable'].includes(state.responseByRoute[key]))
-      ? state.responseByRoute[key]
-      : 'standard';
-    if (forAppMode === 'basic' && raw === 'fast') return 'standard';
-    return raw;
-  }
-
   function buildNativeTunerConfigJson() {
     const info = getActivePresetInfo();
     const a4 = getEffectiveA4();
@@ -1948,7 +1994,7 @@
       ? usingExternal
       : (usingExternal || state.inputProfile === 'pickup');
     const profileStr = usePickup ? 'pickup' : 'mic';
-    const respStr = getEffectiveResponseMode();
+    const respStr = 'standard';
     const gateVal = state.appMode === 'pro' ? state.noiseGateDb : -68;
 
     let targets = [];
@@ -1973,10 +2019,14 @@
     }
 
     const snapRange = (lockedHz > 0) ? 0 : (targets.length > 0 ? 120 : 0);
+    // Basic mode locks noise suppression to 'strong'; external LINE ('pickup') always bypasses to 'standard'.
+    const effNoiseSupp = (profileStr === 'pickup')
+      ? 'standard'
+      : (state.appMode === 'basic' ? 'strong' : (state.noiseSuppression === 'strong' ? 'strong' : 'standard'));
     return JSON.stringify({
       mode: modeStr,
       inputProfile: profileStr,
-      noiseSuppression: state.noiseSuppression === 'strong' ? 'strong' : 'standard',
+      noiseSuppression: effNoiseSupp,
       responseMode: respStr,
       referenceHz: Number(a4.toFixed(4)),
       gateDbfs: gateVal,
@@ -2005,10 +2055,27 @@
       callAndroidBridge('setPreferBuiltInMic', Boolean(preferMic));
       callAndroidBridge('setTunerMuted', Boolean(state.appMode === 'pro' && state.tunerMuted));
     }
+    syncNativeAudioOutputState();
+  }
+
+  window.__tuner110OnAppPaused = function () {
+    if (state.droneOn) {
+      state.droneOn = false;
+      syncUI();
+    }
+    flushSaveState();
+  };
+
+  function resetNativeNoteConfirmDebounce() {
+    state.nativeHasConfirmedNote = false;
+    state.nativePendingHits = 0;
+    state.nativePendingTargetHz = 0;
+    state.nativePendingSeq = -1;
   }
 
   function applyNativeFrame(f) {
     if (!f || typeof f !== 'object') return;
+    canvasDirty = true;
     if (typeof f.peakDbfs === 'number') state.nativePeakDbfs = f.peakDbfs;
     state.nativeClipped = Boolean(f.clipped);
     if (f.muted) return;
@@ -2016,9 +2083,8 @@
     const info = getActivePresetInfo();
     const a4 = getEffectiveA4();
 
-    const activeResp = getEffectiveResponseMode();
     if (f.activeMode === 'POLY' && Array.isArray(f.strings)) {
-      const polyInterpA = (activeResp === 'fast') ? 0.68 : (activeResp === 'stable' ? 0.30 : 0.44);
+      const polyInterpA = 0.78;
       state.nativePolyStatus = f.strings.map((st, idx) => {
         if (st && st.status === 'tracked' && typeof st.cents === 'number') {
           const prev = (state.nativePolyStatus[idx] === 'tracked' && typeof state.polyCents[idx] === 'number')
@@ -2038,9 +2104,31 @@
     }
 
     if (f.mono && f.mono.status === 'tracked' && typeof f.mono.hz === 'number') {
+      const nowTs = performance.now();
+      const candTarget = (typeof f.mono.targetHz === 'number' && f.mono.targetHz > 0) ? f.mono.targetHz : f.mono.hz;
+      const seqNum = (typeof f.sequence === 'number') ? f.sequence : -1;
+      const sameDisplayedNote = (state.targetFreq > 0 && Math.abs(1200 * Math.log2(candTarget / state.targetFreq)) <= 55);
+      const adjacentGlide = (state.detectedFreq > 0 && Math.abs(1200 * Math.log2(f.mono.hz / state.detectedFreq)) <= 85);
+      if (state.nativeHasConfirmedNote && state.autoString && !sameDisplayedNote && !adjacentGlide) {
+        if (seqNum < 0 || seqNum !== state.nativePendingSeq) {
+          state.nativePendingSeq = seqNum;
+          if (state.nativePendingTargetHz > 0 && Math.abs(1200 * Math.log2(candTarget / state.nativePendingTargetHz)) <= 55) {
+            state.nativePendingHits += 1;
+          } else {
+            state.nativePendingTargetHz = candTarget;
+            state.nativePendingHits = 1;
+          }
+        }
+        if (state.nativePendingHits < 3) {
+          return;
+        }
+      }
+      state.nativeHasConfirmedNote = true;
+      state.nativePendingHits = 0;
+      state.nativePendingTargetHz = 0;
+
       const wasActive = state.nativeSignalActive;
       const prevTarget = state.targetFreq;
-      const nowTs = performance.now();
       state.nativeSignalActive = true;
       state.nativeLastTrackTs = nowTs;
       state.nativeClarity = (typeof f.clarity === 'number' && Number.isFinite(f.clarity))
@@ -2067,7 +2155,8 @@
       }
       const switchedTarget = !wasActive || Math.abs(state.targetFreq - prevTarget) > 0.05;
       if (typeof f.mono.cents === 'number') {
-        const rawC = Math.max(-50, Math.min(50, f.mono.cents));
+        const maxDispC = (info.strings.length > 0 || !state.autoString) ? 120 : 50;
+        const rawC = Math.max(-maxDispC, Math.min(maxDispC, f.mono.cents));
         if (switchedTarget) {
           state.centDiff = rawC;
           state.displayCent = rawC;
@@ -2079,8 +2168,8 @@
             state.nativeDisplayHarmCents[k] = (nh && nh.status === 'tracked') ? nh.cents : rawC;
           }
         } else {
-          const hopAlpha = (activeResp === 'fast') ? 0.85 : (activeResp === 'stable' ? 0.58 : 0.70);
-          state.centDiff += (rawC - state.centDiff) * hopAlpha;
+          // Pass C++ CRLB + Kalman-1Euro state estimate directly without redundant JS EMA lag
+          state.centDiff = rawC;
         }
       }
       if (state.targetFreq > 0) {
@@ -2111,10 +2200,14 @@
         state.chromaticOctave = getWrittenOctave(near, getActiveTranspositionSemi(info));
         if (state.appMode === 'pro' && prevMidi !== near) renderHeadstockOrProStrings();
       }
-    } else if (performance.now() - state.nativeLastTrackTs > 620) {
-      state.nativeSignalActive = false;
-      state.nativeClarity = 0;
-      state.nativeHarmonics = [null, null, null, null];
+    } else {
+      state.nativePendingHits = 0;
+      state.nativePendingTargetHz = 0;
+      if (performance.now() - state.nativeLastTrackTs > 360) {
+        state.nativeSignalActive = false;
+        state.nativeClarity = 0;
+        state.nativeHarmonics = [null, null, null, null];
+      }
     }
   }
   window.__tuner110ApplyNativeFrame = applyNativeFrame;
@@ -2177,34 +2270,47 @@
   }
 
   const extAudioDlg = document.getElementById('externalAudioDialog');
+  const confirmActionDlg = document.getElementById('confirmActionDialog');
+  let pendingConfirmCallback = null;
+
+  function openConfirmActionDialog({ title, message, confirmLabel, onConfirm }) {
+    if (!confirmActionDlg) {
+      if (typeof onConfirm === 'function') onConfirm();
+      return;
+    }
+    pendingConfirmCallback = (typeof onConfirm === 'function') ? onConfirm : null;
+    document.getElementById('confirmActionTitle').textContent = title || '';
+    document.getElementById('confirmActionBody').textContent = message || '';
+    document.getElementById('btnConfirmActionCancel').textContent = t('btnCancel');
+    document.getElementById('btnConfirmActionExec').textContent = confirmLabel || t('btnConfirmResetAction');
+    document.getElementById('btnCloseConfirmActionDlg').setAttribute('aria-label', t('ariaClose'));
+    if (!confirmActionDlg.open) {
+      try { confirmActionDlg.showModal(); } catch (e) {}
+    }
+    syncNativeBridgeAll();
+  }
+
+  function closeConfirmActionDialog() {
+    pendingConfirmCallback = null;
+    if (confirmActionDlg && confirmActionDlg.open) {
+      confirmActionDlg.close();
+    }
+    syncNativeBridgeAll();
+  }
 
   function renderExternalAudioPrompt() {
-    const isPro = (state.appMode === 'pro');
     const devLabel = state.externalInputName || t('lblUsbAudioDevice');
-
-    document.getElementById('extAudioProView').hidden = !isPro;
-    document.getElementById('extAudioBasicView').hidden = isPro;
     document.getElementById('btnCloseExtAudioDlg').setAttribute('aria-label', t('ariaClose'));
-
-    const badgeRow = document.getElementById('extAudioDeviceBadgeRow');
-    const badgeEl = document.getElementById('extAudioDeviceBadge');
-    badgeEl.textContent = devLabel;
-    badgeRow.hidden = isPro;
-
-    if (isPro) {
-      document.getElementById('extAudioDialogTitle').textContent = t('extDlgTitlePro');
-      document.getElementById('extAudioProLead').textContent = t('extDlgLeadPro', { device: devLabel });
-      document.getElementById('btnExtProUseExternal').textContent = t('extBtnProExternal');
-      document.getElementById('btnExtProKeepBuiltin').textContent = t('extBtnProBuiltin');
-    } else {
-      document.getElementById('extAudioDialogTitle').textContent = t('extDlgTitleBasic');
-      document.getElementById('lblExtBasicCard1Title').textContent = t('extCard1Title');
-      document.getElementById('lblExtBasicCard1Sub').textContent = t('extCard1Sub');
-      document.getElementById('lblExtBasicCard2Title').textContent = t('extCard2Title');
-      document.getElementById('lblExtBasicCard2Sub').textContent = t('extCard2Sub');
-    }
-
-    document.getElementById('lblRememberExtDevice').textContent = t('extRememberDevice', { device: devLabel });
+    document.getElementById('extAudioDialogTitle').textContent = t('extDlgTitleUnified');
+    document.getElementById('extAudioDeviceBadge').textContent = devLabel;
+    document.getElementById('extAudioLead').textContent = t('extDlgLeadUnified');
+    document.getElementById('lblExtCardExternalTitle').textContent = t('extCardExternalTitle');
+    document.getElementById('lblExtCardExternalSub').textContent = t('extCardExternalSub');
+    document.getElementById('lblExtCardBuiltinTitle').textContent = t('extCardBuiltinTitle');
+    document.getElementById('lblExtCardBuiltinSub').textContent = t('extCardBuiltinSub');
+    document.getElementById('lblRememberExtDevice').textContent = state.externalInputName
+      ? t('extRememberDevice', { device: devLabel })
+      : t('extRememberStatic');
     document.getElementById('lblExtAudioFootNote').textContent = t('extFootNote');
   }
 
@@ -2342,6 +2448,9 @@
       state.centDiff = 0;
       state.detectedFreq = 0;
     }
+    state.guideToneHz = state.targetFreq || getEffectiveA4();
+    resetNativeNoteConfirmDebounce();
+    canvasDirty = true;
     updateDronePitch();
   }
 
@@ -2350,19 +2459,83 @@
   // ======================================================================
   // 8. Headstocks, Octave Subscripts & Method 1 Pitch Edit Dock
   // ======================================================================
+  function isStringMarkedTuned(presetKey, strIndex) {
+    const map = state.tunedStringsByPreset[presetKey];
+    return Boolean(map && map[strIndex]);
+  }
+
+  function clearTunedStringsForPreset(presetKey) {
+    if (presetKey && state.tunedStringsByPreset[presetKey]) {
+      delete state.tunedStringsByPreset[presetKey];
+    }
+    lastTunedDomSig = '';
+  }
+
+  let lastTunedDomSig = '';
+  function syncTunedStringGreenDOM(info, activeInTuneIdx, isCurrentlyInTune) {
+    if (!info) return;
+    const isBasic = (state.appMode === 'basic');
+    const greenEnabled = isBasic ? Boolean(state.basicGreenString) : Boolean(state.proGreenString);
+    const pMap = (greenEnabled && info.presetKey && state.tunedStringsByPreset[info.presetKey]) || {};
+    const polyMode = (state.resolvedMode === 'POLY' && info.polyAllowed && info.strings.length > 0);
+    let maskBits = 0;
+    let polyBits = 0;
+    for (let i = 0; i < info.strings.length && i < 30; i++) {
+      if (pMap[i]) maskBits |= (1 << i);
+      if (polyMode && state.polyLockLatched[i]) polyBits |= (1 << i);
+    }
+    const liveIdx = (greenEnabled && !polyMode && isCurrentlyInTune) ? activeInTuneIdx : -1;
+    const chrGreen = (greenEnabled && !isBasic && info.strings.length === 0 && isCurrentlyInTune);
+    const sig = `${state.appMode}:${info.presetKey}:${greenEnabled ? 1 : 0}:${liveIdx}:${maskBits}:${polyBits}:${chrGreen ? state.detectedMidi : -1}`;
+    if (sig === lastTunedDomSig) return;
+    lastTunedDomSig = sig;
+
+    if (isBasic) {
+      const host = document.getElementById('headstockContainer');
+      if (!host) return;
+      host.querySelectorAll('.str-box[data-pick-str]').forEach(btn => {
+        const idx = parseInt(btn.dataset.pickStr, 10);
+        const liveGreen = greenEnabled && (polyMode ? Boolean(state.polyLockLatched[idx]) : (idx === liveIdx));
+        const doneGreen = greenEnabled && !liveGreen && Boolean(pMap[idx]);
+        btn.classList.toggle('is-in-tune-green', liveGreen);
+        btn.classList.toggle('is-tuned-done', doneGreen);
+      });
+    } else {
+      const proRow = document.getElementById('proStringsRow');
+      if (!proRow) return;
+      if (info.strings.length === 0) {
+        proRow.querySelectorAll('.pro-str-box').forEach(btn => {
+          const hit = chrGreen && (btn.classList.contains('is-selected') || btn.classList.contains('is-chr-live'));
+          btn.classList.toggle('is-in-tune-green', hit);
+        });
+        return;
+      }
+      proRow.querySelectorAll('.pro-str-box[data-pick-str]').forEach(btn => {
+        const idx = parseInt(btn.dataset.pickStr, 10);
+        const liveGreen = greenEnabled && (polyMode ? Boolean(state.polyLockLatched[idx]) : (idx === liveIdx));
+        const doneGreen = greenEnabled && !liveGreen && Boolean(pMap[idx]);
+        btn.classList.toggle('is-in-tune-green', liveGreen);
+        btn.classList.toggle('is-tuned-done', doneGreen);
+        const col = btn.closest('.pro-str-col');
+        if (col) col.classList.toggle('is-tuned-col', liveGreen || doneGreen);
+      });
+    }
+  }
+
   function buildBasicStrPillHTML(info, strIndex, side, topPct, extraCls = '') {
     const s = info.strings[strIndex];
     const shift = getStringSemitoneShift(info.presetKey, strIndex);
     const fp = formatNote(s.midi + shift);
     const heatVars = getSemitoneHeatmapVars(shift);
     const isSel = (strIndex === state.selectedStrIdx && !state.autoString && state.resolvedMode !== 'POLY');
+    const doneCls = (state.basicGreenString && isStringMarkedTuned(info.presetKey, strIndex)) ? 'is-tuned-done' : '';
     const labelHtml = state.basicShowOctave
       ? `${fp.name}<sub>${fp.octave}</sub>`
       : fp.name;
     const sideCls = side === 'right' ? 'is-right' : 'is-left';
 
     return `
-      <button type="button" class="str-box ${sideCls} ${extraCls} ${isSel ? 'is-selected' : ''}" data-pick-str="${strIndex}" style="top:${topPct.toFixed(3)}%;${heatVars}">
+      <button type="button" class="str-box ${sideCls} ${extraCls} ${isSel ? 'is-selected' : ''} ${doneCls}" data-pick-str="${strIndex}" style="top:${topPct.toFixed(3)}%;${heatVars}">
         ${labelHtml}
       </button>
     `;
@@ -2654,8 +2827,47 @@
     `;
   }
 
+  let lastStringsDomSig = '';
+  let lastBasicScaleSig = '';
+  let lastProScaleSig = '';
+
+  function computeStringsDomSig(info, isWideLandscape) {
+    const pKey = info.presetKey || '';
+    const count = info.strings.length;
+    const isBasic = (state.appMode === 'basic');
+    const greenOn = isBasic ? Boolean(state.basicGreenString) : Boolean(state.proGreenString);
+    const tunedMap = (greenOn && pKey && state.tunedStringsByPreset[pKey]) || null;
+    let strParts = '';
+    for (let i = 0; i < count; i++) {
+      const s = info.strings[i];
+      const sh = info.isFreeCustom ? getFreeEditTempShift(s) : getStringSemitoneShift(pKey, i);
+      const td = (tunedMap && tunedMap[i]) ? 1 : 0;
+      strParts += `${s.num}:${s.midi}:${s.centsOffset || 0}:${s.alias || ''}:${sh}:${td};`;
+    }
+    const lowWarn = (state.resolvedMode !== 'POLY' && state.showLowHzWarn && !isExternalLineProfileActive() && state.targetFreq < 55.0) ? 1 : 0;
+    if (isBasic) {
+      return `B|${state.lang}|${pKey}|${info.headstock}|${state.basicModel}|${state.basicNaming}|${state.basicAccMode}|${state.basicShowOctave ? 1 : 0}|${state.basicShowStrNum ? 1 : 0}|${state.autoString ? 1 : 0}|${state.resolvedMode}|${state.selectedStrIdx}|${state.pitchEditOpen ? 1 : 0}|${strParts}`;
+    }
+    const chrFreqKey = (count === 0 && !state.showChromaticBar) ? state.targetFreq.toFixed(2) : '';
+    return `P|${state.lang}|${pKey}|${info.instName}|${info.tuneName || ''}|${info.layout || ''}|${info.isFreeCustom ? 1 : 0}|${info.isLiveCustom ? 1 : 0}|${isWideLandscape ? 1 : 0}|${state.naming}|${state.accMode}|${state.whiteMode}|${state.proTranspose}|${state.chromaticOctave}|${state.showChromaticBar ? 1 : 0}|${state.chrOctPopOpen ? 1 : 0}|${state.detectedMidi}|${chrFreqKey}|${state.autoString ? 1 : 0}|${state.resolvedMode}|${state.selectedStrIdx}|${state.pitchEditOpen ? 1 : 0}|${state.pedScope}|${state.addDirection}|${state.stringOrder}|${state.showCFMarkers ? 1 : 0}|${lowWarn}|${strParts}`;
+  }
+
   function renderHeadstockOrProStrings() {
     const info = getActivePresetInfo();
+    const vwCheck = window.innerWidth, vhCheck = window.innerHeight;
+    const wideCheck = (vwCheck >= 700 && vhCheck <= 530) || (vwCheck >= 760 && (vwCheck / Math.max(1, vhCheck)) >= 1.18);
+    const nextDomSig = computeStringsDomSig(info, wideCheck);
+    if (nextDomSig === lastStringsDomSig) {
+      if (state.appMode === 'basic') {
+        syncBasicResponsiveScale();
+        if (state.pitchEditOpen) renderPitchEditDock();
+      } else {
+        syncProElasticLayout();
+        renderPitchEditDock();
+      }
+      return;
+    }
+    lastStringsDomSig = nextDomSig;
 
     if (state.appMode === 'basic') {
       const ws = document.getElementById('basicWorkspace');
@@ -2743,6 +2955,7 @@
         `;
       }
       if (state.chrOctPopOpen) state.chrOctPopOpen = false;
+      lastTunedDomSig = '';
       if (mounted) installClip(host.querySelector('.headstock-svg'), info.headstock);
       wireStringBoxes(host);
       syncBasicResponsiveScale();
@@ -2829,7 +3042,7 @@
     // Dedicated Low-Hz (< 55Hz) Badge directly above TARGET/DETECTED Hz (hidden in POLY mode)
     const lowHzBadge = document.getElementById('proLowHzBadge');
     if (lowHzBadge) {
-      const shouldWarnLow = state.resolvedMode !== 'POLY' && state.showLowHzWarn && state.inputProfile === 'mic' && state.targetFreq < 55.0;
+      const shouldWarnLow = state.resolvedMode !== 'POLY' && state.showLowHzWarn && !isExternalLineProfileActive() && state.targetFreq < 55.0;
       lowHzBadge.hidden = !shouldWarnLow;
     }
 
@@ -3016,10 +3229,11 @@
         extraBoxCls += getCFMarkerClass(effMidi, s.alias || '');
       }
 
+      const proDone = (state.proGreenString && isStringMarkedTuned(info.presetKey, idx));
       return `
-        <div class="pro-str-col" style="${gridPlacement}">
+        <div class="pro-str-col${proDone ? ' is-tuned-col' : ''}" style="${gridPlacement}">
           ${compactInsideIdx ? '' : `<span class="pro-str-num-outside font-mono-num">${s.num}</span>`}
-          <button type="button" class="pro-str-box${extraBoxCls} ${isSel ? 'is-selected' : ''}" data-pick-str="${idx}" style="${heatVars}">
+          <button type="button" class="pro-str-box${extraBoxCls} ${isSel ? 'is-selected' : ''}${proDone ? ' is-tuned-done' : ''}" data-pick-str="${idx}" style="${heatVars}">
             ${compactInsideIdx ? `<span class="s-in-idx font-mono-num">${s.num}</span>` : ''}
             <span>${escapeMarkup(fp.name)}<sub>${fp.octave}</sub></span>
           </button>
@@ -3027,6 +3241,7 @@
       `;
     }).join('');
 
+    lastTunedDomSig = '';
     wireStringBoxes(proRow);
     syncProElasticLayout();
     renderPitchEditDock();
@@ -4108,6 +4323,8 @@
 
   let cachedCanvasW = 340;
   let cachedCanvasH = 220;
+  let canvasDirty = true;
+  let lastNativePollTs = -100;
 
   function updateCanvasBackingFromHost(hostEl) {
     if (!hostEl) return;
@@ -4123,6 +4340,7 @@
       canvas.height = Math.floor(H * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
+    canvasDirty = true;
   }
 
   try {
@@ -4140,6 +4358,7 @@
               canvas.height = Math.floor(H * dpr);
               ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             }
+            canvasDirty = true;
           }
         }
       });
@@ -4594,11 +4813,48 @@
     const isProPaused = (state.appMode === 'pro' && state.tunerMuted);
 
     if (state.inputSource === 'mic' && state.nativeEngineRunning) {
-      pollNativeBridgeFrame();
+      if (now - lastNativePollTs >= 10) {
+        lastNativePollTs = now;
+        pollNativeBridgeFrame();
+      }
+      if (state.nativeSignalActive && (now - state.nativeLastTrackTs > 360)) {
+        state.nativeSignalActive = false;
+        state.nativeClarity = 0;
+        state.nativeHarmonics = [null, null, null, null];
+        canvasDirty = true;
+      }
+    }
+
+    if (isProPaused && !canvasDirty) {
+      requestAnimationFrame(renderFrame);
+      return;
     }
 
     const isNativeLive = (state.inputSource === 'mic' && state.nativeEngineRunning);
     const isNativeIdle = (isNativeLive && !state.nativeSignalActive);
+    const activeInfo = getActivePresetInfo();
+    const isPolyActive = (state.resolvedMode === 'POLY' && activeInfo.polyAllowed && activeInfo.strings.length > 0);
+
+    if (isPolyActive && isNativeLive && !canvasDirty) {
+      requestAnimationFrame(renderFrame);
+      return;
+    }
+
+    if (!isPolyActive && isNativeIdle && !canvasDirty) {
+      const bandSettled =
+        Math.abs(state.nativeBandAlpha[0] - 0.22) < 0.003 &&
+        Math.abs(state.nativeBandAlpha[1] - 0.22) < 0.003 &&
+        Math.abs(state.nativeBandAlpha[2] - 0.22) < 0.003 &&
+        Math.abs(state.nativeBandAlpha[3] - 0.22) < 0.003;
+      if (Math.abs(state.strobeLiveAlpha - 0.22) < 0.003 &&
+          Math.abs(state.displayCent) < 0.005 &&
+          Math.abs(state.basicNeedleCent) < 0.005 &&
+          state.basicSnapWeight < 0.003 &&
+          bandSettled) {
+        requestAnimationFrame(renderFrame);
+        return;
+      }
+    }
     if (!isNativeLive) {
       state.strobeLiveAlpha = 1.0;
     } else if (!isProPaused) {
@@ -4609,12 +4865,18 @@
       state.strobeLiveAlpha += (targetAlpha - state.strobeLiveAlpha) * rateAlpha;
     }
 
-    const activeRespMode = getEffectiveResponseMode();
+    const taperStrobeCents = (c) => {
+      const ac = Math.abs(c);
+      if (ac < 0.09) return 0;
+      if (ac < 0.24) return c * ((ac - 0.09) / 0.15);
+      return c;
+    };
     if (!isProPaused) {
       const targetDisplayCent = isNativeIdle ? 0 : state.centDiff;
+      // Single-frame VSync visual interpolation (no sluggish multi-stage JS EMA stacking)
       const alpha = isNativeLive
-        ? (isNativeIdle ? 0.18 : ((activeRespMode === 'fast') ? 0.58 : (activeRespMode === 'stable' ? 0.28 : 0.40)))
-        : ((activeRespMode === 'fast') ? 0.50 : (activeRespMode === 'stable' ? 0.14 : 0.24));
+        ? (isNativeIdle ? 0.18 : 0.72)
+        : 0.26;
       state.displayCent += (targetDisplayCent - state.displayCent) * alpha;
       if (state.inputSource === 'sim') {
         state.proCentSmoothed = state.displayCent;
@@ -4624,15 +4886,17 @@
         }
         state.lastProReadoutTs = now;
       } else if (!isNativeIdle) {
-        const roAlpha = (activeRespMode === 'fast') ? 0.56 : (activeRespMode === 'stable' ? 0.28 : 0.40);
-        state.proCentSmoothed += (state.displayCent - state.proCentSmoothed) * roAlpha;
-        const cadenceMs = (state.proCentPrecision === '0.01')
-          ? (activeRespMode === 'fast' ? 80 : (activeRespMode === 'stable' ? 140 : 105))
-          : (activeRespMode === 'fast' ? 45 : (activeRespMode === 'stable' ? 125 : 85));
+        state.proCentSmoothed = state.displayCent;
+        const effPrec = getEffectiveProCentPrecision();
+        const cadenceMs = (effPrec === '0.01') ? 110 : (effPrec === '1' ? 80 : 85);
         if (now - state.lastProReadoutTs >= cadenceMs) {
-          state.proReadoutCent = (activeRespMode === 'fast' && state.proCentPrecision !== '0.01')
-            ? state.displayCent
-            : state.proCentSmoothed;
+          // Schmitt-trigger digit deadband prevents boundary toggling across 1c, 0.1c, and 0.01c modes
+          const hyst = (effPrec === '0.01') ? 0.008 : (effPrec === '1' ? 0.52 : 0.055);
+          if (Math.abs(state.proCentSmoothed) < hyst) {
+            state.proReadoutCent = 0;
+          } else if (Math.abs(state.proCentSmoothed - state.proReadoutCent) >= hyst) {
+            state.proReadoutCent = state.proCentSmoothed;
+          }
           if (state.targetFreq > 0) {
             state.detectedFreq = state.targetFreq * Math.pow(2, state.proReadoutCent / 1200);
           }
@@ -4640,9 +4904,8 @@
         }
       }
 
-      const dead = Math.abs(state.displayCent) < 0.10 ? 0 : state.displayCent;
-      // Acoustic beat calibration (~0.22 beats/sec per cent on 1f, e.g. ~0.44 bars/s at 2¢, 1f:2f:3f:4f harmonic beat ratio)
-      // Soft Nyquist ceiling (13.5 bars/s max) prevents 60Hz wagon-wheel aliasing even at ±50¢!
+      const dead = taperStrobeCents(state.displayCent);
+      // Acoustic beat calibration (~0.22 beats/sec per cent on 1f, 1f:2f:3f:4f independent harmonic tracking)
       const STROBE_SEGS_PRO = [24, 32, 40, 48];
       const STROBE_SEGS_BASIC = [26, 36];
       const activeSegs = state.appMode === 'pro' ? STROBE_SEGS_PRO : STROBE_SEGS_BASIC;
@@ -4666,11 +4929,11 @@
           }
           state.nativeBandAlpha[k] += (targetBandA - state.nativeBandAlpha[k]) * 0.22;
           if (nh && nh.status === 'tracked') {
-            state.nativeDisplayHarmCents[k] += (nh.cents - state.nativeDisplayHarmCents[k]) * alpha;
-            const hDead = Math.abs(state.nativeDisplayHarmCents[k]) < 0.10 ? 0 : state.nativeDisplayHarmCents[k];
+            state.nativeDisplayHarmCents[k] += (nh.cents - state.nativeDisplayHarmCents[k]) * 0.74;
+            const hDead = taperStrobeCents(state.nativeDisplayHarmCents[k]);
             rawBarsPerSec = (hDead * 0.22) * (k + 1);
           } else if (!isNativeIdle) {
-            state.nativeDisplayHarmCents[k] += (state.displayCent - state.nativeDisplayHarmCents[k]) * alpha;
+            state.nativeDisplayHarmCents[k] += (state.displayCent - state.nativeDisplayHarmCents[k]) * 0.74;
             rawBarsPerSec = baseBeatsPerSec * (k + 1);
           } else {
             state.nativeDisplayHarmCents[k] *= 0.88;
@@ -4692,7 +4955,7 @@
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'miter';
 
-    const info = getActivePresetInfo();
+    const info = activeInfo;
     const sObj = info.strings[state.selectedStrIdx];
     const shift = sObj ? getStringSemitoneShift(info.presetKey, state.selectedStrIdx) : 0;
     const alias = (sObj && shift === 0) ? (sObj.alias || '') : '';
@@ -4703,11 +4966,13 @@
     if (!signalValid || Math.abs(state.targetFreq - state.lastLockTargetHz) > 0.05) {
       state.basicLockLatched = false;
       state.proLockLatched = false;
+      state.proStringLockLatched = false;
+      state.inTuneHoldSec = 0;
       state.lastLockTargetHz = state.targetFreq;
     }
     const absDispCent = Math.abs(state.displayCent);
     const basicThresh = getBasicLockThresholdCents();
-    const basicHyst = (state.inputSource === 'sim') ? 0 : (activeRespMode === 'stable' ? 0.55 : 0.38);
+    const basicHyst = (state.inputSource === 'sim') ? 0 : 0.45;
     if (!signalValid) {
       state.basicLockLatched = false;
     } else if (absDispCent <= basicThresh) {
@@ -4717,8 +4982,16 @@
     }
     const basicLocked = signalValid && state.basicLockLatched;
 
+    // Item 4: ~100ms (tau = 36ms -> 94% in 100ms) magnetic needle snap to 0¢ + smooth release
+    const snapPullActive = (state.appMode === 'basic' && state.basicNeedleSnap && !state.basicStrobe && basicLocked);
+    const snapTau = snapPullActive ? 0.036 : 0.042;
+    const snapStep = 1 - Math.exp(-Math.max(0.004, dt) / snapTau);
+    const targetNeedleCent = snapPullActive ? 0 : (isNativeIdle ? 0 : state.displayCent);
+    state.basicNeedleCent += (targetNeedleCent - state.basicNeedleCent) * snapStep;
+    state.basicSnapWeight += ((snapPullActive ? 1 : 0) - state.basicSnapWeight) * snapStep;
+
     const proThresh = getProLockThresholdCents();
-    const rawProHyst = (activeRespMode === 'fast') ? 0.15 : (activeRespMode === 'stable' ? 0.45 : 0.30);
+    const rawProHyst = 0.35;
     const proHyst = (state.inputSource === 'sim' || proThresh <= 0) ? 0 : Math.min(rawProHyst, proThresh * 0.65);
     if (!signalValid || proThresh <= 0) {
       state.proLockLatched = false;
@@ -4729,6 +5002,43 @@
     }
     const proLocked = signalValid && proThresh > 0 && state.proLockLatched;
 
+    // Pro string-button green threshold uses user In-Tune Color threshold if > 0, else ±1.0¢ when Pro Green String is enabled
+    const proStrThresh = proThresh > 0 ? proThresh : 1.0;
+    const proStrHyst = (state.inputSource === 'sim') ? 0 : Math.min(0.35, proStrThresh * 0.65);
+    if (!signalValid) {
+      state.proStringLockLatched = false;
+    } else if (absDispCent <= proStrThresh) {
+      state.proStringLockLatched = true;
+    } else if (absDispCent > proStrThresh + proStrHyst) {
+      state.proStringLockLatched = false;
+    }
+    const proStringLocked = signalValid && state.proStringLockLatched;
+
+    // Item 5: Track per-string tuned completion (>= 0.40s steady in-tune hold; clears if re-plucked out of tune)
+    const activeModeLocked = (state.appMode === 'basic') ? basicLocked : proStringLocked;
+    const activeModeThresh = (state.appMode === 'basic') ? basicThresh : proStrThresh;
+    if (!isProPaused && info.strings.length > 0 && state.resolvedMode !== 'POLY' && signalValid) {
+      const curIdx = state.selectedStrIdx;
+      if (activeModeLocked) {
+        if (state.inTuneHoldIdx !== curIdx) {
+          state.inTuneHoldIdx = curIdx;
+          state.inTuneHoldSec = dt;
+        } else {
+          state.inTuneHoldSec += dt;
+        }
+        if (state.inTuneHoldSec >= 0.40 && info.presetKey) {
+          if (!state.tunedStringsByPreset[info.presetKey]) state.tunedStringsByPreset[info.presetKey] = {};
+          state.tunedStringsByPreset[info.presetKey][curIdx] = true;
+        }
+      } else {
+        state.inTuneHoldSec = 0;
+        if (absDispCent > activeModeThresh + 1.5 && info.presetKey &&
+            state.tunedStringsByPreset[info.presetKey] && state.tunedStringsByPreset[info.presetKey][curIdx]) {
+          delete state.tunedStringsByPreset[info.presetKey][curIdx];
+        }
+      }
+    }
+
     if (state.resolvedMode === 'POLY' && info.polyAllowed && info.strings.length > 0) {
       drawPolyLanes(W, H, info, now);
     } else if (state.appMode === 'pro') {
@@ -4736,6 +5046,8 @@
     } else {
       drawBasicTunerScreen(W, H, fp, strNum, info, basicLocked);
     }
+    syncTunedStringGreenDOM(info, state.selectedStrIdx, activeModeLocked);
+    canvasDirty = false;
 
     requestAnimationFrame(renderFrame);
   }
@@ -4839,6 +5151,8 @@
     }
 
     const clampedCent = Math.max(-50, Math.min(50, state.displayCent));
+    const needleCent = Math.max(-50, Math.min(50, state.basicNeedleSnap ? state.basicNeedleCent : state.displayCent));
+    const snapW = state.basicNeedleSnap ? Math.max(0, Math.min(1, state.basicSnapWeight || 0)) : 0;
 
     // Strobe Mode runs ONLY in Smart & Clip-OLED (never in Clip-LCD!)
     if (state.basicStrobe && !isLcd) {
@@ -4889,11 +5203,11 @@
       }
       ctx.globalAlpha = 1;
 
-      const needleAng = -Math.PI / 2 + (clampedCent / 50) * halfAngle;
+      const needleAng = -Math.PI / 2 + (needleCent / 50) * halfAngle;
       const nColor = isLocked ? '#4ade80' : (clampedCent < 0 ? '#38bdf8' : '#fb923c');
       const innerNeedleR = rInBase - Math.max(14, Math.min(24, H * 0.095));
       ctx.strokeStyle = nColor;
-      ctx.lineWidth = 3.2;
+      ctx.lineWidth = 3.2 + 1.55 * snapW;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(needleAng) * innerNeedleR, cy + Math.sin(needleAng) * innerNeedleR);
@@ -4901,7 +5215,7 @@
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(cx + Math.cos(needleAng) * innerNeedleR, cy + Math.sin(needleAng) * innerNeedleR, 3.6, 0, Math.PI * 2);
+      ctx.arc(cx + Math.cos(needleAng) * innerNeedleR, cy + Math.sin(needleAng) * innerNeedleR, 3.6 + 0.95 * snapW, 0, Math.PI * 2);
       ctx.fillStyle = nColor;
       ctx.fill();
       ctx.lineCap = 'butt';
@@ -4943,19 +5257,21 @@
       ctx.fillStyle = '#15803d';
       ctx.fillText('0', cx, arcTopY - 6);
 
-      const nAng = -Math.PI / 2 + (clampedCent / 50) * halfAngle;
+      const nAng = -Math.PI / 2 + (needleCent / 50) * halfAngle;
       const perp = nAng + Math.PI / 2;
       const tipX = cx + Math.cos(nAng) * (rArc - 1);
       const tipY = cy + Math.sin(nAng) * (rArc - 1);
       const baseR = rArc - Math.max(36, H * 0.20);
       const bx = cx + Math.cos(nAng) * baseR;
       const by = cy + Math.sin(nAng) * baseR;
+      const tipHalf = 3.5 + 1.25 * snapW;
+      const baseHalf = 1.6 + 0.85 * snapW;
       ctx.fillStyle = isLocked ? '#16a34a' : '#141e1b';
       ctx.beginPath();
-      ctx.moveTo(tipX + Math.cos(perp) * 3.5, tipY + Math.sin(perp) * 3.5);
-      ctx.lineTo(tipX - Math.cos(perp) * 3.5, tipY - Math.sin(perp) * 3.5);
-      ctx.lineTo(bx - Math.cos(perp) * 1.6, by - Math.sin(perp) * 1.6);
-      ctx.lineTo(bx + Math.cos(perp) * 1.6, by + Math.sin(perp) * 1.6);
+      ctx.moveTo(tipX + Math.cos(perp) * tipHalf, tipY + Math.sin(perp) * tipHalf);
+      ctx.lineTo(tipX - Math.cos(perp) * tipHalf, tipY - Math.sin(perp) * tipHalf);
+      ctx.lineTo(bx - Math.cos(perp) * baseHalf, by - Math.sin(perp) * baseHalf);
+      ctx.lineTo(bx + Math.cos(perp) * baseHalf, by + Math.sin(perp) * baseHalf);
       ctx.closePath();
       ctx.fill();
     } else {
@@ -4965,7 +5281,7 @@
       const majInk = isLightBg ? 'rgba(15, 23, 42, 0.65)' : 'rgba(248, 250, 252, 0.72)';
 
       const zeroAng = -Math.PI / 2;
-      const curAng = -Math.PI / 2 + (clampedCent / 50) * halfAngle;
+      const curAng = -Math.PI / 2 + (needleCent / 50) * halfAngle;
       ctx.beginPath();
       ctx.arc(cx, cy, rArc - 6, Math.min(zeroAng, curAng), Math.max(zeroAng, curAng));
       ctx.strokeStyle = isLocked ? pal.lock : (clampedCent < 0 ? pal.flat : pal.sharp);
@@ -4991,7 +5307,7 @@
       const nColor = isLocked ? pal.lock : (clampedCent < 0 ? pal.flat : pal.sharp);
       const needleLen = Math.max(24, Math.min(82, H * 0.35));
       ctx.strokeStyle = nColor;
-      ctx.lineWidth = 3.6;
+      ctx.lineWidth = 3.6 + 1.55 * snapW;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(curAng) * (rArc - needleLen), cy + Math.sin(curAng) * (rArc - needleLen));
@@ -4999,7 +5315,7 @@
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(cx + Math.cos(curAng) * (rArc - needleLen), cy + Math.sin(curAng) * (rArc - needleLen), 4.5, 0, Math.PI * 2);
+      ctx.arc(cx + Math.cos(curAng) * (rArc - needleLen), cy + Math.sin(curAng) * (rArc - needleLen), 4.5 + 1.0 * snapW, 0, Math.PI * 2);
       ctx.fillStyle = nColor;
       ctx.fill();
     }
@@ -5250,12 +5566,12 @@
     const activeHarmIndices = state.proStrobeBands === '3oct' ? [0, 1, 3] : [0, 1, 2, 3];
     const bandCount = activeHarmIndices.length;
     const bandHudTag = state.proStrobeBands === '3oct' ? '1f·2f·4f' : '1f–4f';
-    const profBadge = state.inputProfile === 'pickup' ? 'PIEZO' : 'MIC';
+    const profBadge = isExternalLineProfileActive() ? 'LINE' : 'MIC';
     const transActive = (info && info.strings.length === 0 && state.proTranspose !== 'C');
     const transLabel = state.proTranspose === 'Bb' ? 'B♭' : state.proTranspose === 'Eb' ? 'E♭' : state.proTranspose;
     const leftHudText = state.tunerMuted
       ? `${bandHudTag} · MUTED`
-      : (transActive ? `${bandHudTag} · KEY ${transLabel}` : `${bandHudTag} · ${profBadge}`);
+      : (transActive ? `${bandHudTag} · ${profBadge} · ${transLabel}` : `${bandHudTag} · ${profBadge}`);
     ctx.fillStyle = state.tunerMuted ? (isLightScreen ? '#e11d48' : '#fb7185') : fgSub;
     ctx.fillText(leftHudText, 12, 8.5);
 
@@ -5268,9 +5584,10 @@
     const lockColorOn = lockThresh > 0;
     const proVisualLock = Boolean(isLocked && lockColorOn);
     const proIdle = (state.inputSource === 'mic' && state.nativeEngineRunning && !state.nativeSignalActive);
-    const getProBandAlpha = (k) => proVisualLock
+    const muteDim = state.tunerMuted ? 0.36 : 1.0;
+    const getProBandAlpha = (k) => muteDim * (proVisualLock
       ? state.strobeLiveAlpha
-      : Math.max(0.18, state.strobeLiveAlpha * (state.nativeBandAlpha[k] !== undefined ? state.nativeBandAlpha[k] : 1));
+      : Math.max(0.18, state.strobeLiveAlpha * (state.nativeBandAlpha[k] !== undefined ? state.nativeBandAlpha[k] : 1)));
     const fmtCent = formatProCentText(state.proReadoutCent);
     const centStr = proIdle ? '— —' : fmtCent.text;
     const centCol = proIdle
@@ -5373,9 +5690,9 @@
     }
 
     // 4. Proportional Clearance for Top HUD, S-5 Aux Scale, Mute Pill, and Low-Hz Badge
-    const lowBadgeVisible = (state.showLowHzWarn && state.inputProfile === 'mic' && state.targetFreq < 55.0);
+    const lowBadgeVisible = (state.showLowHzWarn && !isExternalLineProfileActive() && state.targetFreq < 55.0);
     const auxExtraPad = auxActive ? (justTicksActive ? 28 : 23) : 0;
-    const topPad = Math.round(topHudPx + auxExtraPad + (state.tunerMuted ? 32 : 13));
+    const topPad = Math.round(topHudPx + auxExtraPad + 13);
     const botPad = lowBadgeVisible
       ? Math.round(botHzPx + botLblPx + 33)
       : Math.round(botHzPx + botLblPx + (thetaDeg >= 230 ? 7 : 14));
@@ -5580,9 +5897,10 @@
       ctx.font = `850 ${polyTopPx.toFixed(1)}px ui-monospace, monospace`;
       ctx.fillStyle = state.tunerMuted ? (isPaper ? '#e11d48' : '#fb7185') : (isPaper ? '#0284c7' : '#38bdf8');
       ctx.textAlign = 'left';
+      const polyProfBadge = isExternalLineProfileActive() ? 'LINE' : 'MIC';
       const polyLeftTxt = state.tunerMuted
         ? `POLY · MUTED`
-        : t('canvasPolyCount', { count });
+        : `${t('canvasPolyCount', { count })} · ${polyProfBadge}`;
       ctx.fillText(polyLeftTxt, 12, 8.5);
 
       ctx.fillStyle = sub;
@@ -5945,7 +6263,9 @@
     const fsLbl = document.getElementById('proStompLabel');
     const fsWrap = document.getElementById('proStompStatusWrap');
     const scrMutePill = document.getElementById('proScreenMutePill');
+    const hudMuteBtn = document.getElementById('btnProHudMuteToggle');
     if (fsBtn) fsBtn.setAttribute('aria-pressed', String(Boolean(state.tunerMuted)));
+    if (hudMuteBtn) hudMuteBtn.setAttribute('aria-pressed', String(Boolean(state.tunerMuted)));
     if (fsLed) fsLed.classList.toggle('is-muted', Boolean(state.tunerMuted));
     if (fsWrap) fsWrap.classList.toggle('is-muted', Boolean(state.tunerMuted));
     if (fsLbl) fsLbl.textContent = state.tunerMuted ? 'MUTED' : 'TUNING';
@@ -5964,12 +6284,16 @@
     document.getElementById('btnSimStrum').disabled = !info.polyAllowed;
     const simSl = document.getElementById('sliderSimCent');
     const simOut = document.getElementById('simCentReadout');
-    const isProHundredth = (state.appMode === 'pro' && state.proCentPrecision === '0.01');
-    simSl.step = isProHundredth ? '0.01' : '0.1';
+    const effProPrec = getEffectiveProCentPrecision();
+    const isProHundredth = (state.appMode === 'pro' && effProPrec === '0.01');
+    const isProIntCent = (state.appMode === 'pro' && effProPrec === '1');
+    simSl.step = isProHundredth ? '0.01' : (isProIntCent ? '1' : '0.1');
     simSl.value = String(state.simCent);
     simOut.style.width = isProHundredth ? '6.2ch' : '5.2ch';
-    const simClean = Math.abs(state.simCent) < (isProHundredth ? 0.005 : 0.05) ? 0 : state.simCent;
-    simOut.textContent = `${simClean > 0 ? '+' : ''}${simClean.toFixed(isProHundredth ? 2 : 1)}¢`;
+    const simDigits = isProHundredth ? 2 : (isProIntCent ? 0 : 1);
+    const simEps = isProHundredth ? 0.005 : (isProIntCent ? 0.5 : 0.05);
+    const simClean = Math.abs(state.simCent) < simEps ? 0 : state.simCent;
+    simOut.textContent = `${simClean > 0 ? '+' : ''}${simClean.toFixed(simDigits)}¢`;
 
     // --- BASIC SETTINGS DIALOG ---
     document.querySelectorAll('[data-basic-model-btn]').forEach(b => {
@@ -5990,11 +6314,15 @@
     if (basicSoHint) basicSoHint.hidden = (state.basicNaming !== 'solfege');
     const basicPrevStrip = document.getElementById('basicScalePreviewStrip');
     if (basicPrevStrip) {
-      const bBlacks = new Set([1, 3, 6, 8, 10]);
-      basicPrevStrip.innerHTML = Array.from({ length: 12 }, (_, pc) => {
-        const n = formatNote(60 + pc, '', 'basic').name;
-        return `<span class="scale-chip ${bBlacks.has(pc) ? 'is-acc' : ''}">${n}</span>`;
-      }).join('');
+      const nextBasicScaleSig = `${state.lang}|${state.basicNaming}|${state.basicAccMode}`;
+      if (nextBasicScaleSig !== lastBasicScaleSig) {
+        lastBasicScaleSig = nextBasicScaleSig;
+        const bBlacks = new Set([1, 3, 6, 8, 10]);
+        basicPrevStrip.innerHTML = Array.from({ length: 12 }, (_, pc) => {
+          const n = formatNote(60 + pc, '', 'basic').name;
+          return `<span class="scale-chip ${bBlacks.has(pc) ? 'is-acc' : ''}">${n}</span>`;
+        }).join('');
+      }
     }
     const chkBasicStrobe = document.getElementById('chkBasicStrobe');
     const isClipLcd = state.basicModel === 'clip-lcd';
@@ -6002,6 +6330,8 @@
     chkBasicStrobe.setAttribute('aria-pressed', String(state.basicStrobe && !isClipLcd));
     document.getElementById('lblBasicStrobeText').textContent = isClipLcd ? t('lblStrobeLcdDisabled') : t('lblStrobeMode');
 
+    document.getElementById('chkBasicNeedleSnap').setAttribute('aria-pressed', String(Boolean(state.basicNeedleSnap)));
+    document.getElementById('chkBasicGreenStr').setAttribute('aria-pressed', String(Boolean(state.basicGreenString)));
     document.getElementById('chkBasicStrNum').setAttribute('aria-pressed', String(state.basicShowStrNum));
     document.getElementById('chkBasicOctave').setAttribute('aria-pressed', String(state.basicShowOctave));
     document.getElementById('chkBasicClick').setAttribute('aria-pressed', String(state.clickSound));
@@ -6029,13 +6359,19 @@
     });
 
     // --- PRO SETTINGS DIALOG ---
+    const isLineActive = isExternalLineProfileActive();
     document.getElementById('chkProStompBay').setAttribute('aria-pressed', String(state.showStompBay));
+    document.getElementById('chkProGreenStr').setAttribute('aria-pressed', String(Boolean(state.proGreenString)));
     document.getElementById('chkProClick').setAttribute('aria-pressed', String(state.clickSound));
     document.getElementById('chkProTestBar').setAttribute('aria-pressed', String(state.showTestBar));
     document.getElementById('chkProCFMarkers').setAttribute('aria-pressed', String(state.showCFMarkers));
     document.getElementById('chkProLowHzWarn').setAttribute('aria-pressed', String(state.showLowHzWarn));
     document.querySelectorAll('[data-cent-prec]').forEach(b => {
-      b.setAttribute('aria-pressed', String(b.dataset.centPrec === state.proCentPrecision));
+      const p = b.dataset.centPrec;
+      const lockedOnMic = (p === '0.01' && !isLineActive);
+      b.disabled = lockedOnMic;
+      b.title = lockedOnMic ? t('tipCentPrecMicLocked') : '';
+      b.setAttribute('aria-pressed', String(p === effProPrec));
     });
 
     const angSl = document.getElementById('sliderProStrobeAngle');
@@ -6145,11 +6481,15 @@
     document.querySelectorAll('[data-white]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.white === state.whiteMode)));
 
     const prevStrip = document.getElementById('scalePreviewStrip');
-    const blacks = new Set([1, 3, 6, 8, 10]);
-    prevStrip.innerHTML = Array.from({ length: 12 }, (_, pc) => {
-      const n = formatNote(60 + pc, '', 'pro').name;
-      return `<span class="scale-chip ${blacks.has(pc) ? 'is-acc' : ''}">${n}</span>`;
-    }).join('');
+    const nextProScaleSig = `${state.lang}|${state.naming}|${state.accMode}|${state.whiteMode}`;
+    if (nextProScaleSig !== lastProScaleSig) {
+      lastProScaleSig = nextProScaleSig;
+      const blacks = new Set([1, 3, 6, 8, 10]);
+      prevStrip.innerHTML = Array.from({ length: 12 }, (_, pc) => {
+        const n = formatNote(60 + pc, '', 'pro').name;
+        return `<span class="scale-chip ${blacks.has(pc) ? 'is-acc' : ''}">${n}</span>`;
+      }).join('');
+    }
 
     // Pro DSP Subview (Coarse 1Hz + Fine 0.0~0.9Hz + Direct Input)
     const roundedTenth = Math.round(state.proA4 * 10);
@@ -6186,24 +6526,18 @@
       const activeRoute = (state.externalInputConnected && state.audioInputRoute === 'external') ? 'external' : 'builtin';
       b.setAttribute('aria-pressed', String(r === activeRoute));
     });
-    const nsTip = t('tipNoiseSupp');
-    document.querySelectorAll('[data-noise-supp-row]').forEach(el => { el.title = nsTip; });
+    const nsTip = isLineActive ? t('tipNoiseSuppLineOff') : t('tipNoiseSupp');
+    document.querySelectorAll('[data-noise-supp-row]').forEach(el => {
+      el.title = nsTip;
+      el.classList.toggle('is-disabled-row', isLineActive);
+    });
     document.querySelectorAll('[data-noise-supp]').forEach(b => {
-      b.setAttribute('aria-pressed', String(b.dataset.noiseSupp === state.noiseSuppression));
+      b.disabled = isLineActive;
+      b.setAttribute('aria-pressed', String(!isLineActive && b.dataset.noiseSupp === state.noiseSuppression));
     });
     document.querySelectorAll('[data-input-prof]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.inputProf === state.inputProfile)));
     document.getElementById('dlgNoiseVal').textContent = `${state.noiseGateDb} dB`;
     document.getElementById('sliderNoiseGate').value = String(state.noiseGateDb);
-    const respTip = t('tipRespMode');
-    document.querySelectorAll('[data-response-mode-row]').forEach(el => { el.title = respTip; });
-    const curBasicResp = getEffectiveResponseMode('basic');
-    const curProResp = getEffectiveResponseMode('pro');
-    document.querySelectorAll('#basicSetMain [data-response-mode]').forEach(b => {
-      b.setAttribute('aria-pressed', String(b.dataset.responseMode === curBasicResp));
-    });
-    document.querySelectorAll('#proSetMain [data-response-mode]').forEach(b => {
-      b.setAttribute('aria-pressed', String(b.dataset.responseMode === curProResp));
-    });
 
     const helpTip = t('btnHelp');
     ['btnBasicExtHelp', 'btnProExtHelp'].forEach(id => {
@@ -6219,7 +6553,8 @@
     renderHeadstockOrProStrings();
     syncTopBarCompactFit();
     syncNativeBridgeAll();
-    saveState();
+    canvasDirty = true;
+    scheduleSaveState();
   }
 
   function syncTopBarCompactFit() {
@@ -6377,10 +6712,11 @@
     } else fb();
   }
 
-  function deleteCustomById(targetId) {
+  function executeDeleteCustomById(targetId) {
     const idx = state.customPresets.findIndex(c => c.id === targetId);
     if (idx < 0) return;
-    playClick();
+    const targetObj = state.customPresets[idx];
+    const dispName = tPresetName(targetObj, 'name') || targetObj.name || 'Custom';
     const deletedWasCommitted = (state.proInstId === targetId);
     const deletedWasDraft = (state.dlgDraftInstId === targetId);
     state.customPresets.splice(idx, 1);
@@ -6401,6 +6737,22 @@
     }
     state.dlgBrowseCat = 'custom';
     renderProPresetDialog();
+    showToast(t('toastDeletedCustom', { name: dispName }));
+  }
+
+  function deleteCustomById(targetId) {
+    const idx = state.customPresets.findIndex(c => c.id === targetId);
+    if (idx < 0) return;
+    playClick();
+    const all = getAllProInstruments();
+    const inst = all.find(i => i.id === targetId) || state.customPresets[idx];
+    const dispName = tPresetName(inst, 'name') || inst.name || 'Custom';
+    openConfirmActionDialog({
+      title: t('dlgConfirmDelCustomTitle'),
+      message: t('dlgConfirmDelCustomMsg', { name: dispName }),
+      confirmLabel: t('btnConfirmDeleteAction'),
+      onConfirm: () => executeDeleteCustomById(targetId)
+    });
   }
 
   function stripSummaryParen(txt) {
@@ -6615,7 +6967,7 @@
       } else if (found) {
         const seedDefaults = getDefaultCustomSeeds();
         const seedRef = seedDefaults.find(sd => sd.id === found.id);
-        const unmodifiedSeed = seedRef && (found.name === seedRef.name || found.name === seedRef.nameKo || found.name === seedRef.nameEn);
+        const unmodifiedSeed = seedRef && (found.name === seedRef.name || found.name === seedRef.nameEn || found.name === seedRef.nameKo);
         document.getElementById('inputCustomName').value = unmodifiedSeed ? tPresetName(seedRef, 'name') : found.name;
         document.getElementById('selectCustomNotation').value = encodeNotationCode(found.notation);
         state.draftStrings = JSON.parse(JSON.stringify(found.strings));
@@ -6815,6 +7167,7 @@
   }
   document.getElementById('btnProFootswitch').addEventListener('click', toggleProTunerMute);
   document.getElementById('proScreenMutePill').addEventListener('click', toggleProTunerMute);
+  document.getElementById('btnProHudMuteToggle').addEventListener('click', toggleProTunerMute);
 
   // Pro Instant Semitone Rocker [ ▼ ♭ │ ♯ ▲ ] + Pitch Edit Dock Trigger
   function handleProQuickSemitone(delta) {
@@ -7490,7 +7843,7 @@
     playClick();
     showProSettingsView('dsp');
     proDlg.showModal();
-    showToast(t('toastLowHzPiezoTip'));
+    showToast(t('toastLowHzLineTip'));
   });
 
   document.getElementById('sliderProStrobeAngle').addEventListener('input', (e) => {
@@ -7505,7 +7858,7 @@
     const nextIdx = Math.max(0, Math.min(6, Math.round(parseFloat(e.target.value) || 0)));
     if (nextIdx !== state.proLockRangeIdx) {
       state.proLockRangeIdx = nextIdx;
-      playClick(nextIdx === 4);
+      playClick(nextIdx === 0);
       syncUI();
     }
   });
@@ -7530,12 +7883,14 @@
   document.getElementById('chkProStompBay').addEventListener('click', () => {
     playClick();
     state.showStompBay = !state.showStompBay;
-    if (!state.showStompBay && state.tunerMuted) {
-      state.tunerMuted = false;
-      updateDronePitch();
-    }
     syncUI();
     updateCanvasBackingFromHost(canvas.parentElement);
+  });
+  document.getElementById('chkProGreenStr').addEventListener('click', () => {
+    playClick();
+    state.proGreenString = !state.proGreenString;
+    lastTunedDomSig = '';
+    syncUI();
   });
   document.querySelectorAll('[data-str-order]').forEach(b => {
     b.addEventListener('click', () => {
@@ -7561,6 +7916,7 @@
   });
   document.querySelectorAll('[data-cent-prec]').forEach(b => {
     b.addEventListener('click', () => {
+      if (b.dataset.centPrec === '0.01' && !isExternalLineProfileActive()) return;
       playClick();
       state.proCentPrecision = b.dataset.centPrec;
       state.proReadoutCent = state.displayCent;
@@ -7633,6 +7989,17 @@
     if (state.basicModel === 'clip-lcd') return;
     playClick();
     state.basicStrobe = !state.basicStrobe;
+    syncUI();
+  });
+  document.getElementById('chkBasicNeedleSnap').addEventListener('click', () => {
+    playClick();
+    state.basicNeedleSnap = !state.basicNeedleSnap;
+    syncUI();
+  });
+  document.getElementById('chkBasicGreenStr').addEventListener('click', () => {
+    playClick();
+    state.basicGreenString = !state.basicGreenString;
+    lastTunedDomSig = '';
     syncUI();
   });
   document.getElementById('chkBasicStrNum').addEventListener('click', () => {
@@ -7817,6 +8184,7 @@
 
   document.querySelectorAll('[data-noise-supp]').forEach(b => {
     b.addEventListener('click', () => {
+      if (isExternalLineProfileActive()) return;
       playClick();
       state.noiseSuppression = (b.dataset.noiseSupp === 'strong') ? 'strong' : 'standard';
       syncUI();
@@ -7831,52 +8199,61 @@
     });
   });
 
-  ['btnExtProUseExternal', 'btnExtBasicUseExternal'].forEach(id => {
-    document.getElementById(id).addEventListener('click', () => {
-      playClick(true);
-      applyAudioInputRouteChoice('external', true, true);
-    });
+  document.getElementById('btnExtUseExternal').addEventListener('click', () => {
+    playClick(true);
+    applyAudioInputRouteChoice('external', true, true);
   });
-  ['btnExtProKeepBuiltin', 'btnExtBasicKeepBuiltin'].forEach(id => {
-    document.getElementById(id).addEventListener('click', () => {
-      playClick();
-      applyAudioInputRouteChoice('builtin', true, false);
-    });
+  document.getElementById('btnExtKeepBuiltin').addEventListener('click', () => {
+    playClick();
+    applyAudioInputRouteChoice('builtin', true, false);
   });
   document.getElementById('btnCloseExtAudioDlg').addEventListener('click', () => {
     playClick();
     extAudioDlg.close();
   });
 
+  document.getElementById('btnConfirmActionCancel').addEventListener('click', () => {
+    playClick();
+    closeConfirmActionDialog();
+  });
+  document.getElementById('btnCloseConfirmActionDlg').addEventListener('click', () => {
+    playClick();
+    closeConfirmActionDialog();
+  });
+  document.getElementById('btnConfirmActionExec').addEventListener('click', () => {
+    playClick(true);
+    const fn = pendingConfirmCallback;
+    closeConfirmActionDialog();
+    if (typeof fn === 'function') fn();
+  });
+  if (confirmActionDlg) {
+    confirmActionDlg.addEventListener('click', (e) => {
+      if (e.target === confirmActionDlg) closeConfirmActionDialog();
+    });
+    confirmActionDlg.addEventListener('close', () => {
+      pendingConfirmCallback = null;
+      syncNativeBridgeAll();
+    });
+  }
+
   bindDetentSlider(document.getElementById('sliderNoiseGate'), -66, 1, (v) => {
     state.noiseGateDb = Math.round(v);
     syncUI();
   });
 
-  document.querySelectorAll('[data-response-mode]').forEach(b => {
-    b.addEventListener('click', () => {
-      playClick();
-      const nextResp = b.dataset.responseMode;
-      if (['fast', 'standard', 'stable'].includes(nextResp)) {
-        state.responseByRoute[getActiveResponseRouteKey()] = nextResp;
-        syncUI();
-      }
-    });
-  });
-
-  // Reset Basic vs Reset Pro
-  document.getElementById('btnResetBasic').addEventListener('click', () => {
-    playClick(true);
+  function executeResetBasicSettings() {
     state.basicModel = 'smart';
     state.basicNaming = 'english';
     state.basicAccMode = 'auto';
     state.basicLockPrecision = 'normal';
+    state.basicNeedleSnap = true;
+    state.basicGreenString = true;
     state.basicStrobe = false;
     state.basicShowOctave = false;
     state.basicShowStrNum = false;
+    state.clickSound = true;
     state.audioInputRoute = 'builtin';
     state.inputProfile = 'mic';
-    state.noiseSuppression = 'standard';
     state.responseByRoute = { builtin: 'standard', external: 'standard' };
     state.rememberedExtDevices = {};
     state.volume = 60;
@@ -7884,13 +8261,15 @@
     state.prevVolume = 60;
     state.background = 'dark';
     state.backgroundUserSet = true;
+    state.tunedStringsByPreset = {};
+    lastTunedDomSig = '';
     recalcPitch();
     syncUI();
     basicDlg.close();
     showToast(t('toastBasicReset'));
-  });
-  document.getElementById('btnResetPro').addEventListener('click', () => {
-    playClick(true);
+  }
+
+  function executeResetProSettings() {
     state.showChromaticBar = false;
     state.autoString = true;
     state.chromaticOctave = 4;
@@ -7916,7 +8295,8 @@
     state.responseByRoute = { builtin: 'standard', external: 'standard' };
     state.rememberedExtDevices = {};
     state.maxStrobeDeg = 75;
-    state.proLockRangeIdx = 4;
+    state.proLockRangeIdx = 0;
+    state.proGreenString = false;
     state.proPedalMaxH = 780;
     state.proScreenRatio = 0.75;
     state.proStrobeBands = '4band';
@@ -7928,12 +8308,34 @@
     state.showLowHzWarn = true;
     state.clickSound = true;
     state.showTestBar = false;
+    state.tunedStringsByPreset = {};
+    lastTunedDomSig = '';
     recalcPitch();
     updateDronePitch();
     syncUI();
     updateCanvasBackingFromHost(canvas.parentElement);
     proDlg.close();
     showToast(t('toastProReset'));
+  }
+
+  // Reset Basic vs Reset Pro (now gated behind confirmation dialog)
+  document.getElementById('btnResetBasic').addEventListener('click', () => {
+    playClick();
+    openConfirmActionDialog({
+      title: t('dlgConfirmResetBasicTitle'),
+      message: t('dlgConfirmResetBasicMsg'),
+      confirmLabel: t('btnConfirmResetAction'),
+      onConfirm: executeResetBasicSettings
+    });
+  });
+  document.getElementById('btnResetPro').addEventListener('click', () => {
+    playClick();
+    openConfirmActionDialog({
+      title: t('dlgConfirmResetProTitle'),
+      message: t('dlgConfirmResetProMsg'),
+      confirmLabel: t('btnConfirmResetAction'),
+      onConfirm: executeResetProSettings
+    });
   });
 
   // Pro Preset Dialog (P-C3 + A-1 Done/Cancel + Decoupled Tab Browsing + Custom-Tab Reset)
@@ -8018,18 +8420,7 @@
     cancelBuilderOrCloseIfFromFree();
   });
 
-  document.getElementById('btnAskResetCustoms').addEventListener('click', () => {
-    playClick();
-    state.dlgConfirmReset = !state.dlgConfirmReset;
-    renderProPresetDialog();
-  });
-  document.getElementById('btnCancelResetCustoms').addEventListener('click', () => {
-    playClick();
-    state.dlgConfirmReset = false;
-    renderProPresetDialog();
-  });
-  document.getElementById('btnConfirmResetCustoms').addEventListener('click', () => {
-    playClick(true);
+  function executeResetCustomPresets() {
     state.customPresets = getDefaultCustomSeeds();
     state.dlgConfirmReset = false;
     try { window.localStorage.setItem(CUSTOM_KEY, JSON.stringify(state.customPresets)); } catch (e) {}
@@ -8049,6 +8440,25 @@
     renderProPresetDialog();
     syncUI();
     showToast(t('toastCustomsReset'));
+  }
+
+  document.getElementById('btnAskResetCustoms').addEventListener('click', () => {
+    playClick();
+    openConfirmActionDialog({
+      title: t('dlgConfirmResetCustomsTitle'),
+      message: t('dlgConfirmResetCustomsMsg'),
+      confirmLabel: t('btnConfirmResetAction'),
+      onConfirm: executeResetCustomPresets
+    });
+  });
+  document.getElementById('btnCancelResetCustoms').addEventListener('click', () => {
+    playClick();
+    state.dlgConfirmReset = false;
+    renderProPresetDialog();
+  });
+  document.getElementById('btnConfirmResetCustoms').addEventListener('click', () => {
+    playClick(true);
+    executeResetCustomPresets();
   });
 
   document.getElementById('selectCustomNotation').addEventListener('change', () => {
@@ -8392,6 +8802,10 @@
 
   // Hardware Back Intercept
   window.__tuner110HandleBack = function () {
+    if (confirmActionDlg && confirmActionDlg.open) {
+      closeConfirmActionDialog();
+      return true;
+    }
     if (extAudioDlg.open) {
       extAudioDlg.close();
       return true;
