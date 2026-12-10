@@ -80,6 +80,7 @@
       mdlClipOled: 'Clip OLED',
       mdlClipLcd: 'Clip LCD',
       lblBasicNeedleSnap: 'Needle Snap',
+      lblBasicIdleNeedle: 'Show Idle Needle',
       lblGreenStrShort: 'Tuned String Green',
       lblBasicOctaveShort: 'String Oct (E₂)',
       lblBasicStrNumShort: 'String Number',
@@ -174,6 +175,9 @@
       msgConfirmResetCustoms: 'Reset custom presets back to the 2 default starters?',
       btnConfirmResetExec: 'Reset Now',
       btnSaveCustom: 'Save',
+      changelog003_1: 'Improved tuning responsiveness during sustain and decay',
+      changelog003_2: 'Enhanced low-frequency sensitivity, accuracy, and harmonic strobe sync',
+      changelog003_3: 'Improved 50/60 Hz mains-hum rejection, chromatic CPU optimization, and more',
       changelog002_1: 'Improved low-frequency tracking accuracy and ambient noise suppression',
       changelog002_2: 'Optimized performance and UI responsiveness',
       changelog002_3: 'Improved settings options and UI',
@@ -337,6 +341,7 @@
       tipLowHzWarn: 'Show line/pickup recommendation when tuning sub-55Hz strings via mic',
       tipBasicLockTol: 'In-tune green lock tolerance in Basic mode',
       tipBasicNeedleSnap: 'Smoothly pull the needle to 0 over ~100 ms when in tune',
+      tipBasicIdleNeedle: 'Show needle at center even when no note is detected (default OFF)',
       tipBasicGreenStr: 'Highlight tuned strings in green on the headstock',
       tipProGreenStr: 'Highlight tuned string buttons in green (OFF by default)',
       tipCentPrec: 'Cent readout precision on Pro display (0.01¢ unlocks on LINE input)',
@@ -457,6 +462,7 @@
       mdlClipOled: '클립 OLED',
       mdlClipLcd: '클립 LCD',
       lblBasicNeedleSnap: '정조율 바늘 스냅',
+      lblBasicIdleNeedle: '대기 시 바늘 표시',
       lblGreenStrShort: '조율 완료 줄 녹색',
       lblBasicOctaveShort: '줄 옥타브 (E₂)',
       lblBasicStrNumShort: '줄 번호 표시',
@@ -551,6 +557,9 @@
       msgConfirmResetCustoms: '커스텀 목록을 초기 상태(기본 2종)로 되돌릴까요?',
       btnConfirmResetExec: '초기화 실행',
       btnSaveCustom: '저장',
+      changelog003_1: '서스테인·감쇠 구간 조율 반응성 개선',
+      changelog003_2: '저음 감도·정확도 및 배음 스트로브 동기화 강화',
+      changelog003_3: '전원 험(50/60Hz) 오검출 억제 및 크로매틱 엔진 연산 최적화 등',
       changelog002_1: '저음 추적 정확도 및 주변 소음 억제 개선',
       changelog002_2: '성능 및 화면 반응성 최적화',
       changelog002_3: '옵션 및 UI 개선',
@@ -714,6 +723,7 @@
       tipLowHzWarn: '55Hz 미만 초저음 현을 마이크로 수음할 때 외부 라인·픽업 권장 안내 표시',
       tipBasicLockTol: 'Basic 모드의 정조율(초록불) 허용 오차 기준',
       tipBasicNeedleSnap: '정조율 범위에 들어오면 바늘이 약 100ms 동안 0으로 부드럽게 흡착됩니다',
+      tipBasicIdleNeedle: '음이 감지되지 않을 때도 중앙에 바늘을 표시합니다 (기본 꺼짐)',
       tipBasicGreenStr: '조율이 완료된 줄을 헤드스톡에서 녹색으로 표시합니다',
       tipProGreenStr: '조율이 완료된 현 버튼을 녹색으로 표시합니다 (기본 꺼짐)',
       tipCentPrec: 'Pro 메인 화면의 센트(¢) 표시 정밀도 (0.01¢는 LINE 외부 입력 시 활성화)',
@@ -865,6 +875,7 @@
     basicAccMode: 'auto',   // 'auto' | 'sharp' | 'flat' — Basic accidental priority (no white-key enharmonics)
     basicLockPrecision: 'normal', // 'normal' (±3.0¢) | 'strict' (±1.5¢)
     basicNeedleSnap: true,  // ~100ms magnetic pull to 0¢ + thicker stroke when in tune (Default ON)
+    basicIdleNeedle: false, // Show needle at center when no note is detected in Basic mode (Default OFF)
     basicGreenString: true, // Highlight tuned strings in green in Basic mode (Default ON)
     basicNeedleCent: 0,
     basicSnapWeight: 0,
@@ -1061,10 +1072,11 @@
       state.tuneMode = (s.tuneMode === 'POLY') ? 'POLY' : 'MONO';
       if (typeof s.maxStrobeDegV3 === 'number') state.maxStrobeDeg = Math.max(0, Math.min(360, Math.round(s.maxStrobeDegV3 / 15) * 15));
       if (typeof s.basicNeedleSnap === 'boolean') state.basicNeedleSnap = s.basicNeedleSnap;
+      if (typeof s.basicIdleNeedle === 'boolean') state.basicIdleNeedle = s.basicIdleNeedle;
       if (typeof s.basicGreenString === 'boolean') state.basicGreenString = s.basicGreenString;
       if (typeof s.proGreenString === 'boolean') state.proGreenString = s.proGreenString;
-      if (typeof s.proLockRangeV4 === 'number') {
-        state.proLockRangeIdx = Math.max(0, Math.min(6, Math.round(s.proLockRangeV4)));
+      if (typeof s.proLockRangeV5 === 'number') {
+        state.proLockRangeIdx = Math.max(0, Math.min(6, Math.round(s.proLockRangeV5)));
       }
       if (typeof s.proPedalMaxH === 'number') state.proPedalMaxH = Math.max(620, Math.min(920, Math.round(s.proPedalMaxH / 20) * 20));
       if (typeof s.proScreenRatioV3 === 'number') state.proScreenRatio = Math.max(0.50, Math.min(1.45, Math.round(s.proScreenRatioV3 * 20) / 20));
@@ -1153,10 +1165,11 @@
         proAuxScaleMode: state.proAuxScaleMode,
         justThirdMarksV3: state.justThirdMarks,
         basicNeedleSnap: state.basicNeedleSnap,
+        basicIdleNeedle: state.basicIdleNeedle,
         basicGreenString: state.basicGreenString,
         proGreenString: state.proGreenString,
         maxStrobeDegV3: state.maxStrobeDeg,
-        proLockRangeV4: state.proLockRangeIdx,
+        proLockRangeV5: state.proLockRangeIdx,
         proPedalMaxH: state.proPedalMaxH,
         proScreenRatioV3: state.proScreenRatio,
         showStompBay: state.showStompBay,
@@ -5150,6 +5163,8 @@
       ctx.fillText(info.lcdMode || info.instName.toUpperCase(), W - 16, 11);
     }
 
+    const basicIdle = (state.inputSource === 'mic' && state.nativeEngineRunning && !state.nativeSignalActive);
+    const showBasicNeedle = !basicIdle || Boolean(state.basicIdleNeedle);
     const clampedCent = Math.max(-50, Math.min(50, state.displayCent));
     const needleCent = Math.max(-50, Math.min(50, state.basicNeedleSnap ? state.basicNeedleCent : state.displayCent));
     const snapW = state.basicNeedleSnap ? Math.max(0, Math.min(1, state.basicSnapWeight || 0)) : 0;
@@ -5184,9 +5199,11 @@
         const segIn = (idx === 0) ? (rInBase - 3) : rInBase;
 
         let active = false;
-        if (idx === 0) active = isLocked;
-        else if (idx < 0 && clampedCent < 0 && clampedCent <= segCent + 2) active = true;
-        else if (idx > 0 && clampedCent > 0 && clampedCent >= segCent - 2) active = true;
+        if (!basicIdle) {
+          if (idx === 0) active = isLocked;
+          else if (idx < 0 && clampedCent < 0 && clampedCent <= segCent + 2) active = true;
+          else if (idx > 0 && clampedCent > 0 && clampedCent >= segCent - 2) active = true;
+        }
 
         let col = '#38bdf8';
         if (idx === 0) col = '#4ade80';
@@ -5203,22 +5220,24 @@
       }
       ctx.globalAlpha = 1;
 
-      const needleAng = -Math.PI / 2 + (needleCent / 50) * halfAngle;
-      const nColor = isLocked ? '#4ade80' : (clampedCent < 0 ? '#38bdf8' : '#fb923c');
-      const innerNeedleR = rInBase - Math.max(14, Math.min(24, H * 0.095));
-      ctx.strokeStyle = nColor;
-      ctx.lineWidth = 3.2 + 1.55 * snapW;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(needleAng) * innerNeedleR, cy + Math.sin(needleAng) * innerNeedleR);
-      ctx.lineTo(cx + Math.cos(needleAng) * (rOutBase + 3.5), cy + Math.sin(needleAng) * (rOutBase + 3.5));
-      ctx.stroke();
+      if (showBasicNeedle) {
+        const needleAng = -Math.PI / 2 + (needleCent / 50) * halfAngle;
+        const nColor = basicIdle ? '#94a3b8' : (isLocked ? '#4ade80' : (clampedCent < 0 ? '#38bdf8' : '#fb923c'));
+        const innerNeedleR = rInBase - Math.max(14, Math.min(24, H * 0.095));
+        ctx.strokeStyle = nColor;
+        ctx.lineWidth = 3.2 + 1.55 * snapW;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(needleAng) * innerNeedleR, cy + Math.sin(needleAng) * innerNeedleR);
+        ctx.lineTo(cx + Math.cos(needleAng) * (rOutBase + 3.5), cy + Math.sin(needleAng) * (rOutBase + 3.5));
+        ctx.stroke();
 
-      ctx.beginPath();
-      ctx.arc(cx + Math.cos(needleAng) * innerNeedleR, cy + Math.sin(needleAng) * innerNeedleR, 3.6 + 0.95 * snapW, 0, Math.PI * 2);
-      ctx.fillStyle = nColor;
-      ctx.fill();
-      ctx.lineCap = 'butt';
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(needleAng) * innerNeedleR, cy + Math.sin(needleAng) * innerNeedleR, 3.6 + 0.95 * snapW, 0, Math.PI * 2);
+        ctx.fillStyle = nColor;
+        ctx.fill();
+        ctx.lineCap = 'butt';
+      }
 
       ctx.save();
       ctx.fillStyle = 'rgba(255,255,255,0.035)';
@@ -5257,23 +5276,25 @@
       ctx.fillStyle = '#15803d';
       ctx.fillText('0', cx, arcTopY - 6);
 
-      const nAng = -Math.PI / 2 + (needleCent / 50) * halfAngle;
-      const perp = nAng + Math.PI / 2;
-      const tipX = cx + Math.cos(nAng) * (rArc - 1);
-      const tipY = cy + Math.sin(nAng) * (rArc - 1);
-      const baseR = rArc - Math.max(36, H * 0.20);
-      const bx = cx + Math.cos(nAng) * baseR;
-      const by = cy + Math.sin(nAng) * baseR;
-      const tipHalf = 3.5 + 1.25 * snapW;
-      const baseHalf = 1.6 + 0.85 * snapW;
-      ctx.fillStyle = isLocked ? '#16a34a' : '#141e1b';
-      ctx.beginPath();
-      ctx.moveTo(tipX + Math.cos(perp) * tipHalf, tipY + Math.sin(perp) * tipHalf);
-      ctx.lineTo(tipX - Math.cos(perp) * tipHalf, tipY - Math.sin(perp) * tipHalf);
-      ctx.lineTo(bx - Math.cos(perp) * baseHalf, by - Math.sin(perp) * baseHalf);
-      ctx.lineTo(bx + Math.cos(perp) * baseHalf, by + Math.sin(perp) * baseHalf);
-      ctx.closePath();
-      ctx.fill();
+      if (showBasicNeedle) {
+        const nAng = -Math.PI / 2 + (needleCent / 50) * halfAngle;
+        const perp = nAng + Math.PI / 2;
+        const tipX = cx + Math.cos(nAng) * (rArc - 1);
+        const tipY = cy + Math.sin(nAng) * (rArc - 1);
+        const baseR = rArc - Math.max(36, H * 0.20);
+        const bx = cx + Math.cos(nAng) * baseR;
+        const by = cy + Math.sin(nAng) * baseR;
+        const tipHalf = 3.5 + 1.25 * snapW;
+        const baseHalf = 1.6 + 0.85 * snapW;
+        ctx.fillStyle = (!basicIdle && isLocked) ? '#16a34a' : '#141e1b';
+        ctx.beginPath();
+        ctx.moveTo(tipX + Math.cos(perp) * tipHalf, tipY + Math.sin(perp) * tipHalf);
+        ctx.lineTo(tipX - Math.cos(perp) * tipHalf, tipY - Math.sin(perp) * tipHalf);
+        ctx.lineTo(bx - Math.cos(perp) * baseHalf, by - Math.sin(perp) * baseHalf);
+        ctx.lineTo(bx + Math.cos(perp) * baseHalf, by + Math.sin(perp) * baseHalf);
+        ctx.closePath();
+        ctx.fill();
+      }
     } else {
       // SMART MODEL
       const rArc = R - 4;
@@ -5282,14 +5303,16 @@
 
       const zeroAng = -Math.PI / 2;
       const curAng = -Math.PI / 2 + (needleCent / 50) * halfAngle;
-      ctx.beginPath();
-      ctx.arc(cx, cy, rArc - 6, Math.min(zeroAng, curAng), Math.max(zeroAng, curAng));
-      ctx.strokeStyle = isLocked ? pal.lock : (clampedCent < 0 ? pal.flat : pal.sharp);
-      ctx.lineWidth = 8;
-      ctx.lineCap = 'round';
-      ctx.globalAlpha = 0.42;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
+      if (!basicIdle) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, rArc - 6, Math.min(zeroAng, curAng), Math.max(zeroAng, curAng));
+        ctx.strokeStyle = isLocked ? pal.lock : (clampedCent < 0 ? pal.flat : pal.sharp);
+        ctx.lineWidth = 8;
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = 0.42;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
 
       for (let c = -50; c <= 50; c += 2.5) {
         const ang = -Math.PI / 2 + (c / 50) * halfAngle;
@@ -5304,20 +5327,24 @@
         ctx.stroke();
       }
 
-      const nColor = isLocked ? pal.lock : (clampedCent < 0 ? pal.flat : pal.sharp);
-      const needleLen = Math.max(24, Math.min(82, H * 0.35));
-      ctx.strokeStyle = nColor;
-      ctx.lineWidth = 3.6 + 1.55 * snapW;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(curAng) * (rArc - needleLen), cy + Math.sin(curAng) * (rArc - needleLen));
-      ctx.lineTo(cx + Math.cos(curAng) * (rArc + 2), cy + Math.sin(curAng) * (rArc + 2));
-      ctx.stroke();
+      if (showBasicNeedle) {
+        const nColor = basicIdle
+          ? (isLightBg ? '#64748b' : '#94a3b8')
+          : (isLocked ? pal.lock : (clampedCent < 0 ? pal.flat : pal.sharp));
+        const needleLen = Math.max(24, Math.min(82, H * 0.35));
+        ctx.strokeStyle = nColor;
+        ctx.lineWidth = 3.6 + 1.55 * snapW;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(curAng) * (rArc - needleLen), cy + Math.sin(curAng) * (rArc - needleLen));
+        ctx.lineTo(cx + Math.cos(curAng) * (rArc + 2), cy + Math.sin(curAng) * (rArc + 2));
+        ctx.stroke();
 
-      ctx.beginPath();
-      ctx.arc(cx + Math.cos(curAng) * (rArc - needleLen), cy + Math.sin(curAng) * (rArc - needleLen), 4.5 + 1.0 * snapW, 0, Math.PI * 2);
-      ctx.fillStyle = nColor;
-      ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(curAng) * (rArc - needleLen), cy + Math.sin(curAng) * (rArc - needleLen), 4.5 + 1.0 * snapW, 0, Math.PI * 2);
+        ctx.fillStyle = nColor;
+        ctx.fill();
+      }
     }
 
     // Center Note Readout (Dedicated Glass Mask Swap on Clip-LCD: English 1-Slot vs S-8 Solfège 2-Slot!)
@@ -5374,8 +5401,8 @@
       // Fixed 3-Slot Etched Bottom Status Row (◀ FLAT | ● IN TUNE ● | SHARP ▶ — inactive stays as LCD ghost!)
       const barY = H - Math.max(11, H * 0.078);
       const ghostTxt = 'rgba(17, 25, 23, 0.125)';
-      const isFlatNow = (!isLocked && clampedCent < 0);
-      const isSharpNow = (!isLocked && clampedCent > 0);
+      const isFlatNow = (!basicIdle && !isLocked && clampedCent < 0);
+      const isSharpNow = (!basicIdle && !isLocked && clampedCent > 0);
 
       ctx.font = `900 ${Math.max(9.5, Math.min(12, Math.min(W * 0.032, H * 0.065))).toFixed(1)}px system-ui, sans-serif`;
       ctx.textBaseline = 'middle';
@@ -5384,7 +5411,7 @@
       ctx.fillStyle = isFlatNow ? onInk : ghostTxt;
       ctx.fillText('◀ FLAT', W * 0.21, barY);
 
-      ctx.fillStyle = isLocked ? '#14532d' : ghostTxt;
+      ctx.fillStyle = (!basicIdle && isLocked) ? '#14532d' : ghostTxt;
       ctx.fillText('● IN TUNE ●', W * 0.50, barY);
 
       ctx.fillStyle = isSharpNow ? onInk : ghostTxt;
@@ -5445,7 +5472,6 @@
       ctx.fillText(octStr, noteDrawX + nameW * 0.5 + octGap, noteCenterY + noteH * 0.20);
 
       const badgeY = H - Math.max(11, H * 0.105);
-      const basicIdle = (state.inputSource === 'mic' && state.nativeEngineRunning && !state.nativeSignalActive);
       ctx.textAlign = 'center';
       if (basicIdle) {
         ctx.font = `800 ${Math.max(10, Math.min(12.5, H * 0.062)).toFixed(1)}px system-ui, sans-serif`;
@@ -6331,6 +6357,7 @@
     document.getElementById('lblBasicStrobeText').textContent = isClipLcd ? t('lblStrobeLcdDisabled') : t('lblStrobeMode');
 
     document.getElementById('chkBasicNeedleSnap').setAttribute('aria-pressed', String(Boolean(state.basicNeedleSnap)));
+    document.getElementById('chkBasicIdleNeedle').setAttribute('aria-pressed', String(Boolean(state.basicIdleNeedle)));
     document.getElementById('chkBasicGreenStr').setAttribute('aria-pressed', String(Boolean(state.basicGreenString)));
     document.getElementById('chkBasicStrNum').setAttribute('aria-pressed', String(state.basicShowStrNum));
     document.getElementById('chkBasicOctave').setAttribute('aria-pressed', String(state.basicShowOctave));
@@ -7996,6 +8023,11 @@
     state.basicNeedleSnap = !state.basicNeedleSnap;
     syncUI();
   });
+  document.getElementById('chkBasicIdleNeedle').addEventListener('click', () => {
+    playClick();
+    state.basicIdleNeedle = !state.basicIdleNeedle;
+    syncUI();
+  });
   document.getElementById('chkBasicGreenStr').addEventListener('click', () => {
     playClick();
     state.basicGreenString = !state.basicGreenString;
@@ -8247,6 +8279,7 @@
     state.basicAccMode = 'auto';
     state.basicLockPrecision = 'normal';
     state.basicNeedleSnap = true;
+    state.basicIdleNeedle = false;
     state.basicGreenString = true;
     state.basicStrobe = false;
     state.basicShowOctave = false;
