@@ -110,6 +110,7 @@ public class MainActivity extends Activity {
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
         settings.setTextZoom(100);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
 
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setWebViewClient(new WebViewClient() {
@@ -142,6 +143,7 @@ public class MainActivity extends Activity {
             backInvokedCallback = this::dispatchBackToWebView;
         }
 
+        webView.clearCache(false);
         webView.loadUrl("file:///android_asset/index.html");
     }
 

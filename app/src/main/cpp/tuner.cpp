@@ -66,6 +66,7 @@ struct PeakFrame {
     const std::vector<double>* prefixCleanPower = nullptr;
     std::size_t cleanBinCount = 0;
     double liveWinFrac = 1.0;
+    double rawHiFlatness = 0.0;  // Unclipped [1150..4500 Hz] spectral flatness (gm/am: friction ~0.60..0.80, tones ~0.08..0.35)
 
     // Fast O(1) clean L2 spectral RMS over [fLow, fHigh] for band-matched SWIPE' normalization
     double bandCleanRms(double fLow, double fHigh) const noexcept {
@@ -231,9 +232,15 @@ public:
         const std::size_t fluxStartBin = std::max<std::size_t>(2, static_cast<std::size_t>(std::ceil(fluxLowHz / bin)));
         const std::size_t fluxEndBin = std::min<std::size_t>(half - 1, static_cast<std::size_t>(std::ceil(2800.0 / bin)));
 
+        const std::size_t hiFlatStartBin = std::max<std::size_t>(2, static_cast<std::size_t>(std::ceil(1150.0 / bin)));
+        const std::size_t hiFlatEndBin = std::min<std::size_t>(
+            half - 1, static_cast<std::size_t>(std::floor(std::min(4500.0, rate * 0.44) / bin)));
         double rawPowerSum = 0.0;
         double activeAmpSum = 0.0;
         std::size_t activeBinCnt = 0;
+        double hiFlatLogSum = 0.0;
+        double hiFlatArithSum = 0.0;
+        std::size_t hiFlatCnt = 0;
         amplitude_[0] = 0.0;
         for (std::size_t k = 1; k < half; ++k) {
             amplitude_[k] = std::hypot(real_[k], imag_[k]) * 4.0 / size_;
@@ -244,8 +251,20 @@ public:
                 activeAmpSum += amplitude_[k];
                 ++activeBinCnt;
             }
+            if (k >= hiFlatStartBin && k <= hiFlatEndBin) {
+                const double aSafe = std::max(1e-12, amplitude_[k]);
+                hiFlatLogSum += std::log(aSafe);
+                hiFlatArithSum += aSafe;
+                ++hiFlatCnt;
+            }
         }
         const double rawSpectralRms = std::sqrt(rawPowerSum);
+        double rawHiFlatness = 0.0;
+        if (hiFlatCnt >= 6 && hiFlatArithSum > static_cast<double>(hiFlatCnt) * 1e-11) {
+            const double gm = std::exp(hiFlatLogSum / static_cast<double>(hiFlatCnt));
+            const double am = hiFlatArithSum / static_cast<double>(hiFlatCnt);
+            rawHiFlatness = std::clamp(gm / std::max(1e-12, am), 0.0, 1.0);
+        }
         const double meanAmp = (activeBinCnt > 0) ? (activeAmpSum / static_cast<double>(activeBinCnt)) : 0.0;
 
         // Estimate broadband background occupancy (distinguishes fan/appliance roar ~0.75 from clean chords/tones <0.08!)
@@ -315,7 +334,7 @@ public:
         } else if (!ambientCalibrated_ && !onsetActive && freeze.count == 0 &&
                    ((inputProfile == InputProfile::mic &&
                      (bgNoiseRatio >= 0.065 || rawSpectralRms * fillComp < baseGate * 1.45) &&
-                     rawSpectralRms * fillComp < baseGate * 8.5) ||
+                     rawSpectralRms * fillComp < baseGate * ((bgNoiseRatio >= 0.20 && rawHiFlatness >= 0.45) ? 64.0 : 8.5)) ||
                     bgNoiseRatio >= 0.30)) {
             // Deferred / stream-wake ambient calibration (compensates partial Hann fill right as mic stream opens!)
             for (std::size_t k = 1; k < half; ++k) {
@@ -389,7 +408,7 @@ public:
                 (k + 1 < half) ? floorAmp_[k + 1] * 0.78 : 0.0
             });
             const double localRef = multiOffsetContinuumFloor(floorAmp_, k, half, bgMeanAmp);
-            // Full-spectrum narrowband stationary spur notch (covers 30/60 Hz appliance harmonics at 120, 181.6, 243.2, 303.2 Hz!):
+            // Full-spectrum narrowband stationary spur notch (covers 50/60 Hz mains and sub-synchronous motor harmonics!):
             // Keeps subtracting pre-learned room spurs even when frozenBin_[k] freezes floor updates during an active note!
             const bool isStationarySpur = (nbFloor > std::max(1e-12, localRef) * 1.95) &&
                                           (nbFloor > baseGate * 0.030 || floorRms > baseGate * 0.18);
@@ -545,7 +564,38 @@ public:
                     const double skirtRatio = skirt2 / gentleC;
                     skirtScore = std::clamp((0.36 - skirtRatio) / 0.23, 0.0, 1.0);
                 }
-                const double peakSharpness = std::clamp(0.54 * curvScore + 0.46 * skirtScore, 0.0, 1.0);
+                double peakSharpness = std::clamp(0.54 * curvScore + 0.46 * skirtScore, 0.0, 1.0);
+                // Out-of-unison piano tricord / multi-string course recovery (>=860 Hz, A5..C8):
+                // Detuned unison strings (8..24c apart, +-1..3 bins in 2048/4096) flatten +-1..2 bin curvature
+                // while dropping steeply outside the +-32c single-semitone cluster at high narrowband SNR.
+                if (peakSharpness < 0.80 && roughBinHz >= 1145.0 && snr >= 9.0 &&
+                    bgNoiseRatio < 0.27 && rawHiFlatness < 0.46) {
+                    const std::size_t uSpan = std::clamp(
+                        static_cast<std::size_t>(std::lround((roughBinHz * 0.019) / std::max(1e-6, bin))),
+                        std::size_t(2), std::size_t(7));
+                    if (k > uSpan && k + uSpan < half) {
+                        const double gentleLu = std::max(1e-12, amplitude_[k - uSpan] - debias * floorAmp_[k - uSpan]);
+                        const double gentleRu = std::max(1e-12, amplitude_[k + uSpan] - debias * floorAmp_[k + uSpan]);
+                        const double outerRatio = 0.5 * (gentleLu + gentleRu) / gentleC;
+                        const double maxOuter = std::max(gentleLu, gentleRu) / gentleC;
+                        if (outerRatio < 0.28 && maxOuter < 0.38) {
+                            // Ensure no lower harmonic-comb sibling sits 68..640 Hz below (above 340 Hz; protects guitar/bass 14f..24f!)
+                            const double loHzFloor = std::max(340.0, roughBinHz - 640.0);
+                            const std::size_t loCombMin = static_cast<std::size_t>(std::max(1.0, std::floor(loHzFloor / std::max(1e-6, bin))));
+                            const std::size_t loCombMax = static_cast<std::size_t>(std::max(1.0, std::floor((roughBinHz - 68.0) / std::max(1e-6, bin))));
+                            double maxLoSibling = 0.0;
+                            if (loCombMax < k && loCombMin <= loCombMax) {
+                                for (std::size_t j = loCombMin; j <= loCombMax; ++j) {
+                                    maxLoSibling = std::max(maxLoSibling, amplitude_[j] - debias * floorAmp_[j]);
+                                }
+                            }
+                            if (maxLoSibling < gentleC * 0.20) {
+                                const double unisonSharp = std::clamp((0.36 - outerRatio) / 0.24, 0.0, 0.86);
+                                peakSharpness = std::max(peakSharpness, unisonSharp);
+                            }
+                        }
+                    }
+                }
 
                 if (trueAmp >= strongest * 0.0020 || snr >= 2.40) {
                     const double interpHz = (k + offset) * bin;
@@ -570,7 +620,7 @@ public:
         }
         previousEnd_ = end;
         std::sort(peaks_.begin(), peaks_.end(), [](const Peak& a, const Peak& b) { return a.hz < b.hz; });
-        return {peaks_, bin, strongest, spectralRms, rawSpectralRms, highBandRms, onsetFluxRms, bgNoiseRatio, maxSnr, musicalStrongest, musicalRms, &cleanAmp_, &floorAmp_, &prefixCleanPower_, half, liveWinFrac};
+        return {peaks_, bin, strongest, spectralRms, rawSpectralRms, highBandRms, onsetFluxRms, bgNoiseRatio, maxSnr, musicalStrongest, musicalRms, &cleanAmp_, &floorAmp_, &prefixCleanPower_, half, liveWinFrac, rawHiFlatness};
     }
 
     // Calibrates ambient background & stationary appliance spurs during pre-gate silence (rms < effectiveGate)
@@ -982,7 +1032,7 @@ public:
             } else if (!ambientCal && !upperHarmonicBandOnly && !onsetActive && freeze.count == 0 &&
                        ((inputProfile == InputProfile::mic &&
                          (bgNoiseRatio >= 0.065 || rawTimeRms * nsdfFillComp < baseGate * 1.35) &&
-                         rawTimeRms * nsdfFillComp < baseGate * 8.5) ||
+                         rawTimeRms * nsdfFillComp < baseGate * ((bgNoiseRatio >= 0.20) ? 64.0 : 8.5)) ||
                         bgNoiseRatio >= 0.30)) {
                 for (std::size_t k = 0; k <= half; ++k) {
                     const double compM = powerScratch_[k] * nsdfFillComp;
@@ -1907,7 +1957,7 @@ struct KalmanOneEuroTracker {
 
         const double vEff = (1.30 * coherentSpeed + microRestore) * wTrust;
         const double pegBoostFc = (slew01 > 0.08)
-            ? (slew01 * std::clamp(1.65 + 0.82 * std::abs(effInnov), 1.65, 9.60))
+            ? (slew01 * std::clamp(2.85 + 0.85 * std::abs(effInnov), 2.85, 9.60))
             : 0.0;
         const double fc = std::clamp(fcMinHz + betaSpeed * std::pow(vEff, 1.48) + pegBoostFc, fcMinHz, 12.5);
         const double alpha1E = std::clamp(1.0 - std::exp(-tau * fc * safeDt), 0.0008, 0.86);
@@ -2174,7 +2224,7 @@ public:
         }
 
         // If transitioning from complete idle (!wasAnyActive) with ONLY 1 isolated string detected on MIC,
-        // require 3 consecutive hits (~71 ms) to prevent momentary room/body ghosts (like 5A at 1:04),
+        // require 3 consecutive hits (~71 ms) to prevent momentary single-string room/body resonance ghosts,
         // while multi-string strums (found >= 2) light up immediately at 2 hits!
         if (!wasAnyActive && found == 1 && inputProfile == InputProfile::mic) {
             slotReqHits[voices[0].slot] = std::max(slotReqHits[voices[0].slot], 3u);
@@ -2440,6 +2490,11 @@ public:
     bool trackAtCrest(std::size_t idx) const noexcept {
         return idx < kTrackHarmonics && crestMag_[idx] > 1e-9 && mag_[idx] >= crestMag_[idx] * 0.78;
     }
+    bool trackOnSlewCrest(std::size_t idx) const noexcept {
+        return idx < kTrackHarmonics && slewCrestMag_[idx] > 1e-9 &&
+               mag_[idx] >= slewCrestMag_[idx] * 0.62 &&
+               phaseResid_[idx] < 0.14 && spurRatio_[idx] < 0.16;
+    }
 
     void setDisplayTarget(double refTargetF0) noexcept {
         if (refTargetF0 > 0.0 && refTargetF0 != displayTargetF0_) {
@@ -2669,8 +2724,9 @@ public:
                     const double mag = 2.0 * std::hypot(w2Re_[m], w2Im_[m]);
                     mag_[m] = (mag_[m] <= 0.0) ? mag : (0.80 * mag_[m] + 0.20 * mag);
                     crestMag_[m] = (mag_[m] >= crestMag_[m]) ? mag_[m] : (crestMag_[m] * 0.99886);
-                    // 0.52s short-horizon crest tracks exponential guitar decay while catching 80-250ms beat troughs!
-                    slewCrestMag_[m] = (mag_[m] >= slewCrestMag_[m]) ? mag_[m] : (slewCrestMag_[m] * 0.9952);
+                    // 0.26s short-horizon crest follows fast natural decay (up to ~35 dB/s) while catching sharp V-shaped beat troughs
+                    const double slewDecay = std::exp(-dtSub / 0.26);
+                    slewCrestMag_[m] = (mag_[m] >= slewCrestMag_[m]) ? mag_[m] : (slewCrestMag_[m] * slewDecay);
                     if (mag_[m] >= peakTrackMag_[m]) {
                         peakTrackMag_[m] = mag_[m];
                         minDecayMag_[m] = mag_[m];
@@ -2787,7 +2843,7 @@ public:
                 straight5Arr[m] = 0.0;
             }
 
-            // Compute exact baseline v0.0.2 trackHz_[m] first so noise-floor lookup is bit-exact when stationary
+            // Compute stationary full-window trackHz_[m] first so per-bin noise-floor lookup stays consistent before peg-slew promotion
             double baseChosenHz = fullHz;
             const bool baseHealthy = (mag_[m] >= crestMag_[m] * 0.68) && (mag_[m] >= baseGate * 0.14);
             if (regCount_[m] >= 16 && baseHealthy) {
@@ -2832,21 +2888,18 @@ public:
         // - Opposite-sign partial motion vetoes polarization beats, NEVER vetoing same-sign partials!
         int posVoters = 0, negVoters = 0;
         int posOppose = 0, negOppose = 0;
-        bool hasDominantSpur = false;
-        for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
-            if (activeBand[m] && confidence_[m] >= 0.35 && spurRatio_[m] >= 0.24) {
-                hasDominantSpur = true;
-            }
-        }
+        int survivingCleanCnt = 0;
+        bool singleCarrierUltraClean = false;
         double minVoterSpan = 1e9, maxVoterSpan = -1e9, maxVoterLead = 0.0;
-        if (!hasDominantSpur && samplesOnTarget_ >= static_cast<std::size_t>(rate * 0.48) && maxCleanCarrier > 1e-9) {
+        if (samplesOnTarget_ >= static_cast<std::size_t>(rate * 0.48) && maxCleanCarrier > 1e-9) {
             const double minSpanReq = isMic_ ? 0.36 : 0.26;
             const double minLeadReq = isMic_ ? 0.16 : 0.12;
             for (std::size_t m = 0; m < kTrackHarmonics; ++m) {
                 if (!activeBand[m] || regCount_[m] < 24 || confidence_[m] < 0.40) continue;
                 if (cleanMag_[m] < maxCleanCarrier * 0.18) continue;
                 if (spurRatio_[m] >= 0.18 || residShortArr[m] >= 0.15) continue;
-                if (mag_[m] < slewCrestMag_[m] * 0.64) continue;
+                ++survivingCleanCnt;
+                if (mag_[m] < slewCrestMag_[m] * 0.58) continue;
 
                 const double leadC = signedLeadArr[m];
                 const double span2C = span3ShortArr[m];
@@ -2856,13 +2909,20 @@ public:
                 // Strict monotonic straightness >= 0.78 (no high-lead bypass!) blocks 5-7 Hz vocal vibrato 100%!
                 if (straight5Arr[m] < 0.78) continue;
 
+                const bool soloCrestOk = !isMic_ || (crestMag_[m] > 1e-9 && mag_[m] >= crestMag_[m] * 0.62);
+                const bool soloQual = (soloCrestOk && confidence_[m] >= 0.72 && cnr_[m] >= 8.0 &&
+                                       spurRatio_[m] < 0.08 && residShortArr[m] < 0.09 &&
+                                       mag_[m] >= slewCrestMag_[m] * 0.72 && straight5Arr[m] >= 0.88 &&
+                                       std::abs(span2C) >= (isMic_ ? 0.48 : 0.28));
                 if (span2C >= minSpanReq && leadC >= minLeadReq) {
                     ++posVoters;
+                    if (soloQual) singleCarrierUltraClean = true;
                     minVoterSpan = std::min(minVoterSpan, span2C);
                     maxVoterSpan = std::max(maxVoterSpan, span2C);
                     maxVoterLead = std::max(maxVoterLead, std::max(leadC, span2C * 0.90));
                 } else if (span2C <= -minSpanReq && leadC <= -minLeadReq) {
                     ++negVoters;
+                    if (soloQual) singleCarrierUltraClean = true;
                     minVoterSpan = std::min(minVoterSpan, span2C);
                     maxVoterSpan = std::max(maxVoterSpan, span2C);
                     maxVoterLead = std::max(maxVoterLead, std::max(-leadC, -span2C * 0.90));
@@ -2872,9 +2932,11 @@ public:
         const double meanAbsSpan = 0.5 * std::abs(minVoterSpan + maxVoterSpan);
         const bool tightHarmonicAgreement = (maxVoterSpan >= minVoterSpan) &&
             ((maxVoterSpan - minVoterSpan) <= (0.65 + 0.42 * meanAbsSpan));
+        const bool allowSingleTailVote = (survivingCleanCnt == 1 && singleCarrierUltraClean);
+        const int reqVoters = allowSingleTailVote ? 1 : 2;
         const int hopDir = (!tightHarmonicAgreement) ? 0
-                         : ((posVoters >= 2 && negOppose == 0) ? 1
-                         : ((negVoters >= 2 && posOppose == 0) ? -1 : 0));
+                         : ((posVoters >= reqVoters && negOppose == 0) ? 1
+                         : ((negVoters >= reqVoters && posOppose == 0) ? -1 : 0));
         if (hopDir != 0) {
             if (hopDir == coDirSign_) {
                 if (coDirHops_ < 16) ++coDirHops_;
@@ -2883,8 +2945,9 @@ public:
                 coDirHops_ = 1;
             }
             const int maxVoters = std::max(posVoters, negVoters);
-            if (coDirHops_ >= 2 || (maxVoters >= 3 && maxVoterLead >= 0.85)) {
-                const double strength = std::clamp((maxVoterLead - 0.18) / 0.75, 0.82, 1.0);
+            const unsigned reqCoHops = allowSingleTailVote ? 3u : 2u;
+            if (coDirHops_ >= reqCoHops || (maxVoters >= 3 && maxVoterLead >= 0.85)) {
+                const double strength = std::clamp((maxVoterLead - 0.15) / 0.75, 0.82, 1.0);
                 pegSlewStrength_ = std::max(pegSlewStrength_ * 0.82, strength);
                 if (pegSlewStrength_ >= 0.65) {
                     shortHoldHops_ = 7u;
@@ -3062,7 +3125,11 @@ public:
             }
             if (rwSum > 1e-18) meanC = rcSum / rwSum;
         }
-        if (loneSub102Mic1f) {
+        const bool verifiedSolo1f = (confidence_[0] >= 0.68 && cnr_[0] >= 7.0 &&
+                                     spurRatio_[0] < 0.10 && phaseResid_[0] < 0.12 &&
+                                     slewCrestMag_[0] > 1e-9 && mag_[0] >= slewCrestMag_[0] * 0.65 &&
+                                     !surgeDetected_);
+        if (loneSub102Mic1f && !verifiedSolo1f && pegSlewStrength_ < 0.35) {
             meanC = std::clamp(meanC, -2.2, 2.2);
         }
         outF0 = ncoF0_ * std::exp2(meanC / 1200.0);
@@ -3371,10 +3438,12 @@ public:
         sequence_ = inputSamples_ = end_ = subEnd_ = 0;
         streamLive_ = false;
         delayIndex_ = subDelayIndex_ = 0;
-        prevRms_ = envRms_ = envMusicalRms_ = prevHighBandRms_ = prevMusicalSpecRms_ = prevCleanSpecRms_ = lastBgNoiseRatio_ = hopSum_ = energy_ = hopPeak_ = 0.0;
+        prevRms_ = envRms_ = envMusicalRms_ = ambientEnvRms_ = prevHighBandRms_ = prevMusicalSpecRms_ = prevCleanSpecRms_ = lastBgNoiseRatio_ = hopSum_ = energy_ = hopPeak_ = 0.0;
+        onsetActiveHops_ = 0;
         polyFreezeTailHops_ = 0;
         attackHoldHops_ = 0;
         idleSilenceHops_ = 0;
+        liveSignalHops_ = 0;
         hmm_.reset();
         fletcher_.reset();
         hopClipped_ = false;
@@ -3474,7 +3543,7 @@ private:
             if (isIntegerHarmonicOrSub(fNew, fOld)) return true;
             if (fNew <= 0.0 || fOld <= 0.0) return false;
             constexpr double kFracRatios[] = {
-                0.40 /* 2/5 */, 0.60 /* 3/5 */, 2.50 /* 5/2 */
+                0.40 /* 2/5 */, 0.60 /* 3/5 */, 0.6666667 /* 2/3 */, 1.50 /* 3/2 */, 2.50 /* 5/2 */
             };
             for (double r : kFracRatios) {
                 if (std::abs(cents(fNew, fOld * r)) <= 55.0) return true;
@@ -3614,24 +3683,66 @@ private:
             const double bestVoiced = *std::max_element(logPost_.begin() + 1, logPost_.begin() + maxS + 1);
             nextLog[0] = std::max(logPost_[0], bestVoiced - cExit); // l_obs(Unvoiced) == 0.0
 
+            bool hasEarlySubFundReplacement = false;
+            if (activeState_ > 0 && voicedHops_ <= 64 && activeHz_ > 70.0 && activeHz_ <= 215.0 &&
+                !obs[static_cast<std::size_t>(activeState_)].valid) {
+                for (int s = 1; s <= maxS; ++s) {
+                    const auto& cSub = obs[static_cast<std::size_t>(s)];
+                    if (cSub.valid && cSub.hz >= 26.0 && cSub.hz < 68.0 &&
+                        (activeHz_ >= 85.5 || cSub.hz < 38.0) && cSub.score >= thetaHold &&
+                        isUpperIntegerOvertone(activeHz_, cSub.hz)) {
+                        hasEarlySubFundReplacement = true;
+                        break;
+                    }
+                }
+            }
             // States 1..maxS (Voiced) Viterbi recursion:
             for (int s = 1; s <= maxS; ++s) {
                 const auto& cand = obs[static_cast<std::size_t>(s)];
-                double lObs = -1.15; // Penalty when state s has no valid periodic candidate in this hop
+                double lObs = (hasEarlySubFundReplacement && s == activeState_) ? -6.50 : -1.15;
                 if (cand.valid) {
                     const bool isContinuing = (s == activeState_) ||
                         (chromaticMode && activeState_ > 0 && std::abs(s - activeState_) == 1 &&
                          activeHz_ > 0.0 && std::abs(cents(cand.hz, activeHz_)) <= 72.0);
-                    const bool genuineDownwardPluck = (onsetActive && activeState_ > 0 && activeHz_ > 0.0 &&
-                                                       cand.hz < activeHz_ * 0.78 && cand.score >= thetaEnter);
+                    const bool earlySubFundHandoff = (activeState_ > 0 && voicedHops_ <= 64 &&
+                                                      activeHz_ > 70.0 && activeHz_ <= 215.0 &&
+                                                      !obs[static_cast<std::size_t>(activeState_)].valid &&
+                                                      cand.hz >= 26.0 && cand.hz < 68.0 &&
+                                                      (activeHz_ >= 85.5 || cand.hz < 38.0) && cand.score >= thetaHold &&
+                                                      isUpperIntegerOvertone(activeHz_, cand.hz));
+                    const bool genuineDownwardPluck = ((onsetActive && activeState_ > 0 && activeHz_ > 0.0 &&
+                                                        cand.hz < activeHz_ * 0.78 && cand.score >= thetaEnter) ||
+                                                       earlySubFundHandoff);
                     const double refAnchor = (activeState_ > 0 && activeHz_ > 0.0) ? activeHz_ : releaseAnchorHz_;
-                    const bool weakMuteSqueak = (!isContinuing && refAnchor > 0.0 && cand.hz > refAnchor * 1.85 &&
+                    const bool fromLowMidAnchor = (refAnchor > 0.0 && refAnchor < 1100.0 &&
+                                                   ((activeState_ > 0 && voicedHops_ >= 4) ||
+                                                    (activeState_ == 0 && releaseAnchorHops_ > 0)));
+                    const bool verifiedTrebleStrike = (cand.valid && cand.hz > 1150.0 &&
+                                                       cand.clarity >= 0.70 &&
+                                                       cand.score >= thetaEnter + 0.35 &&
+                                                       (!fromLowMidAnchor || (onsetActive && energeticNewImpact)) &&
+                                                       (releaseAnchorHz_ <= 0.0 ||
+                                                        std::abs(cents(cand.hz, releaseAnchorHz_)) > 65.0 ||
+                                                        onsetActive));
+                    const bool weakMuteSqueak = (!isContinuing && !verifiedTrebleStrike &&
+                                                 refAnchor > 0.0 && cand.hz > refAnchor * 1.45 &&
                                                  lastNotePeakRms_ > 0.0 && !energeticNewImpact &&
-                                                 ((activeState_ > 0 && voicedHops_ >= 8) || (activeState_ == 0 && releaseAnchorHops_ > 40)));
+                                                 ((activeState_ > 0 && voicedHops_ >= 6) || (activeState_ == 0 && releaseAnchorHops_ > 32)));
+                    const bool releaseHarmOrSubGhost = (activeState_ == 0 && releaseAnchorHz_ > 0.0 &&
+                        (isUpperIntegerOvertone(cand.hz, releaseAnchorHz_) ||
+                         (releaseAnchorHops_ > 48 && !onsetActive &&
+                          cand.hz < releaseAnchorHz_ * 0.78 && cand.hz >= releaseAnchorHz_ * 0.155 &&
+                          isHarmonicOrSubRatio(cand.hz, releaseAnchorHz_))));
                     const bool unpluckedHarmGhost = (!isContinuing && (!hardPluckOnset || !energeticNewImpact) && !genuineDownwardPluck &&
                         ((activeState_ > 0 && activeHz_ > 0.0 && isHarmonicOrSubRatio(cand.hz, activeHz_)) ||
-                         (activeState_ == 0 && releaseAnchorHz_ > 0.0 && isUpperIntegerOvertone(cand.hz, releaseAnchorHz_))));
-                    if ((zombieTailBlocked || unpluckedHarmGhost || weakMuteSqueak) && !isContinuing) {
+                         releaseHarmOrSubGhost));
+                    const bool dyingMidToLowGhost = (!isContinuing && !onsetActive && !energeticNewImpact &&
+                        cand.hz < 185.0 &&
+                        !(cand.clarity >= 0.84 && cand.score >= thetaEnter + 0.80) &&
+                        ((activeState_ > 0 && activeHz_ >= 280.0 && voicedHops_ >= 5) ||
+                         (activeState_ == 0 && releaseAnchorHz_ >= 280.0 && releaseAnchorHops_ > 44)));
+                    const bool effZombieTail = zombieTailBlocked && !verifiedTrebleStrike;
+                    if ((effZombieTail || unpluckedHarmGhost || weakMuteSqueak || dyingMidToLowGhost) && !isContinuing) {
                         lObs = -1.60;
                     } else {
                         const double quietNoOnsetMargin = (!isContinuing && activeState_ == 0 && !onsetActive &&
@@ -3647,11 +3758,20 @@ private:
                 double bestPrior = logPost_[s];
 
                 // Transition from Unvoiced (0 -> s):
-                // Only valid when the HMM is actually in State 0 (prevents zero-hop p -> 0 -> s tunneling around cJump!)
-                if (activeState_ == 0 || onsetActive) {
+                // Only valid when the HMM is actually in State 0, or on a fresh onset (except when an active >=840 Hz
+                // high note is ringing and a <260 Hz keybed-thud/subharmonic candidate tries to tunnel around cJump!)
+                const bool blockTrebleToLowTunnel = (activeState_ > 0 && activeHz_ >= 840.0 &&
+                                                     cand.valid && cand.hz < 260.0 &&
+                                                     !(energeticNewImpact && cand.clarity >= 0.80 && cand.score >= thetaEnter + 0.75));
+                if ((activeState_ == 0 || onsetActive) && !blockTrebleToLowTunnel) {
                     const bool ultraCleanLabTone = (activeState_ == 0 && releaseEnvRms_ <= 0.0 &&
                                                     cand.valid && cand.clarity >= 0.93 && cand.score >= 3.55);
-                    const double cEnter = ultraCleanLabTone ? 0.15 : 1.85;
+                    const bool crispHighRegisterPing = (cand.valid &&
+                                                        cand.hz > 1150.0 &&
+                                                        (onsetActive || (spectralRms >= baseGate * 2.8 && cand.score >= thetaEnter + 0.75)) &&
+                                                        cand.clarity >= 0.72 &&
+                                                        cand.score >= (strongMode ? 2.15 : ((cand.hz >= 2300.0) ? 1.96 : 2.12)));
+                    const double cEnter = ultraCleanLabTone ? 0.15 : (crispHighRegisterPing ? (((strongMode && cand.hz >= 2020.0) || (!strongMode && cand.hz >= 2300.0)) ? 0.34 : 0.52) : 1.85);
                     bestPrior = std::max(bestPrior, logPost_[0] - cEnter);
                 }
 
@@ -3671,18 +3791,32 @@ private:
                     double cJump = 4.20;
                     if (cand.valid && activeHz_ > 0.0 && isHarmonicOrSubRatio(cand.hz, activeHz_)) {
                         // Require an actual physical pluck impact (hardPluckOnset) to jump onto an integer harmonic/subharmonic
-                        // of the currently ringing note; blocks mid-decay beat rebounds from flipping D3->A4(3f), B3->B4(2f), E4->E5(2f)!
-                        cJump = hardPluckOnset ? 1.40 : 10.50;
-                    } else if (cand.valid && activeHz_ >= 75.0 && cand.hz < 74.0 &&
+                        // of the currently ringing note; for multi-octave drops from >=840 Hz into <260 Hz (e.g. B6/13=Eb3, G6/11=D3),
+                        // require energeticNewImpact + >=0.78 clarity so keybed/damper thuds never hijack active high notes!
+                        const bool deepTrebleSubDrop = (activeHz_ >= 840.0 && cand.hz < 260.0);
+                        const bool allowHarmJump = deepTrebleSubDrop
+                            ? (energeticNewImpact && onsetActive && cand.clarity >= 0.78 && cand.score >= thetaEnter + 0.65)
+                            : (hardPluckOnset || (onsetActive && activeHz_ > 900.0 && cand.hz < activeHz_ * 0.56 &&
+                                                  cand.clarity >= 0.62 && cand.score >= thetaEnter + 0.25));
+                        cJump = allowHarmJump ? 1.30 : 10.50;
+                    } else if (cand.valid &&
+                               ((activeHz_ >= 75.0 && cand.hz < 74.0) ||
+                                (activeHz_ >= 280.0 && cand.hz < 185.0 && !energeticNewImpact)) &&
                                (!onsetActive || spectralRms < baseGate * 1.35) &&
                                !(cand.clarity >= 0.86 && cand.score >= thetaEnter + 0.95 &&
                                  releaseEnvRms_ > 0.0 && spectralRms > releaseEnvRms_ * 1.55)) {
-                        // Block dying notes / brief chimes (>=75 Hz) from tunneling downward into sub-gate B1 (60.6 Hz) / B0!
-                        cJump = 7.40;
-                    } else if (cand.valid && activeHz_ > 0.0 && cand.hz > activeHz_ * 1.85 &&
-                               voicedHops_ >= 8 && lastNotePeakRms_ > 0.0 && !energeticNewImpact) {
-                        // Block near-gate finger-mute damping squeaks (e.g. 6E2 -> C5 523 Hz / B3 247 Hz) from stealing display on release!
+                        // Block dying notes (>=75 Hz -> <74 Hz, or >=280 Hz -> <185 Hz) from tunneling into room-noise chimeras on decay!
+                        cJump = 7.60;
+                    } else if (cand.valid && activeHz_ > 0.0 && cand.hz > activeHz_ * 1.45 &&
+                               voicedHops_ >= 6 && lastNotePeakRms_ > 0.0 && !energeticNewImpact &&
+                               !(activeHz_ >= 1100.0 && cand.hz > 1150.0 && cand.clarity >= 0.70 && cand.score >= thetaEnter + 0.35)) {
+                        // Block near-gate finger-mute damping squeaks (e.g. 6E2 -> C5 / B3) from stealing display on release!
                         cJump = 8.80;
+                    } else if (cand.valid &&
+                               ((activeHz_ > 1150.0 && cand.hz < 350.0) || (activeHz_ >= 840.0 && cand.hz < 260.0)) &&
+                               !(energeticNewImpact && cand.clarity >= 0.82 && cand.score >= thetaEnter + 0.80)) {
+                        // Block 1-2 hop mechanical keybed/damper thumps (<260..350 Hz) from hijacking an active >=840 Hz high note
+                        cJump = 6.80;
                     } else if (onsetActive) {
                         cJump = 1.25;
                     } else if (cand.valid && releaseEnvRms_ > 0.0 &&
@@ -3917,6 +4051,12 @@ private:
 
     void clearMonoTrackState() noexcept {
         weakWakeHops_ = 0;
+        for (std::size_t i = 0; i <= CausalPitchHmm::kMaxVoices; ++i) {
+            prevTrebleAge_[i] = 0;
+            prevTrebleCandHz_[i] = 0.0;
+            prevTrebleCandScore_[i] = 0.0;
+        }
+        if (recentTrebleHoldHops_ > 0) --recentTrebleHoldHops_;
         hmm_.forceUnvoiced(prevCleanSpecRms_);
         resetNoteLoopOnly();
     }
@@ -3937,6 +4077,8 @@ private:
         noteTrackHops_ = 0;
         pllCoastHops_ = 0;
         pegCatchupHops_ = 0;
+        slowPegVotes_ = 0;
+        lastSlowPegDelta_ = 0.0;
         lastPegSlew01_ = 0.0;
         lowPersistHz_ = 0.0;
         pendingLowPersistHz_ = 0.0;
@@ -4014,13 +4156,19 @@ private:
                     bestIdx = i;
                 }
             }
-            if (config_.monoSnapRangeCents > 0.0 && bestAbs > config_.monoSnapRangeCents) return false;
+            const double snapLim = (hmm_.isVoiced() && hmm_.activeMatchedStr_ == static_cast<int>(bestIdx))
+                ? (config_.monoSnapRangeCents + 12.0)
+                : config_.monoSnapRangeCents;
+            if (config_.monoSnapRangeCents > 0.0 && bestAbs > snapLim) return false;
             outTargetHz = config_.targetsHz[bestIdx];
             outMatchedString = static_cast<int>(bestIdx);
             return true;
         }
 
         const double semitones = std::round(12.0 * std::log2(hz / config_.referenceHz));
+        if (semitones > 39.0 || hz > config_.referenceHz * std::exp2(39.56 / 12.0)) {
+            return false;
+        }
         outTargetHz = config_.referenceHz * std::exp2(semitones / 12.0);
         outMatchedString = -1;
         return true;
@@ -4121,13 +4269,30 @@ private:
                     if (bridgePicked89Pair) {
                         continue;
                     }
+                    // Speaker-attenuated <66 Hz bass (e.g. soft EP G1 49 Hz): 2f (<115 Hz) is rolled off >=2.4x below 4f
+                    // while 3f & 4f are phase-locked harmonics -- physically impossible for a {2*f0, 3*f0} two-key dyad!
+                    const bool speakerCut2fUnder34 = (candHz < 66.0 && pk2 && pk3 && pk4 &&
+                                                      pk2->snr >= 2.35 && pk3->snr >= 3.20 && pk4->snr >= 2.75 &&
+                                                      pk4->amplitude >= pk2->amplitude * 2.4 &&
+                                                      pk4->amplitude >= pk3->amplitude * 0.075 &&
+                                                      std::abs(cents(pk4->hz * 0.25, pk3->hz / 3.0)) <= 16.0);
+                    if (speakerCut2fUnder34) {
+                        continue;
+                    }
                     if (!componentAlreadyRinging &&
                         pk2 && pk2->snr >= 2.55 &&
-                        pk3 && pk3->snr >= 2.55 &&
-                        ((pk4 && pk4->snr >= 2.40) || (pk6 && pk6->snr >= 2.65))) {
+                        pk3 && pk3->snr >= 2.55) {
                         const double f2Base = pk2->hz * 0.5;
                         const double c32 = cents(pk3->hz / 3.0, f2Base);
-                        if (c32 >= -1.75 && c32 <= 22.0) {
+                        if (((pk4 && pk4->snr >= 2.40) || (pk6 && pk6->snr >= 2.65)) &&
+                            c32 >= -1.75 && c32 <= 22.0) {
+                            continue;
+                        }
+                        // Hollow Electric Piano (Rhodes / tine) sub-bass (<68 Hz): strong 2f+3f locked to single tine
+                        // (c32 >= -1.15c excludes two-key 12-TET fifths at -1.955c) with 4f & 6f absent.
+                        if (candHz < 68.0 && pk2->snr >= 2.90 && pk3->snr >= 2.90 &&
+                            pk2->sharpness >= 0.44 && pk3->sharpness >= 0.44 &&
+                            c32 >= -1.15 && c32 <= 18.0) {
                             continue;
                         }
                     }
@@ -4151,7 +4316,7 @@ private:
 
         // 1. Collect deduplicated fundamental hypotheses (zero heap allocations):
         //    Push direct spectral peaks & shortest-lag NSDF maxima FIRST before subharmonic divisions
-        //    so high-frequency tones (e.g. C7 2093 Hz where NSDF has 70+ multiple-period lobes) are never crowded out!
+        //    so high-frequency tones (e.g. C7 where NSDF has 70+ multiple-period lobes) are never crowded out!
         std::array<double, 96> rawPool{};
         std::size_t rawCnt = 0;
         const double mergeRatio = std::exp2(22.0 / 1200.0);
@@ -4183,6 +4348,35 @@ private:
         for (auto it = topPeaks.begin(); it != topEnd; ++it) {
             if (it->snr < 2.45) break;
             pushCand(it->hz);
+        }
+        if (upperHz > 1150.0) {
+            double midHi1Hz = 0.0, midHi1Snr = 0.0;
+            double midHi2Hz = 0.0, midHi2Snr = 0.0;
+            double ultHi1Hz = 0.0, ultHi1Snr = 0.0;
+            double ultHi2Hz = 0.0, ultHi2Snr = 0.0;
+            for (const auto& pk : peaks.peaks) {
+                if (pk.hz <= 1150.0 || pk.hz > upperHz) continue;
+                if (pk.snr < 2.55 || pk.sharpness < 0.46) continue;
+                if (pk.hz < 2850.0) {
+                    if (pk.snr > midHi1Snr) {
+                        midHi2Snr = midHi1Snr; midHi2Hz = midHi1Hz;
+                        midHi1Snr = pk.snr;    midHi1Hz = pk.hz;
+                    } else if (pk.snr > midHi2Snr) {
+                        midHi2Snr = pk.snr;    midHi2Hz = pk.hz;
+                    }
+                } else {
+                    if (pk.snr > ultHi1Snr) {
+                        ultHi2Snr = ultHi1Snr; ultHi2Hz = ultHi1Hz;
+                        ultHi1Snr = pk.snr;    ultHi1Hz = pk.hz;
+                    } else if (pk.snr > ultHi2Snr) {
+                        ultHi2Snr = pk.snr;    ultHi2Hz = pk.hz;
+                    }
+                }
+            }
+            if (midHi1Hz > 0.0) pushCand(midHi1Hz);
+            if (midHi2Hz > 0.0) pushCand(midHi2Hz);
+            if (ultHi1Hz > 0.0) pushCand(ultHi1Hz);
+            if (ultHi2Hz > 0.0) pushCand(ultHi2Hz);
         }
 
         // 1b. First 12 shortest-lag (highest-Hz) NSDF maxima + Top-12 highest-clarity long-lag NSDF maxima
@@ -4272,12 +4466,18 @@ private:
             ? lockIn_.carrierF0()
             : (hmm_.isVoiced() ? hmm_.activeHz_ : 0.0);
         const double lingerOldHz = (hmm_.prevNoteHops_ > 0) ? hmm_.prevNoteHz_ : 0.0;
-        auto matchesLingeringNoteHarmonic = [&](double fTest, double candHz, bool candIsActiveCont) noexcept -> bool {
+        auto matchesLingeringNoteHarmonic = [&](double fTest, double candHz, bool candIsActiveCont,
+                                                double subPkAmp = 0.0, double cand1fAmp = 0.0, int candUpperHarms = 1) noexcept -> bool {
             // Never exempt the old string we just switched away from (prevents onset ping-pong bounce-back!)
             if (lingerOldHz > 0.0 && std::abs(cents(candHz, lingerOldHz)) <= 65.0) {
                 return false;
             }
             if (onsetActive && !candIsActiveCont && prevHz > 0.0 && std::abs(cents(candHz, prevHz)) > 65.0) {
+                if (candHz > 1150.0 && candUpperHarms == 0 &&
+                    CausalPitchHmm::isUpperIntegerOvertone(candHz, prevHz) &&
+                    cand1fAmp > 0.0 && subPkAmp >= cand1fAmp * 0.10) {
+                    return false;
+                }
                 const double r = std::round(fTest / prevHz);
                 if (r >= 1.0 && r <= 12.0 && std::abs(cents(fTest, prevHz * r)) <= 42.0) return true;
             }
@@ -4292,6 +4492,80 @@ private:
             ? std::max(1e-9, peaks.musicalRms * 1.41421356)
             : fullNormDenom;
 
+        // Pre-identify dominant isolated >1150 Hz treble sinusoid (if any) to veto 1/5..1/68 NSDF subharmonic chimeras
+        // (f_treble / M landing in the bass/midrange for M = 5..68, e.g. E6 / 13 -> G#2) even over loud <360 Hz keybed thuds!
+        double isoTrebleHz = 0.0;
+        double isoTrebleAmp = 0.0;
+        int isoMidOvertones = 0;
+        if (isMic && config_.stringCount == 0 && config_.lockedTargetHz <= 0.0) {
+            double bestTrScore = 0.0;
+            for (const auto& pk : peaks.peaks) {
+                if (pk.hz <= 1150.0 || pk.hz > upperHz) continue;
+                if (pk.snr >= 3.85 && pk.sharpness >= 0.58 && (pk.coherence >= 0.52 || (onsetActive && pk.snr >= 5.2))) {
+                    const double sc = pk.snr * (0.4 + 0.6 * pk.sharpness);
+                    if (sc > bestTrScore) {
+                        bestTrScore = sc;
+                        isoTrebleHz = pk.hz;
+                        isoTrebleAmp = pk.amplitude;
+                    }
+                }
+            }
+            if (isoTrebleHz > 1150.0) {
+                const double midCeil = std::min(1100.0, isoTrebleHz * 0.86);
+                for (const auto& pk : peaks.peaks) {
+                    if (pk.hz < 360.0) continue;
+                    if (pk.hz > midCeil) break;
+                    if (pk.snr >= 3.00 && pk.sharpness >= 0.45 && pk.amplitude >= isoTrebleAmp * 0.055) {
+                        ++isoMidOvertones;
+                    }
+                }
+            }
+        }
+
+        double pureUpperNoteHz = 0.0;
+        double pureUpperNoteAmp = 0.0;
+        if (isMic && config_.stringCount == 0 && config_.lockedTargetHz <= 0.0) {
+            double bestPureSc = 0.0;
+            for (const auto& pk : peaks.peaks) {
+                if (pk.hz < 740.0 || pk.hz > upperHz) continue;
+                const bool qualPureHi = (pk.snr >= 5.20 && pk.sharpness >= 0.54 &&
+                                         (pk.coherence >= 0.48 || (onsetActive && pk.snr >= 6.80))) ||
+                                        (pk.hz >= 1150.0 && pk.snr >= 3.85 && pk.sharpness >= 0.58 && pk.coherence >= 0.55);
+                if (!qualPureHi ||
+                    pk.amplitude < std::max(baseGate * 0.40, peaks.musicalStrongest * 0.08)) {
+                    continue;
+                }
+                bool hasLowerSubRoot = false;
+                for (int divK : {2, 3, 4, 5}) {
+                    const double subF = pk.hz / static_cast<double>(divK);
+                    if (subF < 185.0) continue;
+                    const auto* subPk = nearestPeak(peaks, subF, std::max(peaks.bin * 1.25, subF * 0.024));
+                    if (subPk && subPk->snr >= 3.20 && subPk->sharpness >= 0.42 &&
+                        subPk->amplitude >= pk.amplitude * 0.12) {
+                        hasLowerSubRoot = true;
+                        break;
+                    }
+                }
+                if (hasLowerSubRoot) continue;
+                const double pSc = pk.amplitude * std::min(24.0, pk.snr);
+                if (pSc > bestPureSc) {
+                    bestPureSc = pSc;
+                    pureUpperNoteHz = pk.hz;
+                    pureUpperNoteAmp = pk.amplitude;
+                }
+            }
+        }
+
+        double highBandStrongest950 = 0.0;
+        if (isMic && upperHz > 1150.0) {
+            for (const auto& pk : peaks.peaks) {
+                if (pk.hz < 950.0) continue;
+                if (pk.hz > upperHz) break;
+                if (pk.snr >= 2.60) highBandStrongest950 = std::max(highBandStrongest950, pk.amplitude);
+            }
+        }
+
+        double bestMultiHarmLowScore = 0.0;
         // 2. Score every hypothesis uniformly with SWIPE' prime-comb minus inter-harmonic valley kernel
         for (std::size_t idx = 0; idx < rawCnt; ++idx) {
             const double seedF = rawPool[idx];
@@ -4342,12 +4616,38 @@ private:
             const double effStrongest = useMusicalBandRef ? peaks.musicalStrongest : peaks.strongest;
             const double effSpecRms = useMusicalBandRef ? std::max(1e-9, peaks.musicalRms) : peaks.spectralRms;
             const std::size_t maxK = (refinedHz < 165.0) ? std::min<std::size_t>(18, fitCount) : 10;
-            const double bandLowHz = useMusicalBandRef ? 65.0 : 14.0;
+            const bool isHighTrebleMic = (useMusicalBandRef && refinedHz > 1150.0);
+            const double bandLowHz = isHighTrebleMic ? std::max(1080.0, refinedHz * 0.82) : (useMusicalBandRef ? 65.0 : 14.0);
             const double bandHighHz = std::min(upperHz, refinedHz * (static_cast<double>(maxK) + 0.8));
-            const double bandDenom = std::max(1e-9, peaks.bandCleanRms(bandLowHz, bandHighHz) * 1.41421356);
+            const double localCompHighHz = std::min(upperHz, refinedHz * 1.22);
+            double maxOtherHiPeakAmp = 0.0;
+            double hiDiscretePeakSq = 0.0;
+            if (isHighTrebleMic) {
+                for (const auto& pk : peaks.peaks) {
+                    if (pk.hz < bandLowHz) continue;
+                    if (pk.hz > bandHighHz) break;
+                    if (pk.snr >= 2.35 && pk.sharpness >= 0.38) {
+                        if (pk.hz <= localCompHighHz || std::abs(cents(pk.hz, refinedHz * 2.0)) <= 55.0) {
+                            hiDiscretePeakSq += 0.5 * pk.amplitude * pk.amplitude;
+                        }
+                        if (pk.hz <= localCompHighHz &&
+                            std::abs(cents(pk.hz, refinedHz)) > 48.0 &&
+                            std::abs(cents(pk.hz, refinedHz * 2.0)) > 55.0 &&
+                            pk.snr >= 2.75 && pk.sharpness >= 0.46) {
+                            maxOtherHiPeakAmp = std::max(maxOtherHiPeakAmp, pk.amplitude);
+                        }
+                    }
+                }
+            }
+            const double gapFloor950 = (refinedHz < 1650.0) ? (highBandStrongest950 * 0.28) : 0.0;
+            const double bandDenom = isHighTrebleMic
+                ? std::max({1e-9, std::sqrt(hiDiscretePeakSq) * 1.41421356, gapFloor950,
+                            baseGate * (strongMode ? ((refinedHz >= 2020.0) ? 0.38 : 0.54) : 0.36)})
+                : std::max(1e-9, peaks.bandCleanRms(bandLowHz, bandHighHz) * 1.41421356);
             const double globalDenom = useMusicalBandRef ? musNormDenom : fullNormDenom;
-            // Band-matched SWIPE' kernel normalization: prevents 1.7-2.2 kHz (21f+) bridge-pick spikes from starving 6E2!
-            const double normDenom = std::max(bandDenom, globalDenom * 0.25);
+            // Band-matched SWIPE' kernel normalization: prevents 1.7-2.2 kHz (21f+) bridge-pick spikes from starving 6E2,
+            // and prevents 70-320 Hz mechanical piano keybed thuds (+30 dB) & broadband hammer clicks from starving D6..C8!
+            const double normDenom = std::max(bandDenom, globalDenom * (isHighTrebleMic ? (strongMode ? ((refinedHz >= 2020.0) ? 0.0014 : 0.0026) : 0.0012) : 0.25));
             auto swipeRatio = [&](double a) noexcept -> double {
                 if (a <= 0.0) return 0.0;
                 return std::pow(a / normDenom, 0.74);
@@ -4355,10 +4655,29 @@ private:
 
             // Candidate's own 1f..10f band reference (floored gently at 4.2% of effStrongest):
             double candBandStrongest = std::max(baseGate * 1.20, effStrongest * 0.042);
+            double fitMax1 = 0.0;
+            double fitMax2 = 0.0;
             for (std::size_t i = 0; i < std::min<std::size_t>(10, fitCount); ++i) {
                 if (fit.peaks[i] && fit.peaks[i]->snr >= 2.35) {
-                    candBandStrongest = std::max(candBandStrongest, fit.peaks[i]->amplitude);
+                    const double a = fit.peaks[i]->amplitude;
+                    candBandStrongest = std::max(candBandStrongest, a);
+                    if (fit.peaks[i]->snr >= 2.45) {
+                        if (a > fitMax1) {
+                            fitMax2 = fitMax1;
+                            fitMax1 = a;
+                        } else if (a > fitMax2) {
+                            fitMax2 = a;
+                        }
+                    }
                 }
+            }
+            // Prevent a single cabinet-resonant overtone (e.g. G1 3f = 147 Hz on <115 Hz small speakers)
+            // from starving 2f & 5f..8f presence/upperHarmCnt when 4f and sibling harmonics have high SNR:
+            double harmCountRef = candBandStrongest;
+            if (isMic && refinedHz >= 26.0 && refinedHz < 53.0 && peaks.bgNoiseRatio < 0.24 &&
+                fit.peaks[2] && fit.peaks[2]->snr >= 4.50 &&
+                fitMax2 > 0.0 && fitMax1 > fitMax2 * 2.4) {
+                harmCountRef = std::max({baseGate * 1.20, fitMax1 * 0.14, std::min(fitMax1, fitMax2 * 1.85)});
             }
 
             const double lagClarity = std::max(lagClarSeed, nsdf_.clarityNearHz(nsdf, refinedHz, 48.0));
@@ -4372,6 +4691,7 @@ private:
             int glideHarmCnt = 0;
             int upperHarmCnt = 0;
             int lowUpperHarmCnt = 0;
+            int low1to4HarmCnt = 0;
             int oddLowUpperCnt = 0;
             int primeHits = 0;
             int coprime6Hits = 0;  // Harmonics k >= 5 coprime to both 2 and 3 ({5, 7, 11, 13, 17, 19})
@@ -4386,7 +4706,7 @@ private:
             for (std::size_t i = 0; i < fitCount; ++i) {
                 const int k = static_cast<int>(i + 1);
                 const auto* pk = fit.peaks[i];
-                const bool present = (pk && pk->snr >= 2.40 && pk->amplitude >= candBandStrongest * 0.022 && pk->sharpness >= 0.36);
+                const bool present = (pk && pk->snr >= 2.40 && pk->amplitude >= harmCountRef * 0.022 && pk->sharpness >= 0.36);
                 harmPresent[i] = present;
                 if (present) {
                     curRun = prevPresent ? (curRun + 1) : 1;
@@ -4404,7 +4724,10 @@ private:
                 sharpWTot += w;
                 const double minUhSnr = (!strongMode && refinedHz < 74.8) ? 2.45 : 2.60;
                 const double minUhAmp = (!strongMode && refinedHz < 74.8) ? 0.032 : 0.038;
-                if (k >= 2 && pk->snr >= minUhSnr && pk->amplitude >= candBandStrongest * minUhAmp) {
+                if (k <= 4 && pk->snr >= 2.45 && pk->sharpness >= 0.38 && pk->amplitude >= harmCountRef * 0.028) {
+                    ++low1to4HarmCnt;
+                }
+                if (k >= 2 && pk->snr >= minUhSnr && pk->amplitude >= harmCountRef * minUhAmp) {
                     ++upperHarmCnt;
                     if (k <= 5) {
                         ++lowUpperHarmCnt;
@@ -4454,12 +4777,23 @@ private:
             // while NEVER killing a real bright string (e.g. 6E2 where 3f+9f resonate strongly alongside high-SNR 2f, 7f, 8f)!
             bool dominatedByUpperFundamental = false;
             double pow1to4 = 0.0;
+            double pow2to5 = 0.0;
+            double pow2to8 = 0.0;
+            double maxSingle9to16Pow = 0.0;
             double powAll = 0.0;
+            int mid2to6TonalCnt = 0;
             for (std::size_t i = 0; i < fitCount; ++i) {
                 if (const auto* pk = fit.peaks[i]; pk && pk->snr >= 2.20) {
                     const double p2 = pk->amplitude * pk->amplitude;
                     powAll += p2;
                     if (i < 4) pow1to4 += p2;
+                    if (i >= 1 && i < 5) pow2to5 += p2;
+                    if (i >= 1 && i < 8) pow2to8 += p2;
+                    if (i >= 8) maxSingle9to16Pow = std::max(maxSingle9to16Pow, p2);
+                    if (i >= 1 && i < 7 && pk->snr >= 2.60 && pk->sharpness >= 0.38 &&
+                        pk->amplitude >= candBandStrongest * 0.038) {
+                        ++mid2to6TonalCnt;
+                    }
                 }
             }
             const double meanSharpness = (sharpWTot > 0.0) ? (sharpWSum / sharpWTot) : 0.0;
@@ -4467,7 +4801,15 @@ private:
             const bool isActiveContinuation = (prevHz > 0.0 && std::abs(cents(refinedHz, prevHz)) <= 62.0);
 
             if (!isActiveContinuation || onsetActive) {
-                for (int subM : {2, 3, 4, 5, 6, 7, 8}) {
+                // Single high-order harmonic (9f..16f) monopoly check: rejects 1/9..1/16 subharmonic locks onto an upper-register tone
+                // (>=65% of comb power concentrated in one 9f..16f partial with <18% across 2f..8f, unlike real A0..E3 bass strings!):
+                if (isMic && refinedHz < 260.0 && powAll > 1e-16 &&
+                    maxSingle9to16Pow >= powAll * 0.65 && pow2to8 < powAll * 0.18) {
+                    dominatedByUpperFundamental = true;
+                }
+                const bool emptyLow1to4 = (refinedHz >= 68.0 && (low1to4HarmCnt == 0 || pow1to4 < powAll * 0.020));
+                for (int subM : {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}) {
+                    if (dominatedByUpperFundamental) break;
                     if (refinedHz * static_cast<double>(subM) > upperHz) continue;
                     double multPow = 0.0;
                     double nonMultPow = 0.0;
@@ -4488,7 +4830,7 @@ private:
                         }
                     }
                     // Sympathetic open-string coupling cannot excite >=2 distinct non-multiple modes above subM*f0!
-                    const bool genuineOwnModes = (highSnrNonMultTotal >= 3 && highSnrNonMultAbove >= 2);
+                    const bool genuineOwnModes = (!emptyLow1to4 && highSnrNonMultTotal >= 3 && highSnrNonMultAbove >= 2);
                     // Unmuted upward string switch onto an integer harmonic string (e.g. ringing 5A2 -> freshly plucked 1E4 = 3*5A2):
                     const auto* subRootPk = (static_cast<std::size_t>(subM - 1) < fitCount)
                         ? fit.peaks[static_cast<std::size_t>(subM - 1)]
@@ -4497,26 +4839,366 @@ private:
                                                           hmm_.voicedHops_ >= 18 && subM <= 4 &&
                                                           subRootPk && subRootPk->amplitude >= effStrongest * 0.38 &&
                                                           multPow > 1e-16 && nonMultPow < multPow * 0.11);
-                    if (unmutedUpperStringPluck || (!genuineOwnModes && multPow > 1e-16 && nonMultPow < multPow * 0.0095)) {
+                    const bool emptyMid2to5UnderHighSub = (isMic && subM >= 6 && refinedHz >= 64.0 && refinedHz < 210.0 &&
+                                                           upperHarmCnt <= 2 && pow2to5 < powAll * 0.06 && mid2to6TonalCnt == 0);
+                    const double nonMultCeil = emptyMid2to5UnderHighSub ? 0.32 : (emptyLow1to4 ? 0.16 : 0.0095);
+                    if (unmutedUpperStringPluck || (!genuineOwnModes && multPow > 1e-16 && nonMultPow < multPow * nonMultCeil)) {
                         dominatedByUpperFundamental = true;
                         break;
                     }
                 }
             }
+            // Universal Coprime Fractional-Comb Veto for <66 Hz fundamentals (A0..C2) played through band-limited (<115 Hz) speakers
+            // (preventing 2f/3f/4f overtone locks such as E1 -> B2 or F1 -> C3 when 1f..2f are rolled off):
+            // Even when 1f & 2f are attenuated <-36 dB by speaker roll-off and 6f/9f/12f give 3f its own upperHarmCnt>=2,
+            // the presence of >=3 non-multiple harmonics k*(f_cand/M) (k % M != 0) including at least one prime k in {5,7,11}
+            // coprime to M proves mathematical period f0 = f_cand / M (impossible for a single note or {2,3}/{3,4} dyad!).
+            const bool isSmoothPegGlide = (!onsetActive && prevHz > 0.0 && std::abs(cents(refinedHz, prevHz)) <= 96.0);
+            if (!dominatedByUpperFundamental && isMic && (!isActiveContinuation || onsetActive) &&
+                !isSmoothPegGlide && refinedHz >= 54.0 && refinedHz <= 160.0) {
+                const double p0AmpFrac = fit.peaks[0] ? fit.peaks[0]->amplitude : effStrongest;
+                if (p0AmpFrac > 1e-9) {
+                    const bool coarseFrac = (peaks.bin > 4.0);
+                    for (int divM : {2, 3, 4, 5}) {
+                        const double f0Sub = refinedHz / static_cast<double>(divM);
+                        const bool extHalfOct = (divM == 2 && f0Sub >= 42.8 && f0Sub <= 70.0);
+                        if (f0Sub < 26.0 || (divM == 2 ? (f0Sub > 38.0 && !extHalfOct) : (f0Sub > 53.0))) continue;
+                        if (extHalfOct && (!fit.peaks[0] || fit.peaks[0]->snr < 2.60 ||
+                                           p0AmpFrac < candBandStrongest * 0.22 ||
+                                           repeatingLineWave(50.0) || repeatingLineWave(60.0))) continue;
+                        int nonMultHits = 0;
+                        int coprimePrimeHits = 0;
+                        int strongCoprimeHits = 0;
+                        bool hasUnitStep = false;
+                        double k2Amp = 0.0;
+                        double k3Amp = 0.0;
+                        double k4Amp = 0.0;
+                        bool k3TightLocked = false;
+                        bool k24TightLocked = true;
+                        bool hitK[13] = {};
+                        for (int m = 1; m * divM <= 12; ++m) {
+                            const auto* mPk = (static_cast<std::size_t>(m - 1) < fitCount)
+                                ? fit.peaks[static_cast<std::size_t>(m - 1)]
+                                : nullptr;
+                            if (m == 1 || (mPk && mPk->snr >= 2.55)) {
+                                hitK[m * divM] = true;
+                            }
+                        }
+                        const int kStart = extHalfOct ? 1 : 2;
+                        for (int k = kStart; k <= 12; ++k) {
+                            if ((k % divM) == 0) continue;
+                            const double fk = f0Sub * static_cast<double>(k);
+                            if (fk >= upperHz) break;
+                            const double tol = extHalfOct
+                                ? std::max(peaks.bin * (coarseFrac ? 0.34 : 0.28), fk * (coarseFrac ? 0.0125 : 0.0078))
+                                : std::max(peaks.bin * (coarseFrac ? 0.46 : 0.38), fk * (coarseFrac ? 0.018 : 0.012));
+                            const auto* pk = nearestPeak(peaks, fk, tol);
+                            if (!pk) continue;
+                            const double minRelFrac = (divM == 3) ? 0.0032 : (extHalfOct ? 0.012 : 0.009);
+                            const double refFracAmp = std::max(p0AmpFrac, candBandStrongest * 0.45);
+                            if (pk->snr < (coarseFrac ? 2.55 : 2.75) ||
+                                pk->sharpness < (coarseFrac ? 0.34 : 0.38) ||
+                                pk->amplitude < std::max(baseGate * 0.24, refFracAmp * minRelFrac)) {
+                                continue;
+                            }
+                            if (extHalfOct && std::abs(cents(pk->hz, fk)) > (coarseFrac ? 21.0 : 13.5)) {
+                                continue;
+                            }
+                            if (prevHz >= 75.0 && fit.peaks[0] && fit.peaks[0]->snr >= 2.40 &&
+                                matchesLingeringNoteHarmonic(pk->hz, refinedHz, isActiveContinuation,
+                                                             pk->amplitude, p0AmpFrac, upperHarmCnt)) {
+                                continue;
+                            }
+                            ++nonMultHits;
+                            hitK[k] = true;
+                            if (k == 2) {
+                                k2Amp = pk->amplitude;
+                                if (std::abs(cents(pk->hz, fk)) > (coarseFrac ? 26.0 : 14.0)) k24TightLocked = false;
+                            } else if (k == 3) {
+                                k3Amp = pk->amplitude;
+                                k3TightLocked = true;
+                            } else if (k == 4) {
+                                k4Amp = pk->amplitude;
+                                if (std::abs(cents(pk->hz, fk)) > (coarseFrac ? 24.0 : 14.0)) k24TightLocked = false;
+                            }
+                            const bool isCoprimePrime = ((k == 5 && divM != 5) || k == 7 || k == 11);
+                            if (isCoprimePrime) {
+                                ++coprimePrimeHits;
+                                const double minStrongRel = (divM == 3) ? 0.0038 : 0.014;
+                                if (pk->snr >= 2.50 && pk->amplitude >= std::max(p0AmpFrac, candBandStrongest * 0.45) * minStrongRel) {
+                                    ++strongCoprimeHits;
+                                }
+                            }
+                        }
+                        for (int k = 2; k < 12; ++k) {
+                            if (hitK[k] && hitK[k + 1]) {
+                                hasUnitStep = true;
+                                break;
+                            }
+                        }
+                        if (extHalfOct) {
+                            const bool towering3fOver2f = (k3TightLocked && k3Amp >= p0AmpFrac * 1.35 && nonMultHits >= 2);
+                            const bool fullOddHalfComb = (k3TightLocked && k3Amp >= p0AmpFrac * 0.22 &&
+                                                          nonMultHits >= 3 && coprimePrimeHits >= 1);
+                            if (towering3fOver2f || fullOddHalfComb) {
+                                dominatedByUpperFundamental = true;
+                                break;
+                            }
+                            continue;
+                        }
+                        // Speaker-rolled-off soft EP triad {2f, 3f, 4f} (e.g. soft G1 -> D3): 2f (<115 Hz) is present
+                        // (ruling out {D3+G3}) yet rolled off >=2.4x below 4f (ruling out {G2+D3})!
+                        const bool speakerCut234Triad = (divM == 3 && hitK[2] && hitK[4] && k24TightLocked &&
+                                                         fit.peaks[0] && fit.peaks[0]->snr >= 3.00 &&
+                                                         p0AmpFrac >= candBandStrongest * 0.35 &&
+                                                         k4Amp >= p0AmpFrac * 0.08 && k2Amp > 0.0 &&
+                                                         k4Amp >= k2Amp * 2.4);
+                        const int strongAdjCoprimePair = (hasUnitStep && strongCoprimeHits >= 1) ? 1 : 0;
+                        if ((nonMultHits >= 3 && coprimePrimeHits >= 1) ||
+                            (nonMultHits >= 2 && strongAdjCoprimePair >= 1) ||
+                            speakerCut234Triad) {
+                            dominatedByUpperFundamental = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            // Guard 54..215 Hz on MIC against hollow electric-piano/bass 2f (octave), 3f (twelfth, +1.96c), and 4f overtone hijacks
+            // when 1f is missing or attenuated below transducer roll-off (26.5..66 Hz fundamentals, A0..C2):
+            // Real E2..G#3 notes have their own 2f/3f strobe rings lit and NEVER produce a 2/3*f or 3/4*f sub-partial!
+            if (!dominatedByUpperFundamental && isMic && (!isActiveContinuation || onsetActive) &&
+                !isSmoothPegGlide && refinedHz >= 54.0 && refinedHz <= 215.0) {
+                const double p0AmpEp = fit.peaks[0] ? fit.peaks[0]->amplitude : effStrongest;
+                const bool hollowUpper =
+                    (upperHarmCnt == 0) ||
+                    (upperHarmCnt == 1 &&
+                     (!fit.peaks[1] || fit.peaks[1]->amplitude < p0AmpEp * 0.20) &&
+                     (!fit.peaks[2] || fit.peaks[2]->snr < 2.50));
+                if (hollowUpper && p0AmpEp > 1e-9) {
+                    const bool coarse2048 = (peaks.bin > 4.0);
+                    const double minLock32 = coarse2048 ? -32.0 : -1.25;
+                    const double maxLock32 = coarse2048 ? 38.0 : 20.0;
+                    const double maxLock21 = coarse2048 ? 52.0 : 16.0;
+                    const auto findSubTone = [&](double targetSubHz) -> const Peak* {
+                        if (targetSubHz < 26.0 || targetSubHz >= refinedHz * 0.92) return nullptr;
+                        const double tol = std::max(peaks.bin * 0.48, targetSubHz * 0.028);
+                        return nearestPeak(peaks, targetSubHz, tol);
+                    };
+                    // (a) Candidate is 3f (twelfth) of f0 = refinedHz / 3 in [26.5..66.0 Hz]: check 2f = (2/3)*refinedHz
+                    const double f0From3 = refinedHz / 3.0;
+                    if (f0From3 >= 26.5 && f0From3 <= 66.0) {
+                        const auto* pk2OfBass = findSubTone(f0From3 * 2.0);
+                        if (pk2OfBass && pk2OfBass->snr >= (coarse2048 ? 2.65 : 2.85) &&
+                            pk2OfBass->sharpness >= (coarse2048 ? 0.36 : 0.44) &&
+                            pk2OfBass->amplitude >= p0AmpEp * 0.09) {
+                            const double cLock = cents(refinedHz / 3.0, pk2OfBass->hz * 0.5);
+                            if (cLock >= minLock32 && cLock <= maxLock32) {
+                                dominatedByUpperFundamental = true;
+                            }
+                        }
+                    }
+                    // (b) Candidate is 4f (double octave) of f0 = refinedHz / 4 in [26.5..53.0 Hz]: check 2f & 3f
+                    const double f0From4 = refinedHz / 4.0;
+                    if (!dominatedByUpperFundamental && f0From4 >= 26.5 && f0From4 <= 53.0) {
+                        const auto* pk2OfBass = findSubTone(f0From4 * 2.0);
+                        const auto* pk3OfBass = findSubTone(f0From4 * 3.0);
+                        if (pk2OfBass && pk2OfBass->snr >= 2.75 && pk2OfBass->sharpness >= (coarse2048 ? 0.36 : 0.42) &&
+                            pk2OfBass->amplitude >= p0AmpEp * 0.08 &&
+                            pk3OfBass && pk3OfBass->snr >= 2.75 && pk3OfBass->sharpness >= (coarse2048 ? 0.36 : 0.42) &&
+                            pk3OfBass->amplitude >= p0AmpEp * 0.08) {
+                            dominatedByUpperFundamental = true;
+                        }
+                    }
+                    // (c) Candidate is hollow 2f (octave, upperHarmCnt == 0) of f0 = refinedHz / 2 in [26.5..65.5 Hz]
+                    const double f0From2 = refinedHz * 0.5;
+                    if (!dominatedByUpperFundamental && upperHarmCnt == 0 &&
+                        f0From2 >= 26.5 && f0From2 <= 65.5 &&
+                        !repeatingLineWave(50.0) && !repeatingLineWave(60.0)) {
+                        const auto* pk1OfBass = findSubTone(f0From2);
+                        const auto* pk3OfBass = nearestPeak(peaks, f0From2 * 3.0,
+                                                            std::max(peaks.bin * 0.48, f0From2 * 3.0 * 0.028));
+                        const bool has3fHalf = (pk3OfBass && pk3OfBass->snr >= (coarse2048 ? 2.65 : 2.85) &&
+                                                pk3OfBass->sharpness >= (coarse2048 ? 0.36 : 0.44) &&
+                                                pk3OfBass->amplitude >= p0AmpEp * 0.08 &&
+                                                cents(pk3OfBass->hz / 3.0, f0From2) >= minLock32 &&
+                                                cents(pk3OfBass->hz / 3.0, f0From2) <= maxLock32);
+                        bool coarse1fProminent = false;
+                        if (coarse2048 && (!isActiveContinuation || onsetActive) &&
+                            !(hmm_.activeHz_ >= 75.0 && !onsetActive)) {
+                            if (peaks.cleanBins && peaks.cleanBinCount > 24 && peaks.bin > 0.0) {
+                                const double amp1 = peaks.cleanAmpNearHz(f0From2, 0.045);
+                                const std::size_t kLo = std::clamp<std::size_t>(
+                                    static_cast<std::size_t>(std::lround((f0From2 * 0.62) / peaks.bin)),
+                                    1, peaks.cleanBinCount - 1);
+                                const std::size_t kMid = std::clamp<std::size_t>(
+                                    static_cast<std::size_t>(std::lround((f0From2 * 1.36) / peaks.bin)),
+                                    1, peaks.cleanBinCount - 1);
+                                const double valLo = (*peaks.cleanBins)[kLo];
+                                const double valMid = (*peaks.cleanBins)[kMid];
+                                if (amp1 >= std::max(baseGate * 0.38, p0AmpEp * 0.052) &&
+                                    p0AmpEp >= amp1 * 1.45 &&
+                                    amp1 >= valLo * 2.60 && amp1 >= valMid * 2.00) {
+                                    coarse1fProminent = true;
+                                }
+                            }
+                        }
+                        const bool has1fOct = ((!isActiveContinuation || onsetActive) &&
+                                               !(hmm_.activeHz_ >= 75.0 && !onsetActive) &&
+                                               (coarse1fProminent ||
+                                                (pk1OfBass && pk1OfBass->snr >= (coarse2048 ? 2.40 : 3.05) &&
+                                                 pk1OfBass->sharpness >= (coarse2048 ? 0.28 : 0.45) &&
+                                                 pk1OfBass->amplitude >= p0AmpEp * (coarse2048 ? 0.052 : 0.075) &&
+                                                 p0AmpEp >= pk1OfBass->amplitude * 1.45 &&
+                                                 std::abs(cents(f0From2, pk1OfBass->hz)) <= maxLock21)));
+                        if (has3fHalf || has1fOct) {
+                            dominatedByUpperFundamental = true;
+                        }
+                    }
+                }
+            }
+            if (!dominatedByUpperFundamental && isMic && !isActiveContinuation &&
+                refinedHz >= 360.0 && refinedHz < 480.0 && fit.peaks[2] && fit.peaks[2]->snr >= 5.0) {
+                const bool no245 = (!fit.peaks[1] || fit.peaks[1]->snr < 2.50) &&
+                                   (!fit.peaks[3] || fit.peaks[3]->snr < 2.50) &&
+                                   (!fit.peaks[4] || fit.peaks[4]->snr < 2.50);
+                const double p3Pow = fit.peaks[2]->amplitude * fit.peaks[2]->amplitude;
+                if (no245 && powAll > 1e-16 && p3Pow >= powAll * 0.88) {
+                    dominatedByUpperFundamental = true;
+                }
+            }
+            // Guard >=1160 Hz (D6..C8) against 1/2 sub-octave false locks (e.g. C8 -> C7, G7 -> G6)
+            // where broadband attack click creates a weak, low-coherence ripple at f/2 while 3*(f/2) is absent,
+            // without ever self-vetoing genuine C6..F6 fundamentals whose off-axis 2f > 1f!
+            if (!dominatedByUpperFundamental && (!isActiveContinuation || onsetActive) && refinedHz >= 1160.0) {
+                const auto* p1 = fit.peaks[0];
+                const auto* p2 = fit.peaks[1];
+                const auto* p3 = fit.peaks[2];
+                const bool missing3f = (!p3 || p3->snr < 2.55 || p3->amplitude < (p2 ? p2->amplitude * 0.09 : 0.0));
+                const bool genuineSharp1f = (p1 && p1->snr >= 4.20 && p1->sharpness >= 0.55 &&
+                                             p1->amplitude >= (p2 ? p2->amplitude * 0.14 : 0.0));
+                if (!genuineSharp1f && p2 && p2->snr >= 3.40 && p2->sharpness >= 0.54 && missing3f &&
+                    (!p1 || p2->amplitude > p1->amplitude * 4.10 || (p1->coherence < 0.48 && p2->amplitude > p1->amplitude * 2.40))) {
+                    dominatedByUpperFundamental = true;
+                }
+            }
             if (dominatedByUpperFundamental) continue;
+            if (isMic && !isActiveContinuation && config_.stringCount == 0 && config_.lockedTargetHz <= 0.0 &&
+                refinedHz < 900.0 && peaks.musicalRms > 1e-8) {
+                const double trebleDomStart = std::max(1150.0, refinedHz * 4.5);
+                if (trebleDomStart < upperHz) {
+                    const double trebleDomRms = peaks.bandCleanRms(trebleDomStart, upperHz);
+                    const double musPow = peaks.musicalRms * peaks.musicalRms;
+                    const double treblePow = trebleDomRms * trebleDomRms;
+                    // Real bright bass strings (like bridgeward 6E2 with 21f) have >=5 coherent harmonics below 1080 Hz;
+                    // pure piano F6..C8 strikes have >=72% power in one treble peak and <8% in candidate 1f..4f!
+                    if (treblePow >= musPow * 0.72 && pow1to4 < musPow * 0.08 &&
+                        (tonalHarmCnt < 5 || upperHarmCnt < 5 || primeHits < 2)) {
+                        continue;
+                    }
+                }
+                // Even when a heavy <360 Hz keybed thud dominates musPow (so treblePow/musPow < 0.72),
+                // block 1/9..1/68 NSDF subharmonic chimeras (f_treble / M landing below 260 Hz)
+                // whenever an isolated >1150 Hz sinusoid exists and the <260 Hz candidate lacks its own 2f+3f harmonic series!
+                if (isoTrebleHz > 1150.0 && isoMidOvertones == 0 && refinedHz < 260.0 &&
+                    upperHarmCnt <= 1 && tonalHarmCnt <= 2) {
+                    const double divRatio = isoTrebleHz / std::max(1.0, refinedHz);
+                    const double nearDiv = std::round(divRatio);
+                    if (nearDiv >= 9.0 && nearDiv <= 68.0 && std::abs(divRatio - nearDiv) <= 0.035) {
+                        continue;
+                    }
+                }
+                // Block isolated mechanical keybed/damper bottoming & release thuds in [64..210 Hz] (C2..G#3)
+                // whenever a pure upper-register note (>=740 Hz, F#5..C8) is simultaneously ringing
+                // and the low candidate lacks both a genuine 2f+3f harmonic pair and a >=3-overtone 2f..6f series!
+                if (pureUpperNoteHz >= 740.0 && refinedHz >= 64.0 && refinedHz < 210.0 &&
+                    pureUpperNoteHz > refinedHz * 4.5) {
+                    int siblingSidebandCnt = 0;
+                    for (int step : {-2, -1, 1, 2}) {
+                        const double sbHz = pureUpperNoteHz + static_cast<double>(step) * refinedHz;
+                        if (sbHz < 160.0 || sbHz > upperHz) continue;
+                        const auto* sbPk = nearestPeak(peaks, sbHz, std::max(peaks.bin * 1.35, refinedHz * 0.055));
+                        if (sbPk && sbPk->snr >= 2.75 && sbPk->sharpness >= 0.40 &&
+                            sbPk->amplitude >= pureUpperNoteAmp * 0.12) {
+                            ++siblingSidebandCnt;
+                        }
+                    }
+                    const bool hasSiblingSideband = (siblingSidebandCnt >= 1);
+                    if (!hasSiblingSideband) {
+                        const double p0RefA = (fit.peaks[0] && fit.peaks[0]->snr >= 2.40) ? fit.peaks[0]->amplitude : (baseGate * 0.5);
+                        const bool hasOdd135 = (fit.peaks[0] && fit.peaks[0]->snr >= 2.65) ||
+                                               (fit.peaks[2] && fit.peaks[2]->snr >= 2.70) ||
+                                               (fit.peaks[4] && fit.peaks[4]->snr >= 2.70);
+                        const bool hasGenuine2fAnd3f =
+                            (fit.peaks[1] && fit.peaks[1]->snr >= 3.00 && fit.peaks[1]->sharpness >= 0.42 &&
+                             fit.peaks[1]->amplitude >= p0RefA * 0.08 &&
+                             fit.peaks[2] && fit.peaks[2]->snr >= 2.85 && fit.peaks[2]->sharpness >= 0.40 &&
+                             fit.peaks[2]->amplitude >= p0RefA * 0.06);
+                        const double pureHiPow = pureUpperNoteAmp * pureUpperNoteAmp;
+                        const bool hasRich2to8Series = (mid2to6TonalCnt >= 2 && hasOdd135 && powAll > 1e-16 &&
+                                                        pow2to8 >= powAll * 0.18 && pow1to4 >= pureHiPow * 0.10);
+                        if (!hasGenuine2fAnd3f && !hasRich2to8Series &&
+                            pureUpperNoteAmp >= p0RefA * 0.20) {
+                            continue;
+                        }
+                    }
+                }
+            }
 
             // Physical Resonator & Open-Air Radiation Checks on MIC:
             if (isMic) {
-                if (weakWakeHops_ > 0 && !hmm_.isVoiced() &&
-                    (tonalHarmCnt < 3 || upperHarmCnt < 2 || lagClarity < 0.54 ||
-                     meanSharpness < 0.52 || cleanPurity < 0.68 || peaks.bgNoiseRatio > 0.30)) continue;
+                if (weakWakeHops_ > 0 && !hmm_.isVoiced()) {
+                    if (refinedHz <= 1150.0) {
+                        if (tonalHarmCnt < 3 || upperHarmCnt < 2 || lagClarity < 0.54 ||
+                            meanSharpness < 0.52 || cleanPurity < 0.68 || peaks.bgNoiseRatio > 0.30) continue;
+                    } else if (p0Sharp < 0.66 || peaks.bgNoiseRatio > 0.30) {
+                        continue;
+                    }
+                }
                 if (tonalHarmCnt == 0 && !isActiveContinuation) continue;
+                // Reject broadband handling/cloth/chair friction thumps & rubs across 65..450 Hz (C2..A4)
+                // where intense HF friction (rawHiFlatness >= 0.62, >=1150 Hz hiss >= 22% of musicalRms) coexists with weak NSDF (<0.62)
+                if (!isActiveContinuation && refinedHz >= 65.0 && refinedHz < 450.0 && !hasSubBassLadder &&
+                    peaks.bgNoiseRatio >= 0.30 && peaks.rawHiFlatness >= 0.62 && lagClarity < 0.62 &&
+                    (cleanPurity < 0.52 || peaks.bandCleanRms(1150.0, upperHz) >= peaks.musicalRms * 0.22)) {
+                    continue;
+                }
+                // Reject zero-attack broadband/motor noise coincidences in [150..1150 Hz] lacking harmonic ladder support
+                if (!isActiveContinuation && !onsetActive && refinedHz >= 150.0 && refinedHz <= 1150.0 &&
+                    !hasSubBassLadder && !hasBroadbandLadder) {
+                    if (peaks.bgNoiseRatio >= 0.28 && peaks.rawHiFlatness >= 0.48 && upperHarmCnt <= 2 &&
+                        (lagClarity < 0.56 || cleanPurity < 0.42)) {
+                        continue;
+                    }
+                    if (upperHarmCnt <= 1 && tonalHarmCnt <= 2 && lagClarity < 0.46) {
+                        continue;
+                    }
+                }
                 if (tonalHarmCnt <= 1 && fit.coherentCount <= 1 && !isActiveContinuation) {
-                    const bool sharpMainlobe = (std::max(meanSharpness, p0Sharp) >= 0.62);
+                    const auto* p0Single = fit.peaks[0];
+                    const bool cleanMidHigh1f = (refinedHz >= 480.0 && refinedHz <= 1150.0 &&
+                                                 p0Single && p0Single->snr >= 4.20 && p0Sharp >= 0.60 &&
+                                                 cleanPurity >= 0.56);
+                    const bool sharpMainlobe = (std::max(meanSharpness, p0Sharp) >= (cleanMidHigh1f ? 0.60 : 0.62));
+                    const double reqSingleLag = strongMode ? (cleanMidHigh1f ? 0.73 : 0.80) : 0.75;
                     const bool periodicPersist = (refinedHz > 1150.0) ||
-                                                 (lagClarity >= (strongMode ? 0.80 : 0.75) && periodRet >= 0.83);
-                    const bool cleanConcentration = (cleanPurity >= 0.50) &&
-                                                    (peaks.bgNoiseRatio >= 0.28 || rawPurity >= 0.42);
+                                                 (lagClarity >= reqSingleLag && periodRet >= 0.82);
+                    const double hiTrebleRms = (refinedHz > 1150.0)
+                        ? std::max(1e-9, peaks.bandCleanRms(std::max(750.0, refinedHz * 0.65), upperHz))
+                        : effSpecRms;
+                    const double minDiscSnr = strongMode ? ((refinedHz >= 2020.0 && peaks.bgNoiseRatio < 0.29) ? 3.65 : ((peaks.bgNoiseRatio >= 0.32) ? 6.40 : 4.72)) : ((refinedHz >= 3200.0) ? 3.45 : 3.85);
+                    const double minDiscSharp = (refinedHz >= 3200.0) ? 0.56 : 0.60;
+                    const bool prominentDiscreteTreble = (isHighTrebleMic && p0Single &&
+                                                          (harmRms / hiTrebleRms) >= 0.24 &&
+                                                          p0Single->snr >= minDiscSnr &&
+                                                          (p0Single->coherence >= 0.52 ||
+                                                           (onsetActive && p0Single->snr >= minDiscSnr + 1.15 && p0Sharp >= 0.62)) &&
+                                                          p0Single->amplitude >= maxOtherHiPeakAmp * 0.76);
+                    const bool cleanTrebleBand = (refinedHz > 1150.0) &&
+                                                 (p0Sharp >= minDiscSharp) &&
+                                                 (((harmRms / hiTrebleRms) >= 0.56) || prominentDiscreteTreble);
+                    const bool cleanConcentration = ((cleanPurity >= 0.50) &&
+                                                     (peaks.bgNoiseRatio >= 0.28 || rawPurity >= 0.42 || cleanMidHigh1f)) ||
+                                                    cleanTrebleBand;
                     if (!sharpMainlobe || !periodicPersist || !cleanConcentration) continue;
                     if (peaks.bgNoiseRatio >= 0.30 && config_.stringCount > 0 &&
                         std::abs(cents(refinedHz, targetHz)) > 30.0 && lagClarity < 0.86) {
@@ -4538,7 +5220,7 @@ private:
                 // Sub-75 Hz open-air smartphone MIC acoustic radiation check (entry & sustain):
                 // Smartphone MEMS mics roll off steeply below 75-100 Hz; real bass instruments & slack guitar strings
                 // radiate upper harmonics above 112 Hz (3f..12f) pointing consistently to the same period across frames,
-                // whereas breathing, desk thumps, and 60 Hz subharmonics (E0 20.25+40.5+60.75, Ab1 52.5+104.9, C2, D2) do not!
+                // whereas breath gusts, desk thumps, and 50/60 Hz mains/motor subharmonics lack persistent upper-harmonic radiation!
                 int radiatedAbove112Cnt = 0;
                 int highestHarmOrder = 0;
                 for (std::size_t hi = 1; hi < fitCount; ++hi) {
@@ -4550,19 +5232,88 @@ private:
                 }
                 const bool coherentLowPeriod =
                     hasUnitHarmonicGcd(fit.evidence) &&
-                    upperHarmCnt >= 2 &&
+                    upperHarmCnt >= ((refinedHz < 52.0 && config_.stringCount == 0 && config_.lockedTargetHz <= 0.0) ? 3 : 2) &&
                     tonalHarmCnt >= 2 &&
+                    (refinedHz >= 52.0 || lowUpperHarmCnt >= 1 || maxConsecutiveRun >= 3) &&
                     highestHarmOrder >= ((refinedHz < 38.0) ? 4 : 3) &&
-                    radiatedAbove112Cnt >= 1 &&
-                    (lagClarity >= 0.46 || maxConsecutiveRun >= 3 || (upperHarmCnt >= 3 && consecutiveSteps >= 1));
+                    radiatedAbove112Cnt >= ((refinedHz < 52.0 && config_.stringCount == 0 && config_.lockedTargetHz <= 0.0) ? 2 : 1) &&
+                    (lagClarity >= ((refinedHz < 52.0 && config_.stringCount == 0 && config_.lockedTargetHz <= 0.0) ? 0.56 : 0.46) ||
+                     maxConsecutiveRun >= 3 || (upperHarmCnt >= 4 && consecutiveSteps >= 2));
                 const double lowSupport = fit.snrScore * (0.25 + 0.75 * lagClarity);
                 if (refinedHz < 74.8 && coherentLowPeriod && meanSharpness >= 0.48 && cleanPurity >= 0.52 &&
                     lowSupport > pendingLowPersistScore_) {
                     pendingLowPersistHz_ = refinedHz;
                     pendingLowPersistScore_ = lowSupport;
                 }
-                const bool decayingFromUpperNote = (hmm_.activeHz_ >= 75.0 || hmm_.releaseAnchorHz_ >= 75.0);
-                const bool persistedLowComb = coherentLowPeriod && meanSharpness >= 0.48 && cleanPurity >= 0.52 &&
+                const double upperRefAnchorHz = hmm_.isVoiced() ? hmm_.activeHz_ : hmm_.releaseAnchorHz_;
+                const bool dominant3fOver2f = (fit.peaks[2] && fit.peaks[2]->snr >= 3.20 &&
+                                               (!fit.peaks[1] || fit.peaks[2]->amplitude >= fit.peaks[1]->amplitude * 1.35));
+                const bool speakerRolled234 =
+                    (refinedHz >= 26.0 && refinedHz < 53.0 &&
+                     fit.peaks[1] && fit.peaks[2] && fit.peaks[3] &&
+                     fit.peaks[1]->snr >= 2.40 && fit.peaks[2]->snr >= 3.40 && fit.peaks[3]->snr >= 2.85 &&
+                     fit.peaks[3]->amplitude >= fit.peaks[1]->amplitude * 2.4 &&
+                     fit.peaks[3]->amplitude >= fit.peaks[2]->amplitude * 0.08 &&
+                     std::abs(cents(fit.peaks[3]->hz * 0.25, fit.peaks[2]->hz / 3.0)) <= 16.0);
+                const bool selfOvertoneAnchor =
+                    (isMic && refinedHz >= 26.0 && refinedHz < 70.0 && (upperHarmCnt >= 3 || speakerRolled234) &&
+                     (coprime6Hits >= 1 || speakerRolled234 || (fit.peaks[2] && fit.peaks[3] && fit.peaks[3]->snr >= 2.85)) &&
+                     upperRefAnchorHz >= 75.0 && upperRefAnchorHz <= 215.0 &&
+                     (upperRefAnchorHz >= refinedHz * 2.7 || refinedHz < 38.0 || dominant3fOver2f ||
+                      (refinedHz >= 53.0 && coprime6Hits >= 1)) &&
+                     CausalPitchHmm::isUpperIntegerOvertone(upperRefAnchorHz, refinedHz));
+                const bool freshVerifiedBassStrike =
+                    (isMic && onsetActive && refinedHz >= 26.0 && refinedHz < 53.0 &&
+                     peaks.bgNoiseRatio < 0.25 &&
+                     recentTrebleHoldHops_ == 0 && (upperHarmCnt >= 3 || speakerRolled234) &&
+                     (coprime6Hits >= 1 || speakerRolled234) &&
+                     hasUnitHarmonicGcd(fit.evidence));
+                const bool decayingFromUpperNote =
+                    (hmm_.activeHz_ >= 75.0 || hmm_.releaseAnchorHz_ >= 75.0) &&
+                    !selfOvertoneAnchor && !freshVerifiedBassStrike;
+                const bool mainsLocked5060 = (refinedHz >= 48.5 && refinedHz <= 62.5) &&
+                                             (repeatingLineWave(50.0) || repeatingLineWave(60.0));
+                const bool epPair23 =
+                    (isMic && refinedHz >= 26.5 && refinedHz < 66.0 &&
+                     (!decayingFromUpperNote || onsetActive) &&
+                     recentTrebleHoldHops_ == 0 && !mainsLocked5060 &&
+                     peaks.bgNoiseRatio < 0.28 && cleanPurity >= 0.52 &&
+                     powAll > 1e-16 && pow1to4 >= powAll * 0.70 &&
+                     lagClarity >= (strongMode ? 0.58 : 0.50) &&
+                     fit.peaks[1] && fit.peaks[1]->snr >= (peaks.bin > 4.0 ? 2.70 : 2.95) &&
+                     fit.peaks[1]->sharpness >= (peaks.bin > 4.0 ? 0.36 : 0.44) &&
+                     fit.peaks[1]->amplitude >= candBandStrongest * 0.08 &&
+                     fit.peaks[2] && fit.peaks[2]->snr >= (peaks.bin > 4.0 ? 2.70 : 2.95) &&
+                     fit.peaks[2]->sharpness >= (peaks.bin > 4.0 ? 0.36 : 0.44) &&
+                     fit.peaks[2]->amplitude >= candBandStrongest * 0.08 &&
+                     cents(fit.peaks[2]->hz / 3.0, fit.peaks[1]->hz * 0.5) >= (peaks.bin > 4.0 ? -30.0 : -1.15) &&
+                     cents(fit.peaks[2]->hz / 3.0, fit.peaks[1]->hz * 0.5) <= (peaks.bin > 4.0 ? 36.0 : 18.0));
+                const bool coarseEpBin = (peaks.bin > 4.0);
+                const bool epPair12 =
+                    (isMic && refinedHz >= 26.5 && refinedHz < 66.0 &&
+                     (!decayingFromUpperNote || onsetActive) &&
+                     recentTrebleHoldHops_ == 0 && !mainsLocked5060 &&
+                     peaks.spectralRms >= baseGate * 2.8 &&
+                     peaks.bgNoiseRatio < 0.27 && cleanPurity >= 0.56 &&
+                     powAll > 1e-16 && pow1to4 >= powAll * 0.82 &&
+                     lagClarity >= (strongMode ? 0.66 : 0.60) &&
+                     fit.peaks[0] && fit.peaks[0]->snr >= (coarseEpBin ? 2.55 : 3.05) &&
+                     fit.peaks[0]->sharpness >= (coarseEpBin ? 0.30 : 0.45) &&
+                     fit.peaks[0]->amplitude >= candBandStrongest * (coarseEpBin ? 0.055 : 0.075) &&
+                     fit.peaks[1] && fit.peaks[1]->snr >= 3.20 &&
+                     fit.peaks[1]->sharpness >= (coarseEpBin ? 0.40 : 0.47) &&
+                     fit.peaks[1]->amplitude >= std::max(candBandStrongest * 0.35, fit.peaks[0]->amplitude * 1.45) &&
+                     std::abs(cents(fit.peaks[1]->hz * 0.5, fit.peaks[0]->hz)) <= (coarseEpBin ? 48.0 : 16.0) &&
+                     (!fit.peaks[3] || fit.peaks[3]->amplitude < fit.peaks[1]->amplitude * 0.18) &&
+                     (!fit.peaks[5] || fit.peaks[5]->amplitude < fit.peaks[1]->amplitude * 0.12));
+                const bool isEpHollowBassComb = epPair23 || epPair12;
+                if (refinedHz < 74.8 && isEpHollowBassComb && meanSharpness >= 0.46 &&
+                    lowSupport > pendingLowPersistScore_) {
+                    pendingLowPersistHz_ = refinedHz;
+                    pendingLowPersistScore_ = lowSupport;
+                }
+                const bool persistedLowComb = (coherentLowPeriod || isEpHollowBassComb) &&
+                    meanSharpness >= 0.46 && cleanPurity >= 0.50 &&
                     !decayingFromUpperNote &&
                     (lowPersistHops_ >= 2 && lowPersistHz_ > 0.0 && std::abs(cents(refinedHz, lowPersistHz_)) <= 20.0);
 
@@ -4572,13 +5323,25 @@ private:
                     if (!isActiveContinuation) {
                         if (refinedHz < 52.0 && freeChromaticMic) {
                             const bool deepComb = hasSubBassLadder ||
-                                                  persistedLowComb ||
-                                                  (upperHarmCnt >= 3 && maxConsecutiveRun >= 3 &&
+                                                  isEpHollowBassComb ||
+                                                  (persistedLowComb && (recentTrebleHoldHops_ == 0 || lagClarity >= 0.68)) ||
+                                                  (!decayingFromUpperNote &&
+                                                   recentTrebleHoldHops_ == 0 &&
+                                                   lagClarity >= 0.52 &&
+                                                   ((upperHarmCnt >= 3 &&
+                                                     (maxConsecutiveRun >= 3 || (coprime6Hits >= 1 && consecutiveSteps >= 1))) ||
+                                                    (speakerRolled234 && !mainsLocked5060)) &&
                                                    radiatedAbove112Cnt >= 1 &&
                                                    (oddLowUpperCnt >= 1 || coprime6Hits >= 1) &&
                                                    hasUnitHarmonicGcd(fit.evidence));
                             if (!deepComb) continue;
                         } else {
+                            if (freeChromaticMic && refinedHz >= 52.0 && refinedHz < 64.0 &&
+                                upperHarmCnt >= 1 && !hasSubBassLadder && maxConsecutiveRun < 3 &&
+                                (!fit.peaks[1] || fit.peaks[1]->snr < 2.55) &&
+                                (!fit.peaks[2] || fit.peaks[2]->snr < 2.55)) {
+                                continue;
+                            }
                             const int reqLowUpper = (refinedHz < 52.0) ? 2 : (freeChromaticMic ? 2 : 1);
                             const bool missingOddLow = (refinedHz < 52.0 && oddLowUpperCnt == 0);
                             const double minLagSub75 = strongMode ? 0.58 : 0.54;
@@ -4591,9 +5354,19 @@ private:
                             const bool hasLowAnchor = (periodicSub75 && (lowUpperHarmCnt >= reqLowUpper || hasUpperRadiation) && !missingOddLow &&
                                                        (!freeChromaticMic || (tonalHarmCnt >= 2 && (maxConsecutiveRun >= 3 || lagClarity >= minLagTonal || hasUpperRadiation))) &&
                                                        powAll > 1e-16 && (pow1to4 >= powAll * minPow14 || hasUpperRadiation));
+                            const double hiMidDomRms = (peaks.musicalRms > 1e-8)
+                                ? peaks.bandCleanRms(440.0, upperHz)
+                                : 0.0;
+                            const bool upperMidDominatedNo1to4 = (freeChromaticMic && low1to4HarmCnt == 0 &&
+                                                                  peaks.musicalRms > 1e-8 &&
+                                                                  (hiMidDomRms * hiMidDomRms) >= (peaks.musicalRms * peaks.musicalRms) * 0.80);
+                            if (upperMidDominatedNo1to4) continue;
+                            const bool allowSub75Broadband = (low1to4HarmCnt >= 1 && powAll > 1e-16 && pow1to4 >= powAll * 0.024);
                             const bool allowLadder = persistedLowComb ||
-                                                     (periodicSub75 && ((refinedHz < 52.0) ? hasSubBassLadder : (hasSubBassLadder || hasBroadbandLadder || hasUpperRadiation)));
-                            if (!hasLowAnchor && !allowLadder) {
+                                                     (periodicSub75 && ((refinedHz < 52.0 || !allowSub75Broadband)
+                                                         ? hasSubBassLadder
+                                                         : (hasSubBassLadder || hasBroadbandLadder || hasUpperRadiation)));
+                            if (!hasLowAnchor && !allowLadder && !isEpHollowBassComb) {
                                 const bool sineCalibrator = (refinedHz >= 52.0 && upperHarmCnt == 0 &&
                                                              lagClarity >= 0.91 && rawPurity >= 0.74 &&
                                                              cleanPurity >= 0.80 && fit.snrScore >= 11.5 &&
@@ -4610,7 +5383,25 @@ private:
 
             // Missing-1f verification across the entire spectrum (C0 16.35 Hz -> 6E2 82.41 Hz -> 5A2 110 Hz):
             // Accepts a low-anchored 2f/3f series, a verified Consecutive Harmonic Ladder, OR a multi-frame persisted low comb!
-            const bool persistedMissing1fLow = (refinedHz < 74.8 && hasUnitHarmonicGcd(fit.evidence) &&
+            const bool epHollowMissing1f = (isMic && refinedHz >= 26.5 && refinedHz < 66.0 &&
+                                            hasUnitHarmonicGcd(fit.evidence) &&
+                                            !(hmm_.activeHz_ >= 75.0 && !onsetActive) &&
+                                            recentTrebleHoldHops_ == 0 &&
+                                            !(refinedHz >= 48.5 && refinedHz <= 62.5 &&
+                                              (repeatingLineWave(50.0) || repeatingLineWave(60.0))) &&
+                                            peaks.bgNoiseRatio < 0.28 && cleanPurity >= 0.52 &&
+                                            powAll > 1e-16 && pow1to4 >= powAll * 0.70 &&
+                                            lagClarity >= (strongMode ? 0.58 : 0.50) &&
+                                            fit.peaks[1] && fit.peaks[1]->snr >= (peaks.bin > 4.0 ? 2.70 : 2.95) &&
+                                            fit.peaks[1]->sharpness >= (peaks.bin > 4.0 ? 0.36 : 0.44) &&
+                                            fit.peaks[1]->amplitude >= candBandStrongest * 0.08 &&
+                                            fit.peaks[2] && fit.peaks[2]->snr >= (peaks.bin > 4.0 ? 2.70 : 2.95) &&
+                                            fit.peaks[2]->sharpness >= (peaks.bin > 4.0 ? 0.36 : 0.44) &&
+                                            fit.peaks[2]->amplitude >= candBandStrongest * 0.08 &&
+                                            cents(fit.peaks[2]->hz / 3.0, fit.peaks[1]->hz * 0.5) >= (peaks.bin > 4.0 ? -30.0 : -1.15) &&
+                                            cents(fit.peaks[2]->hz / 3.0, fit.peaks[1]->hz * 0.5) <= (peaks.bin > 4.0 ? 36.0 : 18.0));
+            const bool persistedMissing1fLow = epHollowMissing1f ||
+                                               (refinedHz < 74.8 && hasUnitHarmonicGcd(fit.evidence) &&
                                                 upperHarmCnt >= 2 && tonalHarmCnt >= 2 &&
                                                 ((!isMic && (maxConsecutiveRun >= 2 || upperHarmCnt >= 3)) ||
                                                  (lowPersistHops_ >= 1 && lowPersistHz_ > 0.0 &&
@@ -4621,13 +5412,45 @@ private:
                                                upperHarmCnt >= 1);
             const bool hasReal1f = (fit.peaks[0] && fit.peaks[0]->snr >= 2.40 &&
                                     fit.peaks[0]->amplitude >= candBandStrongest * 0.035);
+            const double anchorHiMid = (prevHz >= 280.0)
+                ? prevHz
+                : ((hmm_.releaseAnchorHops_ > 44 && hmm_.releaseAnchorHz_ >= 280.0) ? hmm_.releaseAnchorHz_ : 0.0);
+            if (!isActiveContinuation && !onsetActive && anchorHiMid >= 280.0 &&
+                refinedHz >= 55.0 && refinedHz < 185.0) {
+                const bool hasGenuineLow12 = (hasReal1f && fit.peaks[1] &&
+                                              fit.peaks[1]->snr >= 2.65 && fit.peaks[1]->sharpness >= 0.44);
+                if (!hasGenuineLow12) continue;
+            }
             if (!hasReal1f) {
                 if (!hasUnitHarmonicGcd(fit.evidence) && !pllSinglePartialHold) continue;
+                const double anchorMid = (prevHz >= 125.0)
+                    ? prevHz
+                    : ((hmm_.releaseAnchorHops_ > 48 && hmm_.releaseAnchorHz_ >= 125.0) ? hmm_.releaseAnchorHz_ : 0.0);
+                if (!isActiveContinuation && !onsetActive && anchorMid >= 125.0 && refinedHz >= 65.0 &&
+                    ((refinedHz > anchorMid && CausalPitchHmm::isHarmonicOrSubRatio(refinedHz, anchorMid)) ||
+                     (refinedHz >= anchorMid * 0.155 && refinedHz < anchorMid * 0.78 &&
+                      CausalPitchHmm::isHarmonicOrSubRatio(refinedHz, anchorMid)))) {
+                    continue;
+                }
                 const bool activeSustainHold = (isActiveContinuation && !onsetActive &&
                                                 upperHarmCnt >= 2 && (tonalHarmCnt >= 2 || consecutiveSteps >= 1)) ||
                                                pllSinglePartialHold;
+                const bool speakerCutLow234 = (isMic && refinedHz >= 26.0 && refinedHz < 53.0 &&
+                                               fit.peaks[1] && fit.peaks[2] && fit.peaks[3] &&
+                                               fit.peaks[1]->snr >= 2.40 && fit.peaks[2]->snr >= 3.40 && fit.peaks[3]->snr >= 2.85 &&
+                                               fit.peaks[3]->amplitude >= fit.peaks[1]->amplitude * 2.4 &&
+                                               fit.peaks[3]->amplitude >= fit.peaks[2]->amplitude * 0.08 &&
+                                               lagClarity >= 0.52 &&
+                                               std::abs(cents(fit.peaks[3]->hz * 0.25, fit.peaks[2]->hz / 3.0)) <= 16.0);
                 const bool lowMultiOvertones = (refinedHz < 74.8 && hasUnitHarmonicGcd(fit.evidence) &&
-                                                upperHarmCnt >= 3 && (maxConsecutiveRun >= 3 || (consecutiveSteps >= 2 && primeHits >= 1)));
+                                                ((upperHarmCnt >= 3 && (maxConsecutiveRun >= 3 || (consecutiveSteps >= 2 && primeHits >= 1))) ||
+                                                 speakerCutLow234));
+                // Physical >=74.8 Hz MIC Invariant: 2f..4f (150..740 Hz) sit at peak smartphone MEMS sensitivity;
+                // a candidate >=74.8 Hz with 0% energy across ALL of 1f..4f (all 4 strobe rings dark) is a 1/5..1/14 subharmonic chimera!
+                if (isMic && !isActiveContinuation && refinedHz >= 74.8 &&
+                    (low1to4HarmCnt == 0 || powAll <= 1e-16 || pow1to4 < powAll * 0.024)) {
+                    continue;
+                }
                 const bool verifiedLadder = persistedMissing1fLow || lowMultiOvertones ||
                                             ((refinedHz < 52.0) ? hasSubBassLadder : (hasSubBassLadder || hasBroadbandLadder));
                 if (!verifiedLadder && !activeSustainHold) {
@@ -4667,8 +5490,13 @@ private:
 
                 // Half-integer valley lobe at (k - 0.5) * f:
                 const double fVal = (static_cast<double>(k) - 0.5) * refinedHz;
+                const bool canExemptLingering = hasReal1f ||
+                    (isMic && prevHz > 0.0 && prevHz < 68.0 &&
+                     refinedHz >= 26.0 && refinedHz < 53.0 &&
+                     !CausalPitchHmm::isHarmonicOrSubRatio(refinedHz * 2.0, prevHz) &&
+                     upperHarmCnt >= 3 && hasUnitHarmonicGcd(fit.evidence));
                 if (fVal >= lowerHz * 0.88 && fVal < upperHz) {
-                    const bool isOldStringHarmonic = hasReal1f &&
+                    const bool isOldStringHarmonic = canExemptLingering &&
                         matchesLingeringNoteHarmonic(fVal, refinedHz, isActiveContinuation);
                     if (!isOldStringHarmonic) {
                         const double valAmp = peaks.cleanAmpNearHz(fVal, 0.018);
@@ -4691,16 +5519,85 @@ private:
             const double minSubAmp = std::max(baseGate * 0.20, effStrongest * 0.006);
             int subTonalCount = 0;
             double subTonalSqSum = 0.0;
+            // Guard 46..64 Hz bass fundamentals (F#1..C2) on MIC against +1 octave (2f = 92..128 Hz) locks
+            // when both coherent 0.5x fundamental (not stationary 50/60 Hz hum) and 1.5x (3f of true bass) exist:
+            if (isMic && !isActiveContinuation && refinedHz >= 92.0 && refinedHz <= 136.0 &&
+                !repeatingLineWave(50.0) && !repeatingLineWave(60.0)) {
+                const auto* pkHalf = nearestPeak(peaks, refinedHz * 0.5, refinedHz * 0.016);
+                const auto* pkThreeHalf = nearestPeak(peaks, refinedHz * 1.5, refinedHz * 0.032);
+                if (pkHalf && pkHalf->hz >= 45.5 && pkHalf->snr >= 3.20 &&
+                    pkHalf->sharpness >= 0.50 && pkHalf->coherence >= 0.50 &&
+                    pkHalf->amplitude >= effStrongest * 0.045 &&
+                    pkThreeHalf && pkThreeHalf->snr >= 2.50 && pkThreeHalf->sharpness >= 0.42) {
+                    ++subTonalCount;
+                    subTonalSqSum += pkHalf->amplitude * pkHalf->amplitude;
+                    negSum += 1.08 * swipeRatio(pkHalf->amplitude);
+                }
+            }
+            int midRangeCoherentSubCnt = 0;
+            int lowThudBandCoherentCnt = 0;
+            const double keyThudCeilHz = (refinedHz >= 2850.0) ? 880.0 : 360.0;
+            if (isHighTrebleMic) {
+                const double p0RefAmpPre = fit.peaks[0] ? fit.peaks[0]->amplitude : effStrongest;
+                const double relFloor = (refinedHz >= 2850.0) ? 0.55 : (strongMode ? 0.018 : 0.045);
+                const double minMidSnr = (refinedHz >= 2850.0) ? 4.10 : 3.15;
+                for (const auto& pk : peaks.peaks) {
+                    if (pk.hz < minSubCheckHz) continue;
+                    if (pk.hz >= refinedHz * 0.945) break;
+                    if (pk.hz >= keyThudCeilHz) {
+                        if (pk.snr >= minMidSnr && pk.sharpness >= 0.52 &&
+                            (pk.coherence >= 0.55 || (pk.snr >= 4.80 && pk.amplitude >= p0RefAmpPre * relFloor)) &&
+                            pk.amplitude >= std::max(baseGate * 0.18, p0RefAmpPre * relFloor)) {
+                            ++midRangeCoherentSubCnt;
+                        }
+                    } else if (pk.snr >= 3.00 && pk.sharpness >= 0.50 && pk.coherence >= 0.50 &&
+                               pk.amplitude >= std::max(minSubAmp, p0RefAmpPre * (strongMode ? 0.018 : 0.032))) {
+                        ++lowThudBandCoherentCnt;
+                    }
+                }
+            }
             for (const auto& pk : peaks.peaks) {
                 if (pk.hz < minSubCheckHz) continue;
                 if (pk.hz > maxCheckHz) break;
                 if (pk.snr < 2.45 || pk.sharpness < 0.40 || pk.amplitude < minSubAmp) continue;
-                if (hasReal1f && matchesLingeringNoteHarmonic(pk.hz, refinedHz, isActiveContinuation)) {
+                const double candP0Amp = fit.peaks[0] ? fit.peaks[0]->amplitude : effStrongest;
+                const bool canExemptLingeringPk = hasReal1f ||
+                    (isMic && prevHz > 0.0 && prevHz < 68.0 &&
+                     refinedHz >= 26.0 && refinedHz < 53.0 &&
+                     !CausalPitchHmm::isHarmonicOrSubRatio(refinedHz * 2.0, prevHz) &&
+                     upperHarmCnt >= 3 && hasUnitHarmonicGcd(fit.evidence));
+                if (canExemptLingeringPk && matchesLingeringNoteHarmonic(pk.hz, refinedHz, isActiveContinuation,
+                                                                         pk.amplitude, candP0Amp, upperHarmCnt)) {
                     continue;
                 }
                 const double u = pk.hz / refinedHz;
                 if (u < 0.945) {
                     if (pk.coherence < 0.40 && pk.snr < 3.5) continue;
+                    // For >1150 Hz notes (where 95% of FFT bins lie below f0 and posSum has only 1f),
+                    // ignore <-23.7 dB (<6.5% of 1f) room/speaker micro-ripples & isolated <360 Hz keybed thuds
+                    // that lack any 360..1150 Hz midrange overtone series, while still penalizing all real guitar combs!
+                    if (refinedHz > 1150.0) {
+                        const double p0RefAmp = candP0Amp;
+                        const double minRelSub = (refinedHz >= 2850.0 && midRangeCoherentSubCnt == 0)
+                            ? 0.55
+                            : (strongMode ? 0.015 : 0.032);
+                        const double minSubSnr = (refinedHz >= 2850.0 && midRangeCoherentSubCnt == 0) ? 4.10 : 3.00;
+                        const double invU = refinedHz / std::max(1.0, pk.hz);
+                        const double nearSubK = std::round(invU);
+                        const bool strongOnsetSubFund = (pk.hz >= 260.0 && nearSubK >= 2.0 && nearSubK <= 12.0 &&
+                                                         std::abs(invU - nearSubK) <= 0.045 &&
+                                                         pk.snr >= 3.40 && pk.sharpness >= 0.48 &&
+                                                         pk.amplitude >= p0RefAmp * ((nearSubK <= 3.0) ? 0.16 : 0.45));
+                        if (!strongOnsetSubFund &&
+                            (pk.amplitude < p0RefAmp * minRelSub ||
+                             pk.snr < minSubSnr || pk.coherence < 0.50 || pk.sharpness < 0.50)) {
+                            continue;
+                        }
+                        if (isHighTrebleMic && pk.hz < keyThudCeilHz && midRangeCoherentSubCnt == 0 &&
+                            (refinedHz >= 2850.0 || lowThudBandCoherentCnt <= 2)) {
+                            continue;
+                        }
+                    }
                     ++subTonalCount;
                     subTonalSqSum += pk.amplitude * pk.amplitude;
                     bool rationalSub = false;
@@ -4724,28 +5621,141 @@ private:
                     const double deadzone = 0.055 + ((refinedHz >= 68.0 && nearK > 7.0) ? std::min(0.065, (nearK - 7.0) * 0.011) : 0.0);
                     if (delta > deadzone) {
                         const double sinPen = std::sin(3.14159265358979323846 * delta);
-                        negSum += 0.50 * swipeRatio(pk.amplitude) * sinPen / std::pow(nearK, 0.22);
+                        // Strongly penalize 2/3 (or 8f/3 = 60 Hz) fractional subharmonics when a dominant peak sits right at 1.5x!
+                        const double penW = (!isActiveContinuation && stiffU >= 1.43 && stiffU <= 1.57 &&
+                                             pk.coherence >= 0.48 && pk.amplitude >= candBandStrongest * 0.42)
+                            ? 1.18
+                            : 0.50;
+                        negSum += penW * swipeRatio(pk.amplitude) * sinPen / std::pow(nearK, 0.22);
                     }
                 }
             }
             if (subTonalCount >= 3) {
                 negSum += 0.68 * swipeRatio(std::sqrt(subTonalSqSum));
             }
-            // Block >1150 Hz isolated single-peak pick/fret spikes (e.g. A6 = 1742 Hz = 21f of 6E2!) that bypass NSDF
-            // whenever lower partials or concurrent 68..620 Hz string/body energy exist!
+            // Block >1150 Hz single-partial 2f/3f overtones (even on Hop 1 of 85.3 ms short_ before 171 ms middle_ fills!)
+            // whenever the true >=480 Hz fundamental (e.g. C6 under 2f C7, or D5 under 2f D6)
+            // is simultaneously present in the same spectrum at >=14% of the candidate peak!
             if (isMic && refinedHz > 1150.0 && upperHarmCnt == 0 && !isActiveContinuation) {
+                const double p0AmpCheck = fit.peaks[0] ? fit.peaks[0]->amplitude : effStrongest;
+                bool activeUpperMidHarmonicPair = false;
+                // Direct 2f or 3f overtone of an active >=480 Hz fundamental (protects both C6->C7 and F6..B6->F7..B7,
+                // while baseGate*0.35 floor ensures thermal ripples never touch whisper-soft B7/C8!)
+                for (int divK : {2, 3}) {
+                    const double subExpect = refinedHz / static_cast<double>(divK);
+                    if (subExpect < 480.0) continue;
+                    const auto* subPk = nearestPeak(peaks, subExpect, std::max(peaks.bin * 1.15, subExpect * 0.022));
+                    const double minAbsSub = (refinedHz >= 3200.0) ? (baseGate * 0.72) : (baseGate * 0.35);
+                    if (subPk && subPk->snr >= ((refinedHz >= 3200.0) ? 4.10 : 3.20) && subPk->sharpness >= 0.45 &&
+                        subPk->amplitude >= std::max(minAbsSub, p0AmpCheck * 0.15)) {
+                        activeUpperMidHarmonicPair = true;
+                        break;
+                    }
+                }
+                if (activeUpperMidHarmonicPair) continue;
+            }
+            // Block >1150 Hz low-amplitude random 1f+2f hiss/friction peak coincidences near the noise floor
+            if (isMic && refinedHz > 1150.0 && !isActiveContinuation) {
+                const auto* p0Pre = fit.peaks[0];
+                const auto* p1Pre = fit.peaks[1];
+                const double minP0SnrReq = strongMode ? ((refinedHz >= 2020.0 && peaks.bgNoiseRatio < 0.29) ? 3.65 : 4.50)
+                                                      : ((refinedHz >= 3200.0) ? 3.45 : 3.85);
+                const bool strongTrue2f = (peaks.rawHiFlatness < 0.58 && p0Pre && p0Pre->amplitude >= baseGate * 0.24 &&
+                                           p1Pre && p1Pre->snr >= 4.60 && p1Pre->sharpness >= 0.56 && p1Pre->coherence >= 0.62);
+                if ((!p0Pre || p0Pre->amplitude < baseGate * 0.30 || p0Pre->snr < minP0SnrReq) && !strongTrue2f) {
+                    continue;
+                }
+            }
+            // Block >1150 Hz isolated single-partial high overtone spikes (e.g. ~20f+ bridge-pick harmonics of open bass strings!),
+            // broadband cloth/paper rustling, and pharyngeal breath/sigh ripples (hfl >= 0.56 & 280..950 Hz continuum),
+            // while passing genuine D6..C8 piano/wind treble notes over <250 Hz wooden keybed/stand thuds!
+            const bool hasStrongTreble2f = (peaks.rawHiFlatness < 0.58 && upperHarmCnt >= 1 &&
+                                            fit.peaks[0] && fit.peaks[0]->amplitude >= baseGate * 0.30 &&
+                                            fit.peaks[1] && fit.peaks[1]->snr >= 4.60 &&
+                                            fit.peaks[1]->sharpness >= 0.56 && fit.peaks[1]->coherence >= 0.62);
+            if (isMic && refinedHz > 1150.0 && !hasStrongTreble2f && !isActiveContinuation) {
                 const double lowBodyRms = peaks.bandCleanRms(68.0, 620.0);
-                const double highSpikeRms = std::max(1e-9, peaks.bandCleanRms(1150.0, 2600.0));
+                const double highSpikeCeil = std::max(2600.0, std::min(upperHz, refinedHz * 1.30));
+                const double highSpikeRms = std::max(1e-9, peaks.bandCleanRms(1150.0, highSpikeCeil));
+                const auto* p0 = fit.peaks[0];
+                if (!p0 || p0->amplitude < baseGate * 0.30) continue;
+                const double localNbRms = std::max(1e-9, peaks.bandCleanRms(
+                    std::max(900.0, refinedHz * 0.88), std::min(upperHz, refinedHz * 1.14)));
+                if (peaks.bgNoiseRatio >= 0.24 && peaks.rawHiFlatness >= 0.62 &&
+                    (p0->amplitude / localNbRms) < 0.46 && p0->snr < 5.60) {
+                    continue;
+                }
+                const double keyThudLowRms = peaks.bandCleanRms(68.0, 250.0);
+                const double breathFormantRms = peaks.bandCleanRms(280.0, 950.0);
+                const bool extremeMidRumbleOverTinyTreble = (!strongMode && peaks.rawHiFlatness >= 0.58 &&
+                                                             peaks.bgNoiseRatio >= 0.12 &&
+                                                             keyThudLowRms < breathFormantRms * 1.35 &&
+                                                             breathFormantRms > highSpikeRms * 10.0 &&
+                                                             p0->amplitude < breathFormantRms * 0.035 &&
+                                                             p0->snr < 5.50);
+                const bool nearGateMicroFlicker = (!strongMode && peaks.musicalRms < baseGate * 4.8);
+                const bool midContinuumDominated = extremeMidRumbleOverTinyTreble ||
+                                                   ((!onsetActive || peaks.rawHiFlatness >= 0.56 || nearGateMicroFlicker) &&
+                                                    peaks.bgNoiseRatio >= 0.19 &&
+                                                    keyThudLowRms < breathFormantRms * (peaks.rawHiFlatness >= 0.56 ? 2.45 : 1.65) &&
+                                                    breathFormantRms > highSpikeRms * (peaks.rawHiFlatness >= 0.56 ? 1.55 : 2.10) &&
+                                                    p0->amplitude < breathFormantRms * (peaks.rawHiFlatness >= 0.56 ? 0.34 : 0.30) &&
+                                                    p0->snr < (peaks.rawHiFlatness >= 0.56 ? 10.50 : 8.50));
+                if (midContinuumDominated) {
+                    continue;
+                }
+                const double p0RefAmp = p0 ? p0->amplitude : effStrongest;
                 int subRawLowCount = 0;
+                int coherentLowTonalCnt = 0;
+                int midAbove360TonalCnt = 0;
+                const double coherentLowCeil = refinedHz * 0.89;
                 for (const auto& pk : peaks.peaks) {
                     if (pk.hz < minSubCheckHz) continue;
-                    if (pk.hz >= refinedHz * 0.88) break;
+                    if (pk.hz >= refinedHz * 0.89) break;
                     if (pk.snr >= 2.05 && pk.sharpness >= 0.34 &&
                         pk.amplitude >= std::max(gate_ * 0.045, effStrongest * 0.0035)) {
                         ++subRawLowCount;
+                        if (pk.hz <= coherentLowCeil &&
+                            pk.amplitude >= std::max(gate_ * 0.075, p0RefAmp * (strongMode ? 0.015 : 0.028)) &&
+                            pk.snr >= 3.00 && pk.sharpness >= 0.50 && pk.coherence >= 0.50) {
+                            ++coherentLowTonalCnt;
+                        }
+                        // Any sharp high-SNR musical overtone in [keyThudCeilHz, 0.89*f0) (even during onset before phase coherence settles,
+                        // e.g. adjacent high-order string partials below a dominant upper harmonic!) cannot be a wooden keybed/hammer-rail thud!
+                        if (pk.hz >= keyThudCeilHz && pk.hz <= coherentLowCeil &&
+                            pk.amplitude >= std::max(gate_ * 0.16, p0RefAmp * ((refinedHz >= 2850.0) ? 0.55 : 0.065)) &&
+                            pk.snr >= ((refinedHz >= 2850.0) ? 4.10 : 3.25) && pk.sharpness >= 0.50) {
+                            ++midAbove360TonalCnt;
+                        }
                     }
                 }
-                if (subTonalCount >= 2 || subRawLowCount >= 1 || lowBodyRms >= highSpikeRms * 0.14) {
+                const double hiTrebleRms = std::max(1e-9, peaks.bandCleanRms(std::max(750.0, refinedHz * 0.65), upperHz));
+                const double minHiToLoRatio = (refinedHz >= 2850.0) ? 0.0045 : ((refinedHz >= 2000.0) ? 0.0090 : 0.022);
+                const double minGenSnr = strongMode ? ((refinedHz >= 2020.0 && peaks.bgNoiseRatio < 0.29) ? 3.65 : ((peaks.bgNoiseRatio >= 0.32) ? 6.40 : 4.72)) : ((refinedHz >= 3200.0) ? 3.45 : 3.85);
+                const double minGenSharp = (refinedHz >= 3200.0) ? 0.56 : 0.60;
+                const bool strongSubGuardOk = !strongMode || subRawLowCount <= 2 || (refinedHz >= 2850.0 && midAbove360TonalCnt == 0) || (p0 && p0->snr >= 7.2);
+                const bool cleanDiscreteHiPeak = ((harmRms / hiTrebleRms) >= 0.56) ||
+                                                 (isHighTrebleMic && (harmRms / hiTrebleRms) >= 0.24 &&
+                                                  p0 && p0->snr >= minGenSnr &&
+                                                  p0->amplitude >= maxOtherHiPeakAmp * 0.76);
+                const bool noMidOvertoneComb = (midRangeCoherentSubCnt == 0 && midAbove360TonalCnt == 0 &&
+                                                (refinedHz >= 2850.0 || lowThudBandCoherentCnt <= (strongMode ? 1 : 2)));
+                const double minOnsetSnr = strongMode ? ((refinedHz >= 2600.0) ? 4.9 : 5.7) : ((refinedHz >= 2850.0) ? 4.8 : 5.6);
+                const double minOnsetSharp = (refinedHz >= 2850.0) ? 0.60 : 0.64;
+                const bool pureHighOverKeyThud = (refinedHz >= 2300.0 && subTonalCount == 0 && p0 &&
+                                                  (!strongMode || p0->snr >= 4.7) && p0->snr >= 4.5 &&
+                                                  p0->coherence >= 0.65 && p0->sharpness >= 0.65 &&
+                                                  p0->amplitude >= baseGate * 0.42);
+                const bool genuineTrebleNote = (p0 && p0->snr >= minGenSnr && p0->sharpness >= minGenSharp &&
+                                                strongSubGuardOk &&
+                                                (p0->coherence >= 0.50 || (onsetActive && p0->snr >= minOnsetSnr && p0->sharpness >= minOnsetSharp)) &&
+                                                cleanDiscreteHiPeak &&
+                                                noMidOvertoneComb && subTonalCount <= 1 &&
+                                                (pureHighOverKeyThud ||
+                                                 highSpikeRms >= lowBodyRms * minHiToLoRatio ||
+                                                 (p0->snr >= minGenSnr + 0.8 && p0->coherence >= 0.68 && p0->amplitude >= lowBodyRms * 0.0035)));
+                if (!genuineTrebleNote &&
+                    (subTonalCount >= 2 || subRawLowCount >= 1 || lowBodyRms >= highSpikeRms * 0.14)) {
                     continue;
                 }
             }
@@ -4755,9 +5765,12 @@ private:
 
             // Gate lag clarity by spectral comb support; above NSDF's 1150 Hz ceiling, derive equivalent periodicity from combScore!
             const double combGate = std::clamp(combScore / 0.34, 0.10, 1.0);
+            const double synLag = std::clamp(combScore * 0.96, 0.0, 0.98);
             const double effLagTerm = (refinedHz > 1150.0)
-                ? std::clamp(combScore * 0.96, 0.0, 0.98)
-                : (lagClarity * combGate);
+                ? synLag
+                : ((refinedHz > 880.0)
+                    ? std::max(lagClarity * combGate, synLag * ((refinedHz - 880.0) / 270.0))
+                    : (lagClarity * combGate));
             const double effClarity = (refinedHz > 1150.0)
                 ? std::clamp(0.48 + fit.snrScore * 0.05, 0.55, 0.98)
                 : std::max(effLagTerm, std::clamp(0.32 + combScore * 0.42, 0.0, 0.90));
@@ -4768,12 +5781,24 @@ private:
 
             // Fresh pluck onset bonus for newly excited string (never for the old string we just left!)
             const bool isJustLeftOldNote = (lingerOldHz > 0.0 && std::abs(cents(refinedHz, lingerOldHz)) <= 65.0);
-            const bool dominantNewFundamentalOnImpact = (onsetActive && refinedHz > prevHz * 1.80 &&
-                                                         fit.peaks[0] && fit.peaks[0]->amplitude >= effStrongest * 0.28 &&
-                                                         upperHarmCnt >= 1);
+            const bool reStrikeOfActiveSub55Bass = (isMic && prevHz >= 26.0 && prevHz < 54.0 &&
+                                                    refinedHz <= 165.0 &&
+                                                    CausalPitchHmm::isUpperIntegerOvertone(refinedHz, prevHz) &&
+                                                    nearestPeak(peaks, prevHz * 4.0, std::max(peaks.bin * 0.5, prevHz * 0.08)) != nullptr);
+            const bool dominantNewFundamentalOnImpact = (onsetActive && !reStrikeOfActiveSub55Bass &&
+                                                         ((refinedHz > prevHz * 1.80 &&
+                                                           fit.peaks[0] && fit.peaks[0]->amplitude >= effStrongest * 0.28 &&
+                                                           upperHarmCnt >= 1) ||
+                                                          (prevHz > 900.0 && refinedHz < prevHz * 0.56 &&
+                                                           hasReal1f &&
+                                                           (upperHarmCnt >= 2 || (refinedHz >= 700.0 && upperHarmCnt >= 1)))));
+            const bool bandLimitedSingleTreble = (refinedHz > 2300.0 && hasReal1f && fit.peaks[0] &&
+                                                  fit.peaks[0]->snr >= ((strongMode && refinedHz < 2600.0) ? 4.4 : 4.0) &&
+                                                  fit.peaks[0]->sharpness >= 0.58 && subTonalCount == 0);
             if (onsetActive && prevHz > 0.0 && !isActiveContinuation && !isJustLeftOldNote &&
                 (!CausalPitchHmm::isIntegerHarmonicOrSub(refinedHz, prevHz) || dominantNewFundamentalOnImpact) &&
-                (hasReal1f || upperHarmCnt >= 3 || hasBroadbandLadder) && tonalHarmCnt >= 2) {
+                (hasReal1f || upperHarmCnt >= 3 || hasBroadbandLadder) &&
+                (tonalHarmCnt >= 2 || bandLimitedSingleTreble)) {
                 totalScore += 0.52;
             }
 
@@ -4788,6 +5813,24 @@ private:
                 slot.score = totalScore;
                 slot.clarity = std::clamp(effClarity, 0.0, 1.0);
                 slot.snrProm = std::clamp(fisherSum / (fisherSum + 14.0), 0.02, 1.0);
+            }
+            if (refinedHz < 1145.0 && (upperHarmCnt >= 2 || (refinedHz >= 700.0 && upperHarmCnt >= 1 && hasReal1f)) && (hasUnitHarmonicGcd(fit.evidence) || hasReal1f) &&
+                (lagClarity >= 0.46 || hasBroadbandLadder) && totalScore > bestMultiHarmLowScore) {
+                bestMultiHarmLowScore = totalScore;
+            }
+        }
+        // If a genuine multi-harmonic periodic note (<950 Hz, e.g. guitar 6E2..1E4) is decisively resolved in this frame,
+        // suppress isolated <2850 Hz single-partial overtone spikes (e.g. 4f=E6 on 1E4, 21f=A6 on 6E2)!
+        if (isMic && bestMultiHarmLowScore >= (strongMode ? 1.55 : 1.85)) {
+            for (auto& st : outStates) {
+                if (!st.valid || st.hz <= 1150.0 || st.hz >= 2850.0) continue;
+                if (prevHz > 0.0 && std::abs(cents(st.hz, prevHz)) <= 62.0) continue;
+                const Fit hiFit = fitAt(st.hz, peaks, 4);
+                const bool hasReal2f = (hiFit.peaks[1] && hiFit.peaks[1]->snr >= 2.80 &&
+                                        hiFit.peaks[0] && hiFit.peaks[1]->amplitude >= hiFit.peaks[0]->amplitude * 0.05);
+                if (!hasReal2f) {
+                    st = SwipeCandidate{};
+                }
             }
         }
     }
@@ -4867,6 +5910,8 @@ private:
             noteTrackHops_ = 1;
             repluckClampHops_ = 0;
             pegCatchupHops_ = 0;
+            slowPegVotes_ = 0;
+            lastSlowPegDelta_ = 0.0;
             lastPegSlew01_ = 0.0;
             return (prelimTarget > 0.0) ? (prelimTarget * std::exp2(initC / 1200.0)) : seedHz;
         }
@@ -4888,11 +5933,61 @@ private:
             repluckClampHops_ = 9u;
         }
 
+        double preLockCents = 0.0;
+        double preLockWeight = 0.0;
+        const bool preValidLock = (noteTrackHops_ >= 2 && repluckClampHops_ == 0 &&
+                                   lockIn_.isActive() &&
+                                   lockIn_.blendedFundamentalCents(prelimTarget, fletcher_.alphaB, preLockCents, preLockWeight));
         const double pllPegSlew = lockIn_.pegSlewStrength();
         if (pllPegSlew >= 0.65) {
             pegCatchupHops_ = 14u; // Keep Kalman convergence open for ~330ms after peg stops until state lands!
+            slowPegVotes_ = 0;
         } else if (pegCatchupHops_ > 0) {
             --pegCatchupHops_;
+        } else if (preValidLock && noteTrackHops_ >= 16 && !onsetActive &&
+                   preLockWeight >= 0.52 && !lockIn_.hasPartialSurge() &&
+                   spectralRms >= baseGate * 1.45) {
+            // Dual-domain (FFT peak + PLL phase) slow/late-decay peg consensus:
+            // Requires non-beating envelope crest + tight FFT-vs-PLL agreement across consecutive hops.
+            int cleanCrestTracks = 0;
+            for (std::size_t m = 0; m < LockInStrobeBank::kTrackHarmonics; ++m) {
+                if (lockIn_.trackConfidence(m) >= 0.48 && lockIn_.trackOnSlewCrest(m)) {
+                    ++cleanCrestTracks;
+                }
+            }
+            const double rawCandC = cents(cand.hz, prelimTarget);
+            const double deltaPll = preLockCents - monoKalman_.x;
+            const double deltaSpec = rawCandC - monoKalman_.x;
+            const double dist = std::abs(deltaPll);
+            const bool loneMicPartial = (isMic && cleanCrestTracks == 1);
+            const double minSlowDist = loneMicPartial ? 2.85 : 1.35;
+            const double minSlowClarity = loneMicPartial ? 0.78 : 0.56;
+            const double agreeTol = loneMicPartial
+                ? std::clamp(0.24 + 0.12 * dist, 0.28, 0.85)
+                : std::clamp(0.32 + 0.18 * dist, 0.38, 1.45);
+            if (cleanCrestTracks >= 1 && dist >= minSlowDist && dist <= 48.0 &&
+                deltaPll * deltaSpec > 0.0 && std::abs(rawCandC - preLockCents) <= agreeTol &&
+                cand.snrProm >= (loneMicPartial ? 0.45 : 0.22) && cand.clarity >= minSlowClarity &&
+                (!loneMicPartial || lockIn_.trackAtCrest(0) || lockIn_.trackAtCrest(1))) {
+                if (deltaPll * lastSlowPegDelta_ <= 0.0 || dist + 0.20 < std::abs(lastSlowPegDelta_)) {
+                    slowPegVotes_ = 1u;
+                } else {
+                    ++slowPegVotes_;
+                }
+                lastSlowPegDelta_ = deltaPll;
+                const unsigned needVotes = (cleanCrestTracks >= 2 && dist >= 2.2) ? 3u
+                                         : ((cleanCrestTracks >= 2) ? 4u : 5u);
+                if (slowPegVotes_ >= needVotes) {
+                    pegCatchupHops_ = 11u;
+                    slowPegVotes_ = 0u;
+                }
+            } else {
+                slowPegVotes_ = 0u;
+                lastSlowPegDelta_ = 0.0;
+            }
+        } else {
+            slowPegVotes_ = 0u;
+            lastSlowPegDelta_ = 0.0;
         }
         const bool pegActiveOrCatchingUp = (pllPegSlew >= 0.35) || (pegCatchupHops_ > 0);
 
@@ -4952,9 +6047,11 @@ private:
                 effLockW *= atkRamp * (onsetActive ? 0.38 : 1.0);
             }
             const double diffLM = std::abs(lockCents - medCents);
+            const double pllDistFromKal = std::abs(lockCents - monoKalman_.x);
+            const double medDistFromKal = std::abs(medCents - monoKalman_.x);
             const bool pllLeadingPeg = pegActiveOrCatchingUp &&
-                                       (std::abs(lockCents - monoKalman_.x) > std::abs(medCents - monoKalman_.x) ||
-                                        pegCatchupHops_ > 0);
+                                       ((pllDistFromKal > medDistFromKal) ||
+                                        (pegCatchupHops_ > 0 && (std::abs(medCents) <= 22.0 || medDistFromKal <= pllDistFromKal + 4.5)));
             const double specTrust = std::clamp((cand.snrProm - 0.10) / 0.52, 0.0, 1.0) * (pllLeadingPeg ? 0.10 : 1.0);
             if (diffLM <= 1.25 || (pllLeadingPeg && diffLM <= 24.0)) {
                 const double leadW = (pllLeadingPeg && pllActiveTracksNow >= 2)
@@ -5007,7 +6104,7 @@ private:
         if (!onsetActive && noteTrackHops_ >= 6 && activePllCnt <= 1 && verifiedPegFollow01 < 0.25) {
             fusedCents = std::clamp(fusedCents, monoKalman_.x - 2.6, monoKalman_.x + 2.6);
         }
-        // Keep legacyPegExcursion strictly for pllTailScale (exact baseline v0.0.2 behavior!),
+        // Keep wide excursion check strictly for pllTailScale,
         // passing ONLY verifiedPegFollow01 into monoKalman_.step so vibrato/spurs/beats never lose damping!
         const bool activePegExcursion = (verifiedPegFollow01 >= 0.35) ||
                                         (lockWeight >= 0.50 && spectralRms >= baseGate * 1.55 &&
@@ -5076,6 +6173,11 @@ private:
         }
 
         const double liveStreamMin = std::max(4e-5, gate_ * 0.22);
+        if (rms < 1e-6) {
+            liveSignalHops_ = 0;
+        } else if (liveSignalHops_ < 10000u) {
+            ++liveSignalHops_;
+        }
         if (rms < liveStreamMin) {
             streamLive_ = false;
         }
@@ -5161,6 +6263,16 @@ private:
                 prevMusicalSpecRms_ *= 0.82;
                 prevHighBandRms_ *= 0.82;
                 envMusicalRms_ *= 0.85;
+                if (rms > 1e-6 && end_ >= shortSize) {
+                    ambientEnvRms_ = (ambientEnvRms_ <= 0.0)
+                        ? (rms * 0.82)
+                        : ((rms < ambientEnvRms_)
+                            ? (0.85 * ambientEnvRms_ + 0.15 * rms)
+                            : std::min(0.015, 0.985 * ambientEnvRms_ + 0.015 * rms));
+                }
+                if (end_ >= shortSize && (fastCalibrating || (sequence_ & 3u) == 1u)) {
+                    short_.learnIdleFloor(ring_, end_, config_.noiseSuppression);
+                }
                 if (end_ >= middleSize && (fastCalibrating || (sequence_ & 3u) == 0u)) {
                     middle_.learnIdleFloor(ring_, end_, config_.noiseSuppression);
                 }
@@ -5283,7 +6395,20 @@ private:
         const bool strongPolyRestrum = (config_.mode == Mode::poly && refMusPrev > 1e-6 &&
                                         peaks.onsetFluxRms > refMusPrev * 1.05 &&
                                         peaks.onsetFluxRms > minOnsetFloor * 1.25);
-        const bool ambientWindowFilling = (config_.inputProfile == InputProfile::mic &&
+        const bool dmaBroadbandWake = (config_.inputProfile == InputProfile::mic &&
+                                       !hmm_.isVoiced() &&
+                                       weakWakeHops_ == 0 &&
+                                       peaks.liveWinFrac < 0.96 &&
+                                       liveSignalHops_ <= 18u &&
+                                       peaks.bgNoiseRatio >= 0.20 &&
+                                       peaks.rawHiFlatness >= 0.45);
+        if (dmaBroadbandWake) {
+            onsetActiveHops_ = 0;
+            hardOnsetHops_ = 0;
+            attackBlankHops_ = 0;
+        }
+        const bool ambientWindowFilling = dmaBroadbandWake ||
+                                          (config_.inputProfile == InputProfile::mic &&
                                            !hmm_.isVoiced() &&
                                            peaks.liveWinFrac < 0.96 &&
                                            peaks.rawSpectralRms < std::max(0.0035, baseGate * 6.8));
@@ -5309,6 +6434,20 @@ private:
         prevMusicalSpecRms_ = (peaks.musicalRms > prevMusicalSpecRms_)
             ? peaks.musicalRms
             : (prevMusicalSpecRms_ * 0.86 + peaks.musicalRms * 0.14);
+        if (config_.mode == Mode::mono && config_.inputProfile == InputProfile::mic &&
+            !hmm_.isVoiced() && onsetActiveHops_ == 0 && weakWakeHops_ == 0 &&
+            peaks.liveWinFrac >= 0.96 && peaks.musicalRms > 1e-7) {
+            if (ambientEnvRms_ <= 0.0) {
+                if (peaks.bgNoiseRatio >= 0.24 && peaks.musicalRms < std::max(0.010, baseGate * 20.0)) {
+                    ambientEnvRms_ = peaks.musicalRms;
+                }
+            } else if (peaks.musicalRms < ambientEnvRms_) {
+                ambientEnvRms_ = 0.85 * ambientEnvRms_ + 0.15 * peaks.musicalRms;
+            } else if (peaks.bgNoiseRatio >= 0.24 && peaks.rawHiFlatness >= 0.42) {
+                ambientEnvRms_ = std::min(0.015, 0.992 * ambientEnvRms_ + 0.008 * peaks.musicalRms);
+            }
+
+        }
 
         if (config_.mode == Mode::poly) {
             if (peaks.spectralRms < effectiveGate * 0.65 && peaks.maxSnr < 3.3) {
@@ -5375,7 +6514,7 @@ private:
                 NsdfResult merged = nsdf;
                 for (const auto& km : upperNsdf.maxima) {
                     if (lastMonoHz_ > 0.0 && km.hz < lastMonoHz_ * 0.88 && !subBassDominated) continue;
-                    if (km.hz < 420.0) {
+                    if (km.hz < 1150.0) {
                         merged.maxima.push_back(km);
                         merged.maxClarity = std::max(merged.maxClarity, km.clarity);
                     }
@@ -5459,18 +6598,68 @@ private:
         pendingLowPersistScore_ = 0.0;
 
         const PeakFrame* activeMonoPeaks = &peaks;
+        std::optional<PeakFrame> shortTreblePeaks;
         std::optional<PeakFrame> promotedPeaks;
         std::optional<PeakFrame> subBassPeaks;
         std::array<bool, CausalPitchHmm::kMaxVoices + 1> fromSubBass{};
+        std::array<bool, CausalPitchHmm::kMaxVoices + 1> fromShortTreble{};
 
         std::array<SwipeCandidate, CausalPitchHmm::kMaxVoices + 1> stateObs{};
         evaluateSwipeCandidates(nsdf, peaks, lowerHz, upperHz, baseGate, onsetActive, stateObs);
 
+        // Nimble 85.3 ms (1024-sample @ 12 kHz) High-Register Assist (>1350 Hz, F6..C8):
+        // Ultra-high piano keys (especially D7..C8) ring for only 60-110 ms, getting diluted -6 dB
+        // inside a 171 ms (2048) or 341 ms (4096) Hann window. Scoring >1350 Hz on 1024 captures them at full crest!
+        if (recentTrebleHoldHops_ > 0) --recentTrebleHoldHops_;
+        const double shortMinHz = 1145.0;
+        if (size != shortSize && end_ >= shortSize + hop_ && upperHz > shortMinHz &&
+            (onsetActive || !hmm_.isVoiced() || hmm_.activeHz_ > 1100.0 || peaks.highBandRms >= baseGate * 0.25)) {
+            if (!short_.isFloorSeeded() && middle_.isFloorSeeded()) {
+                short_.seedFloorFrom(middle_);
+            }
+            shortTreblePeaks.emplace(short_.analyse(ring_, end_, rate_, hop_, lowerHz, freeze, onsetActive,
+                                                    config_.noiseSuppression, config_.inputProfile, baseGate));
+            std::array<SwipeCandidate, CausalPitchHmm::kMaxVoices + 1> shortObs{};
+            evaluateSwipeCandidates(NsdfResult{}, *shortTreblePeaks, std::max(lowerHz, shortMinHz), upperHz, baseGate, onsetActive, shortObs);
+            const int nVShort = activeHmmVoiceCount();
+            for (int s = 1; s <= nVShort; ++s) {
+                const auto idx = static_cast<std::size_t>(s);
+                bool is3rdHarmOfMid = false;
+                if (shortObs[idx].valid && shortObs[idx].hz >= 1145.0 && shortObs[idx].hz < 1420.0) {
+                    const double fSub3 = shortObs[idx].hz / 3.0;
+                    const auto* p1 = nearestPeak(peaks, fSub3, std::max(peaks.bin * 1.6, fSub3 * 0.025));
+                    const auto* p2 = nearestPeak(peaks, fSub3 * 2.0, std::max(peaks.bin * 1.6, fSub3 * 0.050));
+                    const auto* p3 = nearestPeak(peaks, shortObs[idx].hz, std::max(peaks.bin * 2.0, shortObs[idx].hz * 0.025));
+                    const double ref3 = p3 ? p3->amplitude : baseGate;
+                    if (p1 && p1->snr >= 3.0 && p2 && p2->snr >= 3.0 &&
+                        p1->amplitude >= ref3 * 0.35 && p2->amplitude >= ref3 * 0.22) {
+                        is3rdHarmOfMid = true;
+                    }
+                }
+                const bool blockShortMidOver =
+                    is3rdHarmOfMid ||
+                    (shortObs[idx].hz < 2300.0 &&
+                     peaks.bandCleanRms(340.0, 1145.0) > std::max(1e-9, peaks.bandCleanRms(1150.0, upperHz)) * 2.10) ||
+                    (shortObs[idx].hz < 1350.0 &&
+                     peaks.bandCleanRms(480.0, 1145.0) > std::max(1e-9, peaks.bandCleanRms(1150.0, upperHz)) * 0.85);
+                if (!blockShortMidOver && shortObs[idx].valid && shortObs[idx].hz > shortMinHz &&
+                    (!stateObs[idx].valid || shortObs[idx].score > stateObs[idx].score)) {
+                    stateObs[idx] = shortObs[idx];
+                    fromShortTreble[idx] = true;
+                }
+            }
+        }
+
         const int nActiveVoices = activeHmmVoiceCount();
         double bestMainScore = 0.0;
         for (int s = 1; s <= nActiveVoices; ++s) {
-            if (stateObs[static_cast<std::size_t>(s)].valid) {
-                bestMainScore = std::max(bestMainScore, stateObs[static_cast<std::size_t>(s)].score);
+            const auto& cMain = stateObs[static_cast<std::size_t>(s)];
+            if (cMain.valid && cMain.hz > 1150.0 && cMain.score >= 1.70) {
+                recentTrebleHoldHops_ = std::max(recentTrebleHoldHops_, 20u);
+            }
+            // Never let >1150 Hz treble candidates prevent 4096-pt (2.93 Hz/bin) bass promotion!
+            if (cMain.valid && !fromShortTreble[static_cast<std::size_t>(s)] && cMain.hz <= 1150.0) {
+                bestMainScore = std::max(bestMainScore, cMain.score);
             }
         }
         // Dual-Window (2048 + 4096) Cold & Weak-Observation Promotion:
@@ -5524,8 +6713,10 @@ private:
             subBassPeaks.emplace(activeSubSpec.analyse(subRing_, subEnd_, subRate, subHop, lowerHz, freeze,
                                                        onsetActive, config_.noiseSuppression,
                                                        config_.inputProfile, baseGate));
-            const bool subSettlingNoise = activeSubSpec.isSettling() &&
-                                          (subBassPeaks->bgNoiseRatio >= 0.10 || subBassPeaks->rawSpectralRms < baseGate * 11.0) &&
+            const bool subSettlingNoise = ((activeSubSpec.isSettling() &&
+                                            (subBassPeaks->bgNoiseRatio >= 0.10 || subBassPeaks->rawSpectralRms < baseGate * 11.0)) ||
+                                           (chromaticMode && !hmm_.isVoiced() && sequence_ < 58 &&
+                                            subBassPeaks->rawSpectralRms < baseGate * 3.2)) &&
                                           !onsetActive &&
                                           config_.inputProfile == InputProfile::mic;
             const std::size_t subWin = useSub2048 ? 2048 : 1024;
@@ -5535,7 +6726,7 @@ private:
                                                   freeze, onsetActive, config_.noiseSuppression,
                                                   config_.inputProfile, baseGate, allowSubInfra, false, 0.0);
             // If <65 Hz room rumble dominates MIC, also run a >74 Hz overtone-band sub-NSDF pass that strips
-            // 30.35 Hz fan hum (-31 dB) while recovering exact T0 periodicity from C0 (5f..18f) & B0 (3f..16f)!
+            // <65 Hz fan/HVAC hum while recovering exact T0 periodicity from C0 (5f..18f) & B0 (3f..16f)!
             const bool subRumbleHeavy = (config_.inputProfile == InputProfile::mic) &&
                 (subBassPeaks->musicalRms < subBassPeaks->rawSpectralRms * 0.78 || subBassPeaks->bgNoiseRatio >= 0.24);
             if (subRumbleHeavy) {
@@ -5574,14 +6765,136 @@ private:
                 if (subSettlingNoise) break;
                 const auto& sc = subObs[static_cast<std::size_t>(s)];
                 if (!sc.valid || sc.hz >= 68.0) continue;
-                // Block sub-harmonic ghosts of an already strong >= 68 Hz main-band note (e.g. 6E2 -> E1/E0, B3 -> B0)
-                if (bestUpperMainHz >= 68.0 && bestUpperMainScore >= 1.45) {
+                // Suppress <55 Hz E0/F0/F#0 keybed/stand thud remnants in the 682ms sub-bass window right after high treble pings,
+                // while passing intentional high-clarity bass strikes (e.g. F6 -> A0 / B0 with full ladder)!
+                if (chromaticMode && recentTrebleHoldHops_ > 0 && sc.hz < 55.0 &&
+                    !(sc.clarity >= 0.70 && sc.score >= 2.35)) {
+                    continue;
+                }
+                // Block sub-harmonic ghosts of an already strong >= 68 Hz main-band note (e.g. 6E2 -> E1/E0, B3 -> B0, E6/60 -> F0),
+                // EXCEPT when subBassPeaks proves sc.hz is a true EP/bass fundamental whose sibling harmonics (e.g. 2f under 3f,
+                // or 1f/3f under hollow 2f) cannot be explained by bestUpperMainHz!
+                bool provenEpSubFundamental = false;
+                if (config_.inputProfile == InputProfile::mic &&
+                    bestUpperMainHz >= 64.0 && bestUpperMainHz <= 215.0 && sc.hz >= 26.0 && sc.hz < 66.0) {
+                    const double ratioCheck = bestUpperMainHz / std::max(1.0, sc.hz);
+                    const double kNear = std::round(ratioCheck);
+                    const int kInt = static_cast<int>(kNear);
+                    const bool extSubHalf = (kInt == 2 && sc.hz >= 42.8 && sc.hz < 70.0);
+                    if ((kInt == 2 ? (sc.hz < 38.0 || extSubHalf) : (sc.hz < 53.0)) && bestUpperMainHz <= 160.0 &&
+                        (!extSubHalf || (!repeatingLineWave(50.0) && !repeatingLineWave(60.0))) &&
+                        kInt >= 2 && kInt <= 5 && std::abs(ratioCheck - kNear) <= (extSubHalf ? 0.018 : 0.035)) {
+                        const Fit mainF12 = fitAt(sc.hz, *activeMonoPeaks, 12);
+                        const Fit subF12  = fitAt(sc.hz, *subBassPeaks, 12);
+                        const auto* rootUpperPk = (static_cast<std::size_t>(kInt - 1) < 12)
+                            ? mainF12.peaks[static_cast<std::size_t>(kInt - 1)]
+                            : nullptr;
+                        double maxUpperMultAmp = rootUpperPk ? rootUpperPk->amplitude : 0.0;
+                        for (int mUp = 2; mUp * kInt <= 12; ++mUp) {
+                            if (const auto* upPk = mainF12.peaks[static_cast<std::size_t>(mUp * kInt - 1)]) {
+                                maxUpperMultAmp = std::max(maxUpperMultAmp, upPk->amplitude);
+                            }
+                        }
+                        const bool upperHasRealRoot = (rootUpperPk && rootUpperPk->snr >= 2.85 &&
+                                                       rootUpperPk->amplitude >= std::max(baseGate, maxUpperMultAmp * 0.22));
+                        const double refM = std::max({baseGate, maxUpperMultAmp, activeMonoPeaks->spectralRms * 0.35});
+                        int nmCnt = 0, cpCnt = 0;
+                        double h2AmpMax = 0.0, h3AmpMax = 0.0, h4AmpMax = 0.0;
+                        bool h2Hit = false, h3Locked = false, h4Hit = false;
+                        for (int hOrd = (extSubHalf ? 1 : 2); hOrd <= 12; ++hOrd) {
+                            if ((hOrd % kInt) == 0) continue;
+                            const auto* mp = mainF12.peaks[static_cast<std::size_t>(hOrd - 1)];
+                            const auto* sp = subF12.peaks[static_cast<std::size_t>(hOrd - 1)];
+                            const double minRelM = (kInt == 3) ? 0.0032 : (extSubHalf ? 0.014 : 0.011);
+                            const bool tightM = !extSubHalf || (mp && std::abs(cents(mp->hz, sc.hz * hOrd)) <= 14.0);
+                            const bool tightS = !extSubHalf || (sp && std::abs(cents(sp->hz, sc.hz * hOrd)) <= 14.0);
+                            const bool hitM = (mp && tightM && mp->snr >= 2.85 && mp->sharpness >= 0.40 &&
+                                               mp->amplitude >= std::max(baseGate * 0.26, refM * minRelM));
+                            const bool hitS = (sp && tightS && sp->snr >= 2.85 && sp->sharpness >= 0.40 &&
+                                               sp->amplitude >= std::max(baseGate * 0.26, refM * minRelM));
+                            if (hitM || hitS) {
+                                ++nmCnt;
+                                const double bestH = std::max(hitM ? mp->amplitude : 0.0, hitS ? sp->amplitude : 0.0);
+                                if (hOrd == 2) { h2Hit = true; h2AmpMax = bestH; }
+                                else if (hOrd == 3) { h3Locked = true; h3AmpMax = bestH; }
+                                else if (hOrd == 4) { h4Hit = true; h4AmpMax = bestH; }
+                                if ((hOrd == 5 && kInt != 5) || hOrd == 7 || hOrd == 11) ++cpCnt;
+                            }
+                        }
+                        if (upperHasRealRoot && extSubHalf) {
+                            if (h3Locked && ((h3AmpMax >= refM * 1.35 && nmCnt >= 2) ||
+                                             (h3AmpMax >= refM * 0.22 && nmCnt >= 3 && cpCnt >= 1))) {
+                                provenEpSubFundamental = true;
+                            }
+                        } else if (upperHasRealRoot &&
+                                   ((nmCnt >= 3 && cpCnt >= 1) ||
+                                    (kInt == 3 && nmCnt >= 2 && cpCnt >= 1) ||
+                                    (kInt == 3 && h2Hit && h4Hit && h4AmpMax >= refM * 0.08 && h4AmpMax >= h2AmpMax * 2.4))) {
+                            provenEpSubFundamental = true;
+                        }
+                    }
+                    if (!provenEpSubFundamental &&
+                        (kNear == 2.0 || kNear == 3.0 || kNear == 4.0) && std::abs(ratioCheck - kNear) <= 0.045) {
+                        const Fit subF = fitAt(sc.hz, *subBassPeaks, 6);
+                        const auto* sp1 = subF.peaks[0];
+                        const auto* sp2 = subF.peaks[1];
+                        const auto* sp3 = subF.peaks[2];
+                        const auto* sp4 = subF.peaks[3];
+                        const auto* sp6 = subF.peaks[5];
+                        if (kNear == 3.0 && sp2 && sp3 && sp2->snr >= 2.90 && sp2->sharpness >= 0.44 &&
+                            sp2->amplitude >= sp3->amplitude * 0.09 &&
+                            cents(sp3->hz / 3.0, sp2->hz * 0.5) >= -1.25 &&
+                            cents(sp3->hz / 3.0, sp2->hz * 0.5) <= 20.0) {
+                            provenEpSubFundamental = true;
+                        } else if (kNear == 4.0 && sp2 && sp3 && sp4 &&
+                                   sp2->snr >= 2.80 && sp3->snr >= 2.80 &&
+                                   sp2->amplitude >= sp4->amplitude * 0.08 &&
+                                   sp3->amplitude >= sp4->amplitude * 0.08) {
+                            provenEpSubFundamental = true;
+                        } else if (kNear == 2.0 && sp2 &&
+                                   !(hmm_.activeHz_ >= 75.0 && !onsetActive) &&
+                                   (!sp4 || sp4->amplitude < sp2->amplitude * 0.18) &&
+                                   (!sp6 || sp6->amplitude < sp2->amplitude * 0.12)) {
+                            const bool subHas3 = (sp3 && sp3->snr >= 2.85 && sp3->sharpness >= 0.44 &&
+                                                  sp3->amplitude >= sp2->amplitude * 0.08);
+                            const bool subHas1 = (sp1 && sp1->snr >= 3.05 && sp1->sharpness >= 0.45 &&
+                                                  sp1->amplitude >= sp2->amplitude * 0.075 &&
+                                                  sp2->amplitude >= sp1->amplitude * 1.45 &&
+                                                  !repeatingLineWave(50.0) && !repeatingLineWave(60.0));
+                            if (subHas3 || subHas1) {
+                                provenEpSubFundamental = true;
+                            }
+                        }
+                    }
+                    if (provenEpSubFundamental) {
+                        for (int ms = 1; ms <= nVoices; ++ms) {
+                            auto& mc = stateObs[static_cast<std::size_t>(ms)];
+                            if (mc.valid && std::abs(cents(mc.hz, sc.hz * kNear)) <= 45.0) {
+                                mc = SwipeCandidate{};
+                            }
+                        }
+                    }
+                }
+                if (!provenEpSubFundamental && bestUpperMainHz >= 68.0 && bestUpperMainScore >= 1.45) {
                     const double ratio = bestUpperMainHz / std::max(1.0, sc.hz);
                     const double nearInt = std::round(ratio);
-                    if (nearInt >= 2.0 && nearInt <= 12.0 && std::abs(ratio - nearInt) <= 0.045) {
+                    if (nearInt >= 2.0 && nearInt <= 72.0 && std::abs(ratio - nearInt) <= 0.045) {
                         continue;
                     }
-                    // On fresh string switch during rapid walk (>= 68 Hz onset), prefer nimble 12 kHz window over 682 ms tail
+                    if (bestUpperMainHz > 1150.0 && sc.score < bestUpperMainScore + 0.95) {
+                        continue;
+                    }
+                    // On fresh string switch during rapid walk (>= 68 Hz onset) or two-note legato overlap in 682 ms sub-window
+                    // (where overlapping mid-bass harmonics across 68..520 Hz can momentarily form a spurious <64 Hz difference-frequency comb),
+                    // never let a non-harmonic <64 Hz sub-window chimera override a decisive brand-new >=68 Hz main note!
+                    const bool twoMidBassNotesOverlapping =
+                        (sc.hz < 64.0 && bestUpperMainHz >= 68.0 && bestUpperMainHz <= 520.0 &&
+                         bestUpperMainScore >= 1.55 &&
+                         hmm_.isVoiced() && hmm_.activeHz_ >= 68.0 && hmm_.activeHz_ <= 520.0 &&
+                         std::abs(cents(bestUpperMainHz, hmm_.activeHz_)) > 65.0);
+                    if (twoMidBassNotesOverlapping && sc.score < bestUpperMainScore + 0.85) {
+                        continue;
+                    }
                     if (onsetActive && sc.score < bestUpperMainScore + 0.45) {
                         continue;
                     }
@@ -5594,13 +6907,19 @@ private:
             }
         }
 
-        if (chromaticMode && config_.inputProfile == InputProfile::mic && !hmm_.isVoiced()) {
+        const bool checkStationaryMains = chromaticMode && !hmm_.isVoiced() &&
+            (config_.inputProfile == InputProfile::mic || peaks.rawSpectralRms < 0.038);
+        if (checkStationaryMains) {
             for (double line : {50.0, 60.0}) {
                 if (!repeatingLineWave(line)) continue;
                 for (auto& c : stateObs) {
                     if (!c.valid || c.hz > 720.0) continue;
-                    const double ratio = 2.0 * c.hz / line;
-                    if (std::abs(ratio - std::round(ratio)) < 0.06) c = {};
+                    const double ratio2 = 2.0 * c.hz / line;
+                    const double ratio3 = 3.0 * c.hz / line;
+                    if (std::abs(ratio2 - std::round(ratio2)) < 0.042 ||
+                        (c.hz < line && std::abs(ratio3 - std::round(ratio3)) < 0.042)) {
+                        c = {};
+                    }
                 }
             }
         }
@@ -5692,8 +7011,499 @@ private:
         const double hmmEnvRms = (config_.inputProfile == InputProfile::mic && lowerHz >= 25.0)
             ? std::max(activeMonoPeaks->musicalRms, lockIn_.compositeCarrierRms())
             : activeMonoPeaks->spectralRms;
+        // Post-merge (<1160 Hz middle/long vs >1150 Hz short/middle) overtone suppression,
+        // non-overlapping hop click guard, and unified single-partial treble 2-hop accumulator:
+        if (config_.inputProfile == InputProfile::mic) {
+            if (chromaticMode && (!hmm_.isVoiced() || hmm_.activeHz_ >= 740.0)) {
+                double fastPureHiHz = 0.0;
+                double fastPureHiAmp = 0.0;
+                auto scanPureHi = [&](const PeakFrame& pf) {
+                    for (const auto& pk : pf.peaks) {
+                        if (pk.hz < 740.0 || pk.hz > upperHz) continue;
+                        const bool qualHi = (pk.snr >= 5.20 && pk.sharpness >= 0.54) ||
+                                            (pk.hz >= 1150.0 && pk.snr >= 3.85 && pk.sharpness >= 0.58 && pk.coherence >= 0.55);
+                        if (!qualHi ||
+                            pk.amplitude < std::max(baseGate * 0.40, pf.musicalStrongest * 0.07)) {
+                            continue;
+                        }
+                        bool subRoot = false;
+                        for (int divK : {2, 3, 4, 5}) {
+                            const double sf = pk.hz / static_cast<double>(divK);
+                            if (sf < 185.0) continue;
+                            const auto* spk1 = nearestPeak(pf, sf, std::max(pf.bin * 1.30, sf * 0.025));
+                            const auto* spk2 = nearestPeak(*activeMonoPeaks, sf, std::max(activeMonoPeaks->bin * 1.30, sf * 0.025));
+                            if ((spk1 && spk1->snr >= 3.10 && spk1->sharpness >= 0.40 && spk1->amplitude >= pk.amplitude * 0.12) ||
+                                (spk2 && spk2->snr >= 3.10 && spk2->sharpness >= 0.40 && spk2->amplitude >= pk.amplitude * 0.12)) {
+                                subRoot = true;
+                                break;
+                            }
+                        }
+                        if (!subRoot && pk.amplitude > fastPureHiAmp) {
+                            fastPureHiHz = pk.hz;
+                            fastPureHiAmp = pk.amplitude;
+                        }
+                    }
+                };
+                scanPureHi(peaks);
+                if (activeMonoPeaks != &peaks) {
+                    scanPureHi(*activeMonoPeaks);
+                }
+                if (shortTreblePeaks.has_value()) {
+                    scanPureHi(*shortTreblePeaks);
+                }
+                if (fastPureHiHz >= 740.0) {
+                    for (int s = 1; s <= nActiveVoices; ++s) {
+                        auto& lc = stateObs[static_cast<std::size_t>(s)];
+                        if (lc.valid && fastPureHiHz >= 1145.0 && lc.hz >= 360.0 && lc.hz < 520.0 &&
+                            std::abs(cents(fastPureHiHz, lc.hz * 3.0)) <= 48.0) {
+                            const Fit lf3 = fitAt(lc.hz, *activeMonoPeaks, 4);
+                            const double a1 = (lf3.peaks[0] && lf3.peaks[0]->snr >= 2.50) ? lf3.peaks[0]->amplitude : 0.0;
+                            const double a2 = (lf3.peaks[1] && lf3.peaks[1]->snr >= 2.80) ? lf3.peaks[1]->amplitude : 0.0;
+                            const double a3 = (lf3.peaks[2] && lf3.peaks[2]->snr >= 2.80) ? lf3.peaks[2]->amplitude : 0.0;
+                            const double a4 = (lf3.peaks[3] && lf3.peaks[3]->snr >= 2.80) ? lf3.peaks[3]->amplitude : 0.0;
+                            const Fit lf3Mid = fitAt(lc.hz, peaks, 4);
+                            const double m1 = (lf3Mid.peaks[0] && lf3Mid.peaks[0]->snr >= 2.50) ? lf3Mid.peaks[0]->amplitude : 0.0;
+                            const double m2 = (lf3Mid.peaks[1] && lf3Mid.peaks[1]->snr >= 2.80) ? lf3Mid.peaks[1]->amplitude : 0.0;
+                            const double m3 = (lf3Mid.peaks[2] && lf3Mid.peaks[2]->snr >= 2.80) ? lf3Mid.peaks[2]->amplitude : 0.0;
+                            const double m4 = (lf3Mid.peaks[3] && lf3Mid.peaks[3]->snr >= 2.80) ? lf3Mid.peaks[3]->amplitude : 0.0;
+                            const double refMain3 = std::max(a3, baseGate);
+                            const double refMid3  = std::max(m3, baseGate);
+                            const bool hollowMain = (a3 > 0.0 && a1 < refMain3 * 0.55 && a2 < refMain3 * 0.10 && a4 < refMain3 * 0.10);
+                            const bool hollowMid  = (m3 == 0.0) || (m1 < refMid3 * 0.55 && m2 < refMid3 * 0.10 && m4 < refMid3 * 0.10);
+                            if (hollowMain && hollowMid) {
+                                lc = SwipeCandidate{};
+                                continue;
+                            }
+                        }
+                        if (!lc.valid || lc.hz < 26.0 || lc.hz >= 210.0 || fastPureHiHz <= lc.hz * 4.5) continue;
+                        int sbCnt = 0;
+                        const auto* mainHiPk = nearestPeak(*activeMonoPeaks, fastPureHiHz,
+                                                           std::max(activeMonoPeaks->bin * 2.2, fastPureHiHz * 0.024));
+                        const double mainHiRefAmp = mainHiPk ? mainHiPk->amplitude : (fastPureHiAmp * 0.50);
+                        const auto* midHiPk = nearestPeak(peaks, fastPureHiHz,
+                                                          std::max(peaks.bin * 2.2, fastPureHiHz * 0.024));
+                        const double midHiRefAmp = midHiPk ? midHiPk->amplitude : (fastPureHiAmp * 0.65);
+                        for (int step : {-2, -1, 1, 2}) {
+                            const double sbHz = fastPureHiHz + static_cast<double>(step) * lc.hz;
+                            if (sbHz < 160.0 || sbHz > upperHz || std::abs(sbHz - fastPureHiHz) < 22.0) continue;
+                            const double tolMain = std::max(activeMonoPeaks->bin * 1.6, lc.hz * 0.085);
+                            const double tolMid  = std::max(peaks.bin * 1.6, lc.hz * 0.085);
+                            const auto* sbMain = nearestPeak(*activeMonoPeaks, sbHz, tolMain);
+                            const auto* sbMid  = nearestPeak(peaks, sbHz, tolMid);
+                            bool hitSb = (sbMain && sbMain->snr >= 2.70 && sbMain->amplitude >= mainHiRefAmp * 0.12) ||
+                                         (sbMid  && sbMid->snr  >= 2.85 && sbMid->amplitude  >= midHiRefAmp  * 0.14);
+                            if (!hitSb && shortTreblePeaks.has_value() && lc.hz >= 78.0) {
+                                const auto* sbSh = nearestPeak(*shortTreblePeaks, sbHz,
+                                                               std::max(shortTreblePeaks->bin * 1.35, lc.hz * 0.085));
+                                if (sbSh && sbSh->snr >= 4.20 && sbSh->amplitude >= fastPureHiAmp * 0.24) {
+                                    hitSb = true;
+                                }
+                            }
+                            if (hitSb) ++sbCnt;
+                        }
+                        if (sbCnt >= ((lc.hz < 64.0) ? 2 : 1)) continue;
+                        if (lc.hz < 64.0) {
+                            const PeakFrame& lowPf = (fromSubBass[static_cast<std::size_t>(s)] && subBassPeaks.has_value())
+                                ? *subBassPeaks
+                                : *activeMonoPeaks;
+                            const Fit lfSub = fitAt(lc.hz, lowPf, 10);
+                            double maxSubA = baseGate * 0.5;
+                            double subPow = 0.0;
+                            int subOwn2to10 = 0;
+                            int curSubRun = 0, maxSubRun = 0;
+                            for (std::size_t hi = 0; hi < 10; ++hi) {
+                                if (lfSub.peaks[hi] && lfSub.peaks[hi]->snr >= 2.70 && lfSub.peaks[hi]->sharpness >= 0.40) {
+                                    maxSubA = std::max(maxSubA, lfSub.peaks[hi]->amplitude);
+                                    subPow += lfSub.peaks[hi]->amplitude * lfSub.peaks[hi]->amplitude;
+                                    if (hi >= 1) ++subOwn2to10;
+                                    ++curSubRun;
+                                    maxSubRun = std::max(maxSubRun, curSubRun);
+                                } else {
+                                    curSubRun = 0;
+                                }
+                            }
+                            const bool genuineSubBassLadder = (subOwn2to10 >= 4 && maxSubRun >= 3 &&
+                                                               subPow >= (fastPureHiAmp * fastPureHiAmp) * 0.14);
+                            if (!genuineSubBassLadder && fastPureHiAmp >= maxSubA * 0.16) {
+                                lc = SwipeCandidate{};
+                            }
+                            continue;
+                        }
+                        const Fit lf4 = fitAt(lc.hz, *activeMonoPeaks, 10);
+                        const double l0a = (lf4.peaks[0] && lf4.peaks[0]->snr >= 2.40) ? lf4.peaks[0]->amplitude : 0.0;
+                        double maxLow16 = std::max(l0a, baseGate * 0.5);
+                        double lowPow16 = l0a * l0a;
+                        int own26 = 0;
+                        int own7to10 = 0;
+                        bool hasOdd135 = (lf4.peaks[0] && lf4.peaks[0]->snr >= 2.65);
+                        for (std::size_t hi = 1; hi < 6; ++hi) {
+                            if (lf4.peaks[hi] && lf4.peaks[hi]->snr >= 2.70) {
+                                maxLow16 = std::max(maxLow16, lf4.peaks[hi]->amplitude);
+                                lowPow16 += lf4.peaks[hi]->amplitude * lf4.peaks[hi]->amplitude;
+                            }
+                        }
+                        for (std::size_t hi = 1; hi < 6; ++hi) {
+                            if (lf4.peaks[hi] && lf4.peaks[hi]->snr >= 2.70 && lf4.peaks[hi]->amplitude >= maxLow16 * 0.06) {
+                                ++own26;
+                                if (hi == 2 || hi == 4) hasOdd135 = true;
+                            }
+                        }
+                        for (std::size_t hi = 6; hi < 10; ++hi) {
+                            if (lf4.peaks[hi] && lf4.peaks[hi]->snr >= 2.90 && lf4.peaks[hi]->sharpness >= 0.42 &&
+                                lf4.peaks[hi]->amplitude >= maxLow16 * 0.06) {
+                                ++own7to10;
+                            }
+                        }
+                        const bool hasOwn23 =
+                            (lf4.peaks[1] && lf4.peaks[1]->snr >= 3.00 && lf4.peaks[1]->amplitude >= maxLow16 * 0.08 &&
+                             lf4.peaks[2] && lf4.peaks[2]->snr >= 2.85 && lf4.peaks[2]->amplitude >= maxLow16 * 0.06);
+                        const bool richOwnSeries = ((own26 + own7to10) >= 4) ||
+                                                   (own26 >= 2 && hasOdd135 && lowPow16 >= (mainHiRefAmp * mainHiRefAmp) * 0.10);
+                        if (!hasOwn23 && !richOwnSeries && mainHiRefAmp >= maxLow16 * 0.18) {
+                            lc = SwipeCandidate{};
+                        }
+                    }
+                }
+            }
+            double bestMergedLowScore = 0.0;
+            double domUpperMidPairPow = 0.0;
+            int domUpperMidIdx = -1;
+            for (int s = 1; s <= nActiveVoices; ++s) {
+                const auto& c = stateObs[static_cast<std::size_t>(s)];
+                if (c.valid && c.hz >= 65.0 && c.hz < 1160.0) {
+                    if (c.score > bestMergedLowScore) bestMergedLowScore = c.score;
+                    if (c.hz >= 480.0 && c.score >= 1.26) {
+                        const Fit mFit = fitAt(c.hz, *activeMonoPeaks, 2);
+                        if (mFit.peaks[0] && mFit.peaks[0]->snr >= 3.00 &&
+                            mFit.peaks[1] && mFit.peaks[1]->snr >= 3.00) {
+                            const double pairPow = mFit.peaks[0]->amplitude * mFit.peaks[0]->amplitude +
+                                                   mFit.peaks[1]->amplitude * mFit.peaks[1]->amplitude;
+                            if (pairPow > domUpperMidPairPow) {
+                                domUpperMidPairPow = pairPow;
+                                domUpperMidIdx = s;
+                            }
+                        }
+                    }
+                }
+            }
+            const double lowDomThresh = strongMode ? 1.55 : 1.75;
+            if (bestMergedLowScore >= 1.26) {
+                const double prevRef = hmm_.isVoiced() ? hmm_.activeHz_ : 0.0;
+                for (int s = 1; s <= nActiveVoices; ++s) {
+                    auto& c = stateObs[static_cast<std::size_t>(s)];
+                    if (!c.valid || c.hz <= 1150.0) continue;
+                    const PeakFrame& hiFrame = (fromShortTreble[static_cast<std::size_t>(s)] && shortTreblePeaks.has_value())
+                        ? *shortTreblePeaks
+                        : *activeMonoPeaks;
+                    const Fit hiFit = fitAt(c.hz, hiFrame, 4);
+                    const double hi1fAmp = hiFit.peaks[0] ? hiFit.peaks[0]->amplitude : 0.0;
+                    const bool hasReal2f = (hiFit.peaks[1] && hiFit.peaks[1]->snr >= 2.85 &&
+                                            hiFit.peaks[0] && hiFit.peaks[1]->amplitude >= hiFit.peaks[0]->amplitude * 0.06);
+                    bool integerOvertoneOfLow = false;
+                    double lowBaseMaxAmp = 0.0;
+                    double lowFund1fAmp = 0.0;
+                    int bestLowIdx = -1;
+                    for (int ls = 1; ls <= nActiveVoices; ++ls) {
+                        const auto& lc = stateObs[static_cast<std::size_t>(ls)];
+                        if (!lc.valid || lc.hz < 30.0 || lc.hz >= 1160.0 || lc.score < 1.26) continue;
+                        if (CausalPitchHmm::isUpperIntegerOvertone(c.hz, lc.hz)) {
+                            const Fit lFit = fitAt(lc.hz, *activeMonoPeaks, 4);
+                            if (lc.hz < 210.0 && c.hz > lc.hz * 7.5 &&
+                                !(lFit.peaks[1] && lFit.peaks[1]->snr >= 2.80) &&
+                                !(lFit.peaks[2] && lFit.peaks[2]->snr >= 2.80)) {
+                                continue;
+                            }
+                            if (lc.hz >= 360.0 && lc.hz < 520.0 && c.hz >= 1145.0 &&
+                                std::abs(cents(c.hz, lc.hz * 3.0)) <= 48.0) {
+                                const double same3Main = (lFit.peaks[2] && lFit.peaks[2]->snr >= 2.40)
+                                    ? lFit.peaks[2]->amplitude : hi1fAmp;
+                                const Fit lFitMid = fitAt(lc.hz, peaks, 4);
+                                const double same3Mid = (lFitMid.peaks[2] && lFitMid.peaks[2]->snr >= 2.40)
+                                    ? lFitMid.peaks[2]->amplitude : hi1fAmp;
+                                const bool realLowMain =
+                                    (lFit.peaks[1] && lFit.peaks[1]->snr >= 2.85 && lFit.peaks[1]->amplitude >= same3Main * 0.10) ||
+                                    (lFit.peaks[0] && lFit.peaks[0]->snr >= 2.60 && lFit.peaks[0]->amplitude >= same3Main * 0.60);
+                                const bool realLowMid =
+                                    (lFitMid.peaks[1] && lFitMid.peaks[1]->snr >= 2.85 && lFitMid.peaks[1]->amplitude >= same3Mid * 0.10) ||
+                                    (lFitMid.peaks[0] && lFitMid.peaks[0]->snr >= 2.60 && lFitMid.peaks[0]->amplitude >= same3Mid * 0.60);
+                                if (!realLowMain && !realLowMid) {
+                                    continue;
+                                }
+                            }
+                            if (lFit.peaks[0] && lFit.peaks[0]->snr >= 3.10 && lFit.peaks[0]->sharpness >= 0.48) {
+                                lowFund1fAmp = std::max(lowFund1fAmp, lFit.peaks[0]->amplitude);
+                                if (bestLowIdx < 0 || lc.score > stateObs[static_cast<std::size_t>(bestLowIdx)].score) {
+                                    bestLowIdx = ls;
+                                }
+                            }
+                            if (lc.score >= 1.50 || (lFit.peaks[0] && lFit.peaks[0]->snr >= 3.40)) {
+                                integerOvertoneOfLow = true;
+                                for (int h = 0; h < 3; ++h) {
+                                    if (lFit.peaks[h]) lowBaseMaxAmp = std::max(lowBaseMaxAmp, lFit.peaks[h]->amplitude);
+                                }
+                            }
+                        }
+                    }
+                    // If a real <1160 Hz fundamental 1f (480..1160 Hz, B4..D6) is simultaneously ringing at >=12% of 2f..6f
+                    // and the upper candidate has no independent 2f of its own, c is unequivocally an overtone of that lower note!
+                    if (integerOvertoneOfLow &&
+                        ((hi1fAmp < lowBaseMaxAmp * 2.20) || (!hasReal2f && lowFund1fAmp >= hi1fAmp * 0.12))) {
+                        if (bestLowIdx > 0 && stateObs[static_cast<std::size_t>(bestLowIdx)].score < (strongMode ? 1.88 : 1.72) &&
+                            lowFund1fAmp >= hi1fAmp * 0.14) {
+                            stateObs[static_cast<std::size_t>(bestLowIdx)].score =
+                                std::max(stateObs[static_cast<std::size_t>(bestLowIdx)].score,
+                                         std::min(c.score * 0.94, strongMode ? 1.96 : 1.82));
+                        }
+                        c = SwipeCandidate{};
+                        continue;
+                    }
+                    const double hi2fAmp = (hiFit.peaks[1] && hiFit.peaks[1]->snr >= 2.60) ? hiFit.peaks[1]->amplitude : 0.0;
+                    const double hiPairPow = hi1fAmp * hi1fAmp + hi2fAmp * hi2fAmp;
+                    if (domUpperMidPairPow > 0.0 && hiPairPow < domUpperMidPairPow * 0.28 &&
+                        !(prevRef > 1150.0 && std::abs(cents(c.hz, prevRef)) <= 62.0)) {
+                        if (domUpperMidIdx > 0 && stateObs[static_cast<std::size_t>(domUpperMidIdx)].score < (strongMode ? 1.88 : 1.72)) {
+                            stateObs[static_cast<std::size_t>(domUpperMidIdx)].score =
+                                std::max(stateObs[static_cast<std::size_t>(domUpperMidIdx)].score,
+                                         std::min(c.score * 0.94, strongMode ? 1.96 : 1.82));
+                        }
+                        c = SwipeCandidate{};
+                        continue;
+                    }
+                    if (bestMergedLowScore < lowDomThresh) continue;
+                    if (prevRef > 1150.0 && std::abs(cents(c.hz, prevRef)) <= 62.0) continue;
+                    if (!hasReal2f || bestMergedLowScore >= c.score * 0.85) {
+                        c = SwipeCandidate{};
+                    }
+                }
+            }
+            {
+                // Measure 2nd-order high-pass (4*sin^2(pi*f/fs): -48 dB @ 116 Hz thud, +6..10 dB @ 3..4.2 kHz)
+                // across 4 non-overlapping hop_ (23.8 ms) blocks to reject 5..12 ms UI/keybed clicks that sit inside
+                // overlapping 85.3 ms short_ windows without adding 1 ms of latency to real 55..110 ms B7/C8 strings!
+                bool isTransientClickImpulse = false;
+                if (hop_ >= 64 && end_ >= hop_ * 4 + 3) {
+                    std::array<double, 4> blkPow{};
+                    double sumPow = 0.0;
+                    double maxPrevPow = 0.0;
+                    for (std::size_t b = 0; b < 4; ++b) {
+                        const std::uint64_t bStart = end_ - (4 - b) * hop_;
+                        double acc = 0.0;
+                        for (std::size_t j = 0; j < hop_; ++j) {
+                            const std::uint64_t idxS = bStart + j;
+                            const double x0 = ring_[idxS & (ringSize - 1)];
+                            const double x1 = ring_[(idxS - 1) & (ringSize - 1)];
+                            const double x2 = ring_[(idxS - 2) & (ringSize - 1)];
+                            const double d2 = x0 - 2.0 * x1 + x2;
+                            acc += d2 * d2;
+                        }
+                        blkPow[b] = acc / static_cast<double>(hop_);
+                        sumPow += blkPow[b];
+                        if (b < 3) maxPrevPow = std::max(maxPrevPow, blkPow[b]);
+                    }
+                    const double maxAllPow = std::max(maxPrevPow, blkPow[3]);
+                    // On Hop 2 of a <=12 ms click, the impulse sits in blkPow[1] or blkPow[2] (>=82% of 95 ms HF power)
+                    // while the brand-new non-overlapping 23.8 ms hop blkPow[3] has collapsed (<6.0% of peak power)!
+                    if (sumPow > 1e-12 && maxPrevPow > 1e-12 &&
+                        (maxAllPow / sumPow) >= 0.82 && blkPow[3] < maxPrevPow * 0.060) {
+                        isTransientClickImpulse = true;
+                    }
+                }
+
+                const bool noisyHissEnv = (activeMonoPeaks->bgNoiseRatio >= 0.30);
+                const bool postLowReleaseTail = (!onsetActive && !hmm_.isVoiced() &&
+                                                 hmm_.releaseAnchorHops_ > 40 &&
+                                                 hmm_.releaseAnchorHz_ > 0.0 &&
+                                                 hmm_.releaseAnchorHz_ < 1145.0);
+                std::array<double, CausalPitchHmm::kMaxVoices + 1> nextTrHz{};
+                std::array<double, CausalPitchHmm::kMaxVoices + 1> nextTrScore{};
+                std::array<unsigned, CausalPitchHmm::kMaxVoices + 1> nextTrAge{};
+                bool pendingCrispTrebleHop1 = false;
+                for (int s = 1; s <= nActiveVoices; ++s) {
+                    const auto idx = static_cast<std::size_t>(s);
+                    auto& c = stateObs[idx];
+                    if (!c.valid || c.hz <= 1150.0) continue;
+                    if (strongMode && c.hz < 2300.0 && fromShortTreble[idx] &&
+                        activeMonoPeaks->bgNoiseRatio >= 0.29) {
+                        c = SwipeCandidate{};
+                        continue;
+                    }
+                    const PeakFrame& hiFrame = (fromShortTreble[idx] && shortTreblePeaks.has_value())
+                        ? *shortTreblePeaks
+                        : *activeMonoPeaks;
+                    const Fit hi2 = fitAt(c.hz, hiFrame, 2);
+                    const bool hasOwn2f = (hiFrame.rawHiFlatness < 0.58 &&
+                                           hi2.peaks[1] && hi2.peaks[1]->snr >= 4.50 && hi2.peaks[1]->sharpness >= 0.55 &&
+                                           hi2.peaks[1]->coherence >= 0.60 &&
+                                           hi2.peaks[0] && hi2.peaks[0]->snr >= 4.40 &&
+                                           hi2.peaks[1]->amplitude >= hi2.peaks[0]->amplitude * 0.08);
+                    if (postLowReleaseTail && !hasOwn2f) {
+                        c = SwipeCandidate{};
+                        continue;
+                    }
+                    if (isTransientClickImpulse && !hasOwn2f && (!hmm_.isVoiced() || hmm_.activeHz_ < 1145.0)) {
+                        c.score = std::min(c.score, strongMode ? 1.74 : 1.54);
+                        continue;
+                    }
+                    if (!hmm_.isVoiced() && c.hz < 2300.0 &&
+                        (!hi2.peaks[0] ||
+                         (hi2.peaks[0]->amplitude < baseGate * 0.48 && hiFrame.rawHiFlatness >= 0.44))) {
+                        c = SwipeCandidate{};
+                        continue;
+                    }
+                    const bool needTwoHopConfirm = strongMode || (c.hz >= 2300.0) || !hasOwn2f || noisyHissEnv;
+                    if (!needTwoHopConfirm) continue;
+                    const double rawCandScore = c.score;
+                    const double p0Coh = hi2.peaks[0] ? hi2.peaks[0]->coherence : 0.0;
+                    const double p0Snr = hi2.peaks[0] ? hi2.peaks[0]->snr : 0.0;
+                    double matchedPrevScore = 0.0;
+                    for (int ds = -1; ds <= 1; ++ds) {
+                        const int ps = s + ds;
+                        if (ps >= 1 && ps <= nActiveVoices) {
+                            const auto pidx = static_cast<std::size_t>(ps);
+                            if (prevTrebleAge_[pidx] > 0 && prevTrebleCandHz_[pidx] > 1150.0 &&
+                                std::abs(cents(c.hz, prevTrebleCandHz_[pidx])) <= 20.0) {
+                                matchedPrevScore = std::max(matchedPrevScore, prevTrebleCandScore_[pidx]);
+                            }
+                        }
+                    }
+                    nextTrHz[idx] = c.hz;
+                    nextTrScore[idx] = rawCandScore;
+                    nextTrAge[idx] = 1u;  // Strictly consecutive hop-to-hop match (no dead-hop bridging!)
+                    if (!hmm_.isVoiced() || hmm_.activeHz_ < 1145.0) {
+                        const bool coherentHop2 = (matchedPrevScore > 0.0 && !isTransientClickImpulse &&
+                                                   (p0Coh >= 0.46 ||
+                                                    (p0Snr >= 7.2 && p0Coh >= 0.34 && hiFrame.rawHiFlatness < 0.56)));
+                        if (coherentHop2) {
+                            if (!strongMode || (c.hz >= 2020.0 && activeMonoPeaks->bgNoiseRatio < 0.29) ||
+                                (strongMode && c.hz < 2020.0 && !noisyHissEnv)) {
+                                c.score = std::max(c.score, 0.62 * matchedPrevScore + 0.52 * c.score);
+                                if (matchedPrevScore >= 2.05) {
+                                    c.clarity = std::max(c.clarity, 0.76);
+                                }
+                            }
+                        } else {
+                            if (!hmm_.isVoiced() && matchedPrevScore == 0.0 && rawCandScore >= 1.55 &&
+                                !isTransientClickImpulse) {
+                                pendingCrispTrebleHop1 = true;
+                            }
+                            c.score = std::min(c.score, strongMode ? 1.74 : 1.54);
+                        }
+                    }
+                }
+
+                if (pendingCrispTrebleHop1 && (!hmm_.isVoiced() || hmm_.activeHz_ >= 1145.0)) {
+                    // Prevent a simultaneous <500 Hz wooden keybed/stand thud from hijacking Hop 1
+                    // while a crisp >1150 Hz piano treble strike awaits its Hop-2 confirmation (+23.8 ms)!
+                    for (int s = 1; s <= nActiveVoices; ++s) {
+                        auto& lc = stateObs[static_cast<std::size_t>(s)];
+                        if (lc.valid && lc.hz < 500.0 && !(lc.clarity >= 0.88 && lc.score >= 3.10)) {
+                            lc = SwipeCandidate{};
+                        }
+                    }
+                }
+                if (chromaticMode && ((!hmm_.isVoiced() && !onsetActive && recentTrebleHoldHops_ > 0) || (hmm_.isVoiced() && hmm_.activeHz_ >= 1145.0))) {
+                    for (int s = 1; s <= nActiveVoices; ++s) {
+                        auto& lc = stateObs[static_cast<std::size_t>(s)];
+                        if (lc.valid && lc.hz < 220.0 && lc.clarity < 0.54) {
+                            lc = SwipeCandidate{};
+                        }
+                    }
+                }
+                if (!hmm_.isVoiced() && activeMonoPeaks->bgNoiseRatio >= 0.22 &&
+                    activeMonoPeaks->rawHiFlatness >= 0.60 &&
+                    activeMonoPeaks->musicalRms > 1e-7 &&
+                    activeMonoPeaks->bandCleanRms(1150.0, upperHz) >= activeMonoPeaks->musicalRms * 0.19) {
+                    for (int s = 1; s <= nActiveVoices; ++s) {
+                        auto& fc = stateObs[static_cast<std::size_t>(s)];
+                        if (fc.valid && fc.hz >= 65.0 && fc.hz < 450.0 && fc.clarity < 0.79) {
+                            const Fit cf4 = fitAt(fc.hz, *activeMonoPeaks, 4);
+                            const bool hasGuitar2f3fLadder =
+                                (cf4.peaks[1] && cf4.peaks[1]->snr >= 3.10 &&
+                                 cf4.peaks[2] && cf4.peaks[2]->snr >= 3.10 &&
+                                 ((cf4.peaks[0] && cf4.peaks[0]->snr >= 2.60) ||
+                                  (cf4.peaks[3] && cf4.peaks[3]->snr >= 3.00)));
+                            if (!hasGuitar2f3fLadder) {
+                                fc = SwipeCandidate{};
+                            }
+                        }
+                    }
+                }
+                if (!hmm_.isVoiced() && !onsetActive && ambientEnvRms_ > 0.0 &&
+                    activeMonoPeaks->bgNoiseRatio >= 0.17 &&
+                    activeMonoPeaks->musicalRms <= ambientEnvRms_ * 1.52) {
+                    // Ambient-floor-relative zero-attack entry gate: stationary HVAC/motor spurs sitting inside
+                    // the idle room envelope without an attack jump cannot transition Unvoiced -> Voiced!
+                    const double reqIdleScore = strongMode ? 2.48 : 2.32;
+                    for (int s = 1; s <= nActiveVoices; ++s) {
+                        auto& ic = stateObs[static_cast<std::size_t>(s)];
+                        if (ic.valid && !(ic.score >= reqIdleScore && ic.clarity >= 0.80)) {
+                            ic.score = std::min(ic.score, strongMode ? 1.74 : 1.54);
+                        }
+                    }
+                }
+                prevTrebleCandHz_ = nextTrHz;
+                prevTrebleCandScore_ = nextTrScore;
+                prevTrebleAge_ = nextTrAge;
+            }
+        }
+        bool hasDecisiveTreblePing = false;
+        for (int s = 1; s <= nActiveVoices; ++s) {
+            const auto& c = stateObs[static_cast<std::size_t>(s)];
+            if (c.valid && c.hz > (strongMode ? 1150.0 : 1950.0) && c.clarity >= 0.72 && c.score >= 2.15) {
+                hasDecisiveTreblePing = true;
+                break;
+            }
+        }
+        const bool effAttackBlank = inAttackBlank && !hasDecisiveTreblePing;
         const bool wasVoicedBeforeHmm = hmm_.isVoiced();
-        const SwipeCandidate win = hmm_.step(stateObs, nActiveVoices, onsetActive, hardPluckOnset, inAttackBlank,
+        if (chromaticMode && config_.inputProfile == InputProfile::mic &&
+            !hmm_.isVoiced() && sequence_ < 58) {
+            for (int s = 1; s <= nActiveVoices; ++s) {
+                auto& lc = stateObs[static_cast<std::size_t>(s)];
+                if (!lc.valid || lc.hz >= 64.0) continue;
+                const PeakFrame& lowPf = (fromSubBass[static_cast<std::size_t>(s)] && subBassPeaks.has_value())
+                    ? *subBassPeaks
+                    : *activeMonoPeaks;
+                const Fit lfCold = fitAt(lc.hz, lowPf, 8);
+                const Fit lfMain10 = fitAt(lc.hz, *activeMonoPeaks, 10);
+                int coldOwn = 0;
+                for (std::size_t hi = 1; hi < 8; ++hi) {
+                    if ((lfCold.peaks[hi] && lfCold.peaks[hi]->snr >= 2.85 && lfCold.peaks[hi]->sharpness >= 0.42) ||
+                        (lfMain10.peaks[hi] && lfMain10.peaks[hi]->snr >= 2.85 && lfMain10.peaks[hi]->sharpness >= 0.42)) {
+                        ++coldOwn;
+                    }
+                }
+                bool hasHighChimeraSpur = false;
+                if ((!lfCold.peaks[1] || lfCold.peaks[1]->snr < 2.50) &&
+                    (!lfMain10.peaks[1] || lfMain10.peaks[1]->snr < 2.50)) {
+                    for (std::size_t hi = 3; hi < 10; ++hi) {
+                        if (lfMain10.peaks[hi] && lfMain10.peaks[hi]->snr >= 2.60) {
+                            hasHighChimeraSpur = true;
+                            break;
+                        }
+                    }
+                }
+                const bool hasCold23 = ((lfCold.peaks[1] && lfCold.peaks[1]->snr >= 2.85) ||
+                                        (lfMain10.peaks[1] && lfMain10.peaks[1]->snr >= 2.85)) &&
+                                       ((lfCold.peaks[2] && lfCold.peaks[2]->snr >= 2.85) ||
+                                        (lfMain10.peaks[2] && lfMain10.peaks[2]->snr >= 2.85));
+                const bool hasCold12 = !hasHighChimeraSpur &&
+                                       !repeatingLineWave(50.0) && !repeatingLineWave(60.0) &&
+                                       ((lfCold.peaks[0] && lfCold.peaks[0]->snr >= 3.10 &&
+                                         lfCold.peaks[1] && lfCold.peaks[1]->snr >= 3.20 &&
+                                         lfCold.peaks[1]->amplitude >= lfCold.peaks[0]->amplitude * 1.45 &&
+                                         std::abs(cents(lfCold.peaks[1]->hz * 0.5, lfCold.peaks[0]->hz)) <= 16.0) ||
+                                        (lfMain10.peaks[0] && lfMain10.peaks[0]->snr >= 3.10 &&
+                                         lfMain10.peaks[1] && lfMain10.peaks[1]->snr >= 3.20 &&
+                                         lfMain10.peaks[1]->amplitude >= lfMain10.peaks[0]->amplitude * 1.45 &&
+                                         std::abs(cents(lfMain10.peaks[1]->hz * 0.5, lfMain10.peaks[0]->hz)) <= 45.0));
+                const bool pureColdSine = (coldOwn == 0 && !hasHighChimeraSpur && lc.clarity >= 0.86 && lc.score >= 2.65);
+                if (!hasCold23 && !hasCold12 && coldOwn < 3 && !pureColdSine) {
+                    lc = SwipeCandidate{};
+                }
+            }
+        }
+        const SwipeCandidate win = hmm_.step(stateObs, nActiveVoices, onsetActive, hardPluckOnset, effAttackBlank,
                                              strongMode, chromaticMode, hmmEnvRms, baseGate);
 
         if (!win.valid) {
@@ -5715,9 +7525,12 @@ private:
                 hardOnsetHops_ = 0;
             }
         }
-        if (win.stateIdx >= 1 && win.stateIdx <= CausalPitchHmm::kMaxVoices &&
-            fromSubBass[static_cast<std::size_t>(win.stateIdx)] && subBassPeaks.has_value()) {
-            activeMonoPeaks = &*subBassPeaks;
+        if (win.stateIdx >= 1 && win.stateIdx <= CausalPitchHmm::kMaxVoices) {
+            if (fromSubBass[static_cast<std::size_t>(win.stateIdx)] && subBassPeaks.has_value()) {
+                activeMonoPeaks = &*subBassPeaks;
+            } else if (fromShortTreble[static_cast<std::size_t>(win.stateIdx)] && shortTreblePeaks.has_value()) {
+                activeMonoPeaks = &*shortTreblePeaks;
+            }
         }
 
         // If holding across brief 3-4 hop attack blanking, publish calm locked reading
@@ -5800,7 +7613,10 @@ private:
             const double stretchK = fletcher_.stretchAtOrder(k);
             const double liConf = lockIn_.isActive() ? lockIn_.trackConfidence(k) : 0.0;
             h.phaseRad = lockIn_.trackPhaseRad(k);
-            const bool phaseAvailable = (liConf >= 0.34 && std::abs(finalCents) <= 58.0);
+            const double maxPhaseSpanC = chromaticMode
+                ? 58.0
+                : std::max(58.0, (config_.monoSnapRangeCents > 0.0 ? config_.monoSnapRangeCents + 15.0 : 260.0));
+            const bool phaseAvailable = (liConf >= 0.34 && std::abs(finalCents) <= maxPhaseSpanC);
             if (!phaseAvailable && h.detection != Detection::tracked) {
                 harmKalman_[k].reset();
                 h.confidence = liConf;
@@ -5825,6 +7641,11 @@ private:
             h.hz = h.targetHz * std::exp2(h.cents / 1200.0);
         }
 
+        if (filteredHz > 950.0) {
+            recentTrebleHoldHops_ = 38u;
+        } else if (filteredHz < 350.0 && result.clarity >= 0.70) {
+            recentTrebleHoldHops_ = 0u;
+        }
         acqCount_ = 0;
         lastMonoHz_ = filteredHz;
         lastTargetHz_ = resolvedTarget;
@@ -5848,7 +7669,7 @@ private:
     std::size_t subDelayIndex_ = 0;
     std::uint64_t sequence_ = 0, inputSamples_ = 0, end_ = 0, subEnd_ = 0;
     double hopSum_ = 0.0, energy_ = 0.0, hopPeak_ = 0.0;
-    double prevRms_ = 0.0, envRms_ = 0.0, envMusicalRms_ = 0.0, prevHighBandRms_ = 0.0, prevCleanSpecRms_ = 0.0, prevMusicalSpecRms_ = 0.0, lastBgNoiseRatio_ = 0.0;
+    double prevRms_ = 0.0, envRms_ = 0.0, envMusicalRms_ = 0.0, ambientEnvRms_ = 0.0, prevHighBandRms_ = 0.0, prevCleanSpecRms_ = 0.0, prevMusicalSpecRms_ = 0.0, lastBgNoiseRatio_ = 0.0;
 
     CausalPitchHmm hmm_{};
     FletcherStiffStringModel fletcher_{};
@@ -5857,6 +7678,7 @@ private:
     int lastMatchedString_ = -1;
     unsigned polyFreezeTailHops_ = 0;
     unsigned idleSilenceHops_ = 0;
+    unsigned liveSignalHops_ = 0;
     unsigned weakWakeHops_ = 0;
     std::size_t acqCount_ = 0;
     std::array<double, 4> acqBuf_{};
@@ -5874,7 +7696,13 @@ private:
     mutable double pendingLowPersistHz_ = 0.0;
     mutable double pendingLowPersistScore_ = 0.0;
     unsigned lowPersistHops_ = 0;
+    unsigned recentTrebleHoldHops_ = 0;
+    std::array<double, CausalPitchHmm::kMaxVoices + 1> prevTrebleCandHz_{};
+    std::array<double, CausalPitchHmm::kMaxVoices + 1> prevTrebleCandScore_{};
+    std::array<unsigned, CausalPitchHmm::kMaxVoices + 1> prevTrebleAge_{};
     unsigned pegCatchupHops_ = 0;
+    unsigned slowPegVotes_ = 0;
+    double lastSlowPegDelta_ = 0.0;
     double lastPegSlew01_ = 0.0;
     double filtTargetHz_ = 0.0;
     KalmanOneEuroTracker monoKalman_{};
@@ -6042,6 +7870,7 @@ public:
             const std::uint64_t s2 = frameSeq_.load(std::memory_order_acquire);
             if (s1 == s2) {
                 out = copy;
+                lastReadFrameSeq_.store(copy.sequence, std::memory_order_relaxed);
                 return true;
             }
         }
@@ -6064,6 +7893,24 @@ private:
     }
 
     void publishFrame(const Frame& frame) noexcept {
+        const bool incomingTracked = (frame.activeMode == Mode::mono)
+            ? (frame.mono.detection == Detection::tracked)
+            : std::any_of(frame.strings.begin(),
+                          frame.strings.begin() + std::min(frame.stringCount, frame.strings.size()),
+                          [](const Pitch& p) { return p.detection == Detection::tracked; });
+        // Protect 1-2 hop ultra-high (D7..C8) tracked pings from being overwritten by a subsequent missing hop
+        // inside a multi-hop worker batch before the 60 Hz WebView UI has polled it once (max 4 hops = ~95 ms)!
+        if (!incomingTracked && !frame.muted &&
+            frame.activeMode == Mode::mono &&
+            publishedFrame_.activeMode == Mode::mono &&
+            publishedFrame_.mono.detection == Detection::tracked &&
+            publishedFrame_.sequence != 0 &&
+            lastReadFrameSeq_.load(std::memory_order_relaxed) != publishedFrame_.sequence &&
+            unreadTrackedHoldHops_ < 4u) {
+            ++unreadTrackedHoldHops_;
+            return;
+        }
+        unreadTrackedHoldHops_ = incomingTracked ? 0u : 4u;
         const std::uint64_t s = frameSeq_.load(std::memory_order_relaxed);
         frameSeq_.store(s + 1, std::memory_order_release);  // Odd = writing
         publishedFrame_ = frame;
@@ -6071,6 +7918,8 @@ private:
     }
 
     void publishResetState() noexcept {
+        unreadTrackedHoldHops_ = 0u;
+        lastReadFrameSeq_.store(0, std::memory_order_relaxed);
         frameSeq_.store(0, std::memory_order_release);
     }
 
@@ -6088,6 +7937,8 @@ private:
     std::atomic<bool> resetRequested_{false};
 
     Frame publishedFrame_{};
+    unsigned unreadTrackedHoldHops_ = 0;
+    mutable std::atomic<std::uint64_t> lastReadFrameSeq_{0};
     alignas(64) std::atomic<std::uint64_t> frameSeq_{0};
 };
 

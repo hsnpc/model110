@@ -175,6 +175,9 @@
       msgConfirmResetCustoms: 'Reset custom presets back to the 2 default starters?',
       btnConfirmResetExec: 'Reset Now',
       btnSaveCustom: 'Save',
+      changelog004_1: 'Improved fine tuning responsiveness during late decay',
+      changelog004_2: 'Improved ultra-high-register pitch detection',
+      changelog004_3: 'Improved preset auto-snap range, semitone boundary display, and more',
       changelog003_1: 'Improved tuning responsiveness during sustain and decay',
       changelog003_2: 'Enhanced low-frequency sensitivity, accuracy, and harmonic strobe sync',
       changelog003_3: 'Improved 50/60 Hz mains-hum rejection, chromatic CPU optimization, and more',
@@ -557,6 +560,9 @@
       msgConfirmResetCustoms: '커스텀 목록을 초기 상태(기본 2종)로 되돌릴까요?',
       btnConfirmResetExec: '초기화 실행',
       btnSaveCustom: '저장',
+      changelog004_1: '감쇠 후반 미세 조율 반응성 개선',
+      changelog004_2: '초고음역 인식 개선',
+      changelog004_3: '프리셋 자동 스냅 범위 및 반음 경계 표시 개선 등',
       changelog003_1: '서스테인·감쇠 구간 조율 반응성 개선',
       changelog003_2: '저음 감도·정확도 및 배음 스트로브 동기화 강화',
       changelog003_3: '전원 험(50/60Hz) 오검출 억제 및 크로매틱 엔진 연산 최적화 등',
@@ -1998,6 +2004,20 @@
     }
   }
 
+  function computeAutoSnapRangeCents(targets) {
+    if (!Array.isArray(targets) || targets.length === 0) return 0;
+    if (targets.length === 1) return 220;
+    const sorted = targets.filter(hz => typeof hz === 'number' && hz > 0).slice().sort((a, b) => a - b);
+    if (sorted.length < 2) return 220;
+    let minGap = Infinity;
+    for (let i = 1; i < sorted.length; i++) {
+      const gap = 1200 * Math.log2(sorted[i] / sorted[i - 1]);
+      if (gap >= 50 && gap < minGap) minGap = gap;
+    }
+    if (!Number.isFinite(minGap)) return 220;
+    return Math.max(120, Math.min(220, Math.round(minGap * 0.45)));
+  }
+
   function buildNativeTunerConfigJson() {
     const info = getActivePresetInfo();
     const a4 = getEffectiveA4();
@@ -2031,7 +2051,7 @@
       }
     }
 
-    const snapRange = (lockedHz > 0) ? 0 : (targets.length > 0 ? 120 : 0);
+    const snapRange = (lockedHz > 0) ? 0 : computeAutoSnapRangeCents(targets);
     // Basic mode locks noise suppression to 'strong'; external LINE ('pickup') always bypasses to 'standard'.
     const effNoiseSupp = (profileStr === 'pickup')
       ? 'standard'
@@ -2132,7 +2152,8 @@
             state.nativePendingHits = 1;
           }
         }
-        if (state.nativePendingHits < 3) {
+        const reqHits = (candTarget > 1150 && typeof f.clarity === 'number' && f.clarity >= 0.70) ? 1 : 3;
+        if (state.nativePendingHits < reqHits) {
           return;
         }
       }
@@ -2142,6 +2163,7 @@
 
       const wasActive = state.nativeSignalActive;
       const prevTarget = state.targetFreq;
+      const prevTrackTs = state.nativeLastTrackTs || 0;
       state.nativeSignalActive = true;
       state.nativeLastTrackTs = nowTs;
       state.nativeClarity = (typeof f.clarity === 'number' && Number.isFinite(f.clarity))
@@ -2166,9 +2188,26 @@
       if (typeof f.mono.targetHz === 'number' && f.mono.targetHz > 0) {
         state.targetFreq = f.mono.targetHz;
       }
-      const switchedTarget = !wasActive || Math.abs(state.targetFreq - prevTarget) > 0.05;
+      const highRestrike = (state.targetFreq > 1150 && (nowTs - prevTrackTs > 110));
+      const switchedTarget = !wasActive || Math.abs(state.targetFreq - prevTarget) > 0.05 || highRestrike;
+      if (switchedTarget) {
+        state.nativeNoteStreak = 1;
+        state.lastTrackedNativeSeq = f.sequence;
+      } else if (f.sequence !== state.lastTrackedNativeSeq) {
+        state.lastTrackedNativeSeq = f.sequence;
+        state.nativeNoteStreak = (state.nativeNoteStreak || 1) + 1;
+      }
       if (typeof f.mono.cents === 'number') {
-        const maxDispC = (info.strings.length > 0 || !state.autoString) ? 120 : 50;
+        let maxDispC = 56;
+        if (!state.autoString) {
+          maxDispC = 240;
+        } else if (info.strings.length > 0) {
+          const curTargets = info.strings.map((s, idx) => {
+            const sh = getStringSemitoneShift(info.presetKey, idx);
+            return midiToFreq(s.midi + sh, a4, s.centsOffset || 0);
+          });
+          maxDispC = computeAutoSnapRangeCents(curTargets);
+        }
         const rawC = Math.max(-maxDispC, Math.min(maxDispC, f.mono.cents));
         if (switchedTarget) {
           state.centDiff = rawC;
@@ -2216,7 +2255,8 @@
     } else {
       state.nativePendingHits = 0;
       state.nativePendingTargetHz = 0;
-      if (performance.now() - state.nativeLastTrackTs > 360) {
+      const nativeHoldMs = (state.targetFreq > 1150) ? ((state.nativeNoteStreak >= 2) ? 950 : 280) : 360;
+      if (performance.now() - state.nativeLastTrackTs > nativeHoldMs) {
         state.nativeSignalActive = false;
         state.nativeClarity = 0;
         state.nativeHarmonics = [null, null, null, null];
@@ -4830,7 +4870,8 @@
         lastNativePollTs = now;
         pollNativeBridgeFrame();
       }
-      if (state.nativeSignalActive && (now - state.nativeLastTrackTs > 360)) {
+      const renderHoldMs = (state.targetFreq > 1150) ? ((state.nativeNoteStreak >= 2) ? 950 : 280) : 360;
+      if (state.nativeSignalActive && (now - state.nativeLastTrackTs > renderHoldMs)) {
         state.nativeSignalActive = false;
         state.nativeClarity = 0;
         state.nativeHarmonics = [null, null, null, null];

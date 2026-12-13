@@ -253,19 +253,20 @@ inline float applySmoothPreGainBlock(float* monoBuf,
                                      int& holdSamples) noexcept {
     if (chunk == 0) return currentGain;
     float nextGain = currentGain;
-    if (blockPeak >= 0.995f) {
+    if (blockPeak >= 0.985f) {
         nextGain = 1.0f;
         holdSamples = 10560;
     } else {
         const float maxSafe = (blockPeak > 1e-6f) ? (0.84f / blockPeak) : targetGain;
         if (currentGain > maxSafe) {
             nextGain = std::max(1.0f, maxSafe);
-            holdSamples = 10560;
+            // 32 ms hold (1536 @ 48 kHz) on non-clipping thuds so 55-90 ms G7..C8 pings recover full 15.5x gain!
+            holdSamples = 1536;
         } else if (holdSamples > 0) {
             holdSamples = std::max(0, holdSamples - static_cast<int>(chunk));
             nextGain = std::min(currentGain, maxSafe);
         } else {
-            nextGain = std::min({targetGain, maxSafe, currentGain * 1.015f});
+            nextGain = std::min({targetGain, maxSafe, currentGain * 1.045f});
         }
     }
     const float invN = 1.0f / static_cast<float>(chunk);
