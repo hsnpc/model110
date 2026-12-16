@@ -252,21 +252,31 @@ inline float applySmoothPreGainBlock(float* monoBuf,
                                      float blockPeak,
                                      int& holdSamples) noexcept {
     if (chunk == 0) return currentGain;
+    double sqSum = 0.0;
+    for (std::size_t i = 0; i < chunk; ++i) {
+        const double v = static_cast<double>(monoBuf[i]);
+        sqSum += v * v;
+    }
+    const float blockRms = static_cast<float>(std::sqrt(sqSum / static_cast<double>(chunk)));
+    // Distinguish quiet acoustic strings with high-crest impulsive ticks (fret/lever buzz slaps, nail clicks)
+    // from loud handling slams so narrow spikes are soft-limited per sample instead of ducking gain for 0.5s.
+    const bool impulsiveCrest = (blockPeak < 0.72f && blockRms > 1e-6f &&
+                                 blockRms < 0.048f && blockPeak > blockRms * 4.5f);
+    const float effBodyPeak = impulsiveCrest ? std::max(blockRms * 2.75f, blockPeak * 0.24f) : blockPeak;
     float nextGain = currentGain;
     if (blockPeak >= 0.985f) {
         nextGain = 1.0f;
         holdSamples = 10560;
     } else {
-        const float maxSafe = (blockPeak > 1e-6f) ? (0.84f / blockPeak) : targetGain;
+        const float maxSafe = (effBodyPeak > 1e-6f) ? (0.84f / effBodyPeak) : targetGain;
         if (currentGain > maxSafe) {
             nextGain = std::max(1.0f, maxSafe);
-            // 32 ms hold (1536 @ 48 kHz) on non-clipping thuds so 55-90 ms G7..C8 pings recover full 15.5x gain!
-            holdSamples = 1536;
+            holdSamples = impulsiveCrest ? 384 : 1280;
         } else if (holdSamples > 0) {
             holdSamples = std::max(0, holdSamples - static_cast<int>(chunk));
             nextGain = std::min(currentGain, maxSafe);
         } else {
-            nextGain = std::min({targetGain, maxSafe, currentGain * 1.045f});
+            nextGain = std::min({targetGain, maxSafe, currentGain * 1.085f});
         }
     }
     const float invN = 1.0f / static_cast<float>(chunk);
@@ -275,11 +285,18 @@ inline float applySmoothPreGainBlock(float* monoBuf,
     for (std::size_t i = 0; i < chunk; ++i) {
         g += dG;
         const float s = monoBuf[i];
-        const float absS = std::abs(s);
-        if (blockPeak < 0.995f && absS * g > 0.88f && absS > 1e-6f) {
-            g = std::max(1.0f, 0.88f / absS);
+        float y = s * g;
+        const float ay = std::abs(y);
+        if (impulsiveCrest && ay > 0.78f) {
+            // Smooth rational soft-knee asymptoting to 0.88 FS on narrow buzz spikes without distorting sustained waves
+            const float ex = ay - 0.78f;
+            const float sat = 0.78f + (0.10f * ex) / (0.10f + ex);
+            y = (y >= 0.0f) ? sat : -sat;
+        } else if (blockPeak < 0.995f && ay > 0.88f && std::abs(s) > 1e-6f) {
+            g = std::max(1.0f, 0.88f / std::abs(s));
+            y = s * g;
         }
-        monoBuf[i] = s * g;
+        monoBuf[i] = y;
     }
     return nextGain;
 }
