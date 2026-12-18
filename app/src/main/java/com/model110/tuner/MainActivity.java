@@ -392,7 +392,8 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void setGuideTone(boolean active, double freqHz) {
-            double safeHz = Math.max(16.0, Math.min(4800.0, freqHz));
+            // Match the native MONO guide range across the full A4 control.
+            double safeHz = Math.max(13.5, Math.min(4900.0, freqHz));
             nativeSetGuideTone(active, safeHz);
         }
 

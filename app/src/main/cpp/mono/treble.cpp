@@ -169,12 +169,18 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
     const double shortMidMinHz = 880.0;
     if (hop.size != shortSize && input_.end_ >= shortSize + input_.hop_ && hop.upperHz > shortMidMinHz &&
         (hop.onsetActive || !hmm_.isVoiced() || hmm_.activeHz_ > 865.0 || hop.peaks.highBandRms >= hop.baseGate * 0.25)) {
-        if (!ctx_.short_.isFloorSeeded() && ctx_.middle_.isFloorSeeded()) {
+        // A short bank first reached during an attack must not inherit that
+        // same attack as ambient noise from a settling middle bank. Reuse
+        // the first-strike estimator and retain any measured idle floor.
+        const bool freshProbe = hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic &&
+            hop.onsetActive && !hmm_.isVoiced() && ctx_.liveSignalHops_ <= 18u &&
+            !ctx_.short_.isFloorSeeded() && ctx_.middle_.isSettling();
+        if (!freshProbe && !ctx_.short_.isFloorSeeded() && ctx_.middle_.isFloorSeeded()) {
             ctx_.short_.seedFloorFrom(ctx_.middle_);
         }
         if (bootShort) hop.shortTreblePeaks.emplace(*bootShort);
         else hop.shortTreblePeaks.emplace(ctx_.short_.analyse(input_.ring_, input_.end_, input_.rate_, input_.hop_, hop.lowerHz, hop.freeze, hop.onsetActive,
-                                                     ctx_.config_.noiseSuppression, ctx_.config_.inputProfile, hop.baseGate));
+                                                     ctx_.config_.noiseSuppression, ctx_.config_.inputProfile, hop.baseGate, freshProbe));
         bool shActPassivelyDecaying = false;
         if (hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic) {
             // Check treble abandoned-note slots on ctx_.short_ for instant trill/re-strike release:
@@ -196,7 +202,7 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
 
             hop.shortLadderHz = resolvedLowLadder(*hop.shortTreblePeaks);
 
-            // Per-pitch causal short-vs-main treble & upper-mid (880..4800 Hz) legato attack detector:
+            // Per-pitch causal short-vs-main treble & upper-mid (880 Hz to the analysis ceiling) legato attack detector:
             const int nVShTrack = activeHmmVoiceCount();
             std::array<double, CausalPitchHmm::kMaxVoices + 1> curShAmp{};
             for (const auto& pk : hop.shortTreblePeaks->peaks) {
@@ -298,9 +304,20 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
                 (hop.shortTreblePeaks->bgNoiseRatio < 0.28 && hop.shortTreblePeaks->rawHiFlatness < 0.54);
             const double passiveActForLine = (hmm_.isVoiced() && hmm_.voicedHops_ >= 3 && shActPassivelyDecaying)
                 ? hmm_.activeHz_ : 0.0;
-            if (allowConfirm && hop.shortLadderHz <= 0.0)
-                hop.confirmedLineHz = confirmTrebleLine(*hop.shortTreblePeaks, hop.peaks, hop.upperHz, hop.baseGate,
-                                                    passiveActForLine, legatoTargetHz_);
+            // A hammer transient raises the broadband estimate. Still let
+            // the two-frame check test a narrow, dominant top-octave tone.
+            const bool firstUpper = !allowConfirm && !hmm_.isVoiced() &&
+                hop.onsetActive && ctx_.liveSignalHops_ <= 18u &&
+                hop.shortTreblePeaks->bgNoiseRatio < 0.43 && hop.shortTreblePeaks->rawHiFlatness < 0.50;
+            if ((allowConfirm || firstUpper) && hop.shortLadderHz <= 0.0) {
+                const auto& sh = *hop.shortTreblePeaks;
+                const double line = confirmTrebleLine(sh, hop.peaks, hop.upperHz, hop.baseGate,
+                                                      passiveActForLine, legatoTargetHz_);
+                if (allowConfirm || (line >= 2000.0 && sh.cleanAmpNearHz(line) >=
+                    0.75 * sh.bandCleanRms(1150.0, hop.upperHz))) {
+                    hop.confirmedLineHz = line;
+                }
+            }
 
             // Causal differential upward-octave strike detector (e.g. C6 -> C7, C7 -> C8):
             // A single bright note decays monotonically across 1f and 2f together, and a

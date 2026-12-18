@@ -158,7 +158,30 @@ void MonoEngine::mergeSubBass(HopEvidence& hop) {
         for (int s = 1; s <= nVoices; ++s) {
             if (subSettlingNoise) break;
             const auto& sc = subObs[static_cast<std::size_t>(s)];
-            if (!sc.valid || sc.hz >= 68.0) continue;
+            if (!sc.valid) continue;
+            if (sc.hz >= 68.0) {
+                // Strong suppression can learn a soft pluck as background. During
+                // acquisition, let the longer window confirm its root when the
+                // main bank is empty or only sees a weaker integer overtone.
+                const bool sameTrack = hmm_.isVoiced() && hmm_.voicedHops_ <= 5 &&
+                    std::abs(cents(hmm_.activeHz_, sc.hz)) <= 30.0;
+                if (!hop.strongMode || !hop.trackBassOverlap || !useSub2048 ||
+                    sc.hz < 80.0 || sc.hz > 520.0 || sc.score < 2.60 ||
+                    ((hmm_.isVoiced() || hmm_.releaseAnchorHops_ > 0) && !sameTrack) ||
+                    !subNsdf.valid || subNsdf.clarity < 0.93 ||
+                    std::abs(cents(subNsdf.hz, sc.hz)) > 22.0) continue;
+                if (bestUpperMainScore >= 1.7 &&
+                    (bestUpperMainScore + 0.35 > sc.score ||
+                     !CausalPitchHmm::isUpperIntegerOvertone(bestUpperMainHz, sc.hz))) continue;
+                const auto& bank = *hop.subBassPeaks;
+                const auto* root = nearestPeak(bank, sc.hz, std::max(bank.bin, 0.012 * sc.hz));
+                if (root && root->snr >= 7.0 && root->coherence >= 0.50 &&
+                    root->amplitude >= std::max(hop.baseGate * 3.0, bank.strongest * 0.24)) {
+                    hop.stateObs[static_cast<std::size_t>(s)] = sc;
+                    hop.fromSubBass[static_cast<std::size_t>(s)] = true;
+                }
+                continue;
+            }
             // Do this before the EP recovery path can erase a real upper.
             if (hop.trackBassOverlap && splitBassPair(hop.peaks, sc.hz)) continue;
             // Suppress <55 Hz E0/F0/F#0 keybed/stand thud remnants in the 682ms sub-bass window right after high treble pings,

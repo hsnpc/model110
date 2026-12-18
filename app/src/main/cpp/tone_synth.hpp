@@ -1,6 +1,7 @@
 #ifndef MODEL110_TONE_SYNTH_HPP
 #define MODEL110_TONE_SYNTH_HPP
 
+#include "tuner.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -41,7 +42,7 @@ public:
     }
 
     void setGuideTone(bool active, float freqHz) noexcept {
-        if (std::isfinite(freqHz) && freqHz >= 16.0f && freqHz <= 4800.0f) {
+        if (std::isfinite(freqHz) && freqHz >= minAnalysisHz && freqHz <= maxAnalysisHz) {
             guideTargetHz_.store(freqHz, std::memory_order_relaxed);
         }
         guideActive_.store(active, std::memory_order_release);
@@ -120,7 +121,8 @@ public:
 
             if (guideEnv_ > 1e-5f) {
                 guideCurHz_ += (targetHz - guideCurHz_) * hzGlideA;
-                const float f0 = std::clamp(guideCurHz_, 16.0f, 4800.0f);
+                const float f0 = std::clamp(guideCurHz_, static_cast<float>(minAnalysisHz),
+                                            static_cast<float>(maxAnalysisHz));
 
                 // Mobile-speaker equal-loudness harmonic weights (warm & clear from C0/B0 up to C8)
                 const float lowBoost = (f0 < 180.0f)

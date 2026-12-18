@@ -119,10 +119,15 @@ std::size_t MonoEngine::collectSeeds(const NsdfResult& nsdf, const PeakFrame& pe
         const double lo = f / mergeRatio, hi = f * mergeRatio;
         for (std::size_t i = 0; i < rawCnt; ++i) {
             if (rawPool[i] >= lo && rawPool[i] <= hi) {
-                // A guide can be inside the 22c de-dup radius yet outside
-                // fitAt's much narrower 1f tolerance. Keep the actual line.
-                if (measured && f >= 880.0 && !nearestStiffPeak(peaks, rawPool[i], 1.0))
-                    rawPool[i] = f;
+                // A carrier, NSDF estimate or locked target can be inside
+                // the merge radius but miss 1f as the analysis window grows.
+                // Let the current peak compete on its own spectral evidence.
+                // Retain low and mid guides too: a weak or missing 1f can
+                // still have a well-supported upper harmonic series.
+                if (measured && !nearestStiffPeak(peaks, rawPool[i], 1.0)) {
+                    if (f >= 880.0) rawPool[i] = f;
+                    else rawPool[rawCnt++] = f;
+                }
                 return;
             }
         }

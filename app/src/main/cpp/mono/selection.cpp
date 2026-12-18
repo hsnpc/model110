@@ -245,6 +245,8 @@ Frame MonoEngine::selectAndPublish(HopEvidence& hop, Frame& result, double hmmEn
                                win.stateIdx != trackedStateIdx_ &&
                                (verifiedUp || !CausalPitchHmm::isUpperIntegerOvertone(win.hz, lastMonoHz_));
     if (hop.inAttackBlank && !releaseTreble && lastMonoHz_ > 0.0 && lastTargetHz_ > 0.0) {
+        // A live A4 change can move the held pitch outside the new grid.
+        if (hop.chromaticMode && !insideChromaticRange(lastMonoHz_, ctx_.config_.referenceHz)) return result;
         result.clarity = lastClarity_;
         result.matchedString = lastMatchedString_;
         result.mono = tracked(lastMonoHz_, lastTargetHz_);
@@ -291,7 +293,7 @@ Frame MonoEngine::selectAndPublish(HopEvidence& hop, Frame& result, double hmmEn
     if (hop.chromaticMode) {
         double previousOnGrid = 0.0;
         if (lastTargetHz_ > 0.0) resolveMonoTarget(lastTargetHz_, previousOnGrid, resolvedStr);
-        if (previousOnGrid > 0.0 && std::abs(cents(filteredHz, previousOnGrid)) <= 56.0) {
+        if (previousOnGrid > 0.0 && std::abs(cents(filteredHz, previousOnGrid)) <= chromaticMarginCents) {
             resolvedTarget = previousOnGrid;
         } else {
             resolveMonoTarget(filteredHz, resolvedTarget, resolvedStr);
@@ -309,7 +311,7 @@ Frame MonoEngine::selectAndPublish(HopEvidence& hop, Frame& result, double hmmEn
 
     // The acquisition seed / PLL may sit just outside the raw-candidate
     // boundary. Do not clamp frequency or publish an out-of-range result.
-    if (hop.chromaticMode && filteredHz > ctx_.config_.referenceHz * std::exp2(39.56 / 12.0)) {
+    if (hop.chromaticMode && !insideChromaticRange(filteredHz, ctx_.config_.referenceHz)) {
         clearMonoTrackState();
         return result;
     }

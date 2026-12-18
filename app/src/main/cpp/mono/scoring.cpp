@@ -945,9 +945,38 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
             }
         }
 
+        // Bells and plucked bars can ring at inharmonic frequencies. Their strongest
+        // line can remain phase-coherent even when the broadband autocorrelation
+        // has no peak at its period. Require concentration in the uncleaned signal
+        // as well, so subtracting the noise floor cannot create a qualifying tone.
+        const auto* line = fit.peaks[0];
+        const bool resonantLine = isMic && refinedHz >= 150.0 && refinedHz <= 1150.0 &&
+            (prevHz <= 0.0 || isActiveContinuation || prevHz > refinedHz * 1.8) &&
+            peaks.rawSpectralRms > baseGate * 2.0 &&
+            line && line->snr >= 7.0 && line->amplitude >= effStrongest * 0.86 &&
+            line->amplitude >= peaks.rawSpectralRms * 0.65 &&
+            p0Sharp >= 0.48 &&
+            line->coherence >= 0.64 && peaks.bgNoiseRatio < 0.22 &&
+            std::abs(cents(refinedHz, line->hz)) <= 14.0 &&
+            // Even a weak lower series can identify a resonant 2f or 3f.
+            // Leave it to the normal harmonic comparison in that case.
+            peaks.bandCleanRms(65.0, refinedHz * 0.82) < line->amplitude * 0.085 &&
+            !(nsdf.valid && nsdf.clarity >= 0.60 && nsdf.hz < refinedHz * 0.75 &&
+              CausalPitchHmm::isUpperIntegerOvertone(refinedHz, nsdf.hz));
+
+        // Early in a pluck, a partially filled low-rate window broadens the
+        // lobes of all its harmonics. Strong autocorrelation and several
+        // phase-consistent partials can establish periodicity before they sharpen.
+        const bool periodicAttack = isMic && strongMode && onsetActive && prevHz <= 0.0 &&
+            refinedHz >= 80.0 && refinedHz <= 520.0 && line && line->snr >= 5.0 &&
+            nsdf.valid && std::abs(cents(nsdf.hz, refinedHz)) <= 22.0 &&
+            line->coherence >= 0.48 && line->amplitude >= effStrongest * 0.22 &&
+            lagClarity >= 0.92 && periodRet >= 0.86 && rawPurity >= 0.48 &&
+            fit.coherentCount >= 3 && fit.snrCount >= 3 && hasUnitHarmonicGcd(fit.evidence);
+
         // Physical Resonator & Open-Air Radiation Checks on MIC:
         if (isMic) {
-            if (ctx_.weakWakeHops_ > 0 && !hmm_.isVoiced()) {
+            if (ctx_.weakWakeHops_ > 0 && !hmm_.isVoiced() && !resonantLine && !periodicAttack) {
                 // A narrow upper line may decay before two overtones are measurable.
                 if (refinedHz <= weakStartLineHz) {
                     if (tonalHarmCnt < 3 || upperHarmCnt < 2 || lagClarity < 0.54 ||
@@ -956,7 +985,7 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
                     continue;
                 }
             }
-            if (tonalHarmCnt == 0 && !isActiveContinuation) continue;
+            if (tonalHarmCnt == 0 && !isActiveContinuation && !resonantLine && !periodicAttack) continue;
             // Reject broadband handling/cloth/chair friction thumps & rubs across 65..450 Hz (C2..A4)
             // where intense HF friction coexists with weak NSDF and no periodic buzzing-string comb is present:
             const double fricBgReq  = strongMode ? 0.28 : 0.30;
@@ -975,7 +1004,7 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
                     (lagClarity < 0.56 || cleanPurity < 0.42 || (strongMode && rawPurity < 0.24))) {
                     continue;
                 }
-                if (refinedHz < 880.0 && upperHarmCnt <= 1 && tonalHarmCnt <= 2 && lagClarity < 0.46) {
+                if (!resonantLine && refinedHz < 880.0 && upperHarmCnt <= 1 && tonalHarmCnt <= 2 && lagClarity < 0.46) {
                     continue;
                 }
             }
@@ -1044,7 +1073,7 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
                 const bool cleanConcentration = ((cleanPurity >= 0.50) &&
                                                  ((!strongMode && peaks.bgNoiseRatio >= 0.28) || rawPurity >= 0.42 || cleanMidHigh1f)) ||
                                                 cleanTrebleBand;
-                if ((!sharpMainlobe && !confirmedLine) || !periodicPersist || !cleanConcentration) continue;
+                if (!resonantLine && ((!sharpMainlobe && !confirmedLine) || !periodicPersist || !cleanConcentration)) continue;
                 if (peaks.bgNoiseRatio >= 0.30 && ctx_.config_.stringCount > 0 &&
                     std::abs(cents(refinedHz, targetHz)) > 30.0 && lagClarity < 0.86) {
                     continue;
@@ -1060,8 +1089,8 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
                                         meanSharpness >= 0.38 && hasUnitHarmonicGcd(fit.evidence));
                 const bool isAdjacentGlide = (prevHz > 0.0 && std::abs(cents(refinedHz, prevHz)) <= 92.0);
                 const double minSharpReq = isAdjacentGlide ? 0.31 : (onsetActive ? 0.38 : (hasBroadbandLadder ? 0.41 : 0.45));
-                if (meanSharpness < minSharpReq ||
-                    (!sharpComb && refinedHz <= 1150.0 && periodRet < 0.74 && fit.coherentCount < 3)) {
+                if (!resonantLine && !periodicAttack && (meanSharpness < minSharpReq ||
+                    (!sharpComb && refinedHz <= 1150.0 && periodRet < 0.74 && fit.coherentCount < 3))) {
                     continue;
                 }
             }
@@ -1656,7 +1685,6 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
             }
             const double p0RefAmp = p0 ? p0->amplitude : effStrongest;
             int subRawLowCount = 0;
-            int coherentLowTonalCnt = 0;
             int midAbove360TonalCnt = 0;
             const double coherentLowCeil = refinedHz * 0.89;
             for (const auto& pk : peaks.peaks) {
@@ -1667,11 +1695,6 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
                 if (pk.snr >= 2.05 && pk.sharpness >= 0.34 &&
                     pk.amplitude >= std::max(ctx_.gate_ * 0.045, effStrongest * 0.0035)) {
                     ++subRawLowCount;
-                    if (pk.hz <= coherentLowCeil &&
-                        pk.amplitude >= std::max(ctx_.gate_ * 0.075, p0RefAmp * (strongMode ? 0.015 : 0.028)) &&
-                        pk.snr >= 3.00 && pk.sharpness >= 0.50 && pk.coherence >= 0.50) {
-                        ++coherentLowTonalCnt;
-                    }
                     // Any sharp high-SNR musical overtone in [keyThudCeilHz, 0.89*f0) (even during onset before phase coherence settles,
                     // e.g. adjacent high-order string partials below a dominant upper harmonic!) cannot be a wooden keybed/hammer-rail thud!
                     if (pk.hz >= keyThudCeilHz && pk.hz <= coherentLowCeil &&
@@ -1729,6 +1752,9 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
             const double localRatio = std::clamp(fit.peaks[0]->amplitude / (hiBandRef * 1.08), 0.0, 1.0);
             combScore = std::max(combScore, 0.62 * localRatio);
         }
+        if (resonantLine) {
+            combScore = std::max(combScore, std::min(0.86, line->amplitude / peaks.rawSpectralRms * 0.80));
+        }
         if (combScore <= 0.05) continue;
 
         // Gate lag clarity by spectral comb support; derive comb-backed periodicity for >=815 Hz treble
@@ -1742,14 +1768,14 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
             : 0.0;
         const double effLagTerm = (refinedHz > 1150.0)
             ? synLag
-            : (cleanHighSinusoid815
+            : ((cleanHighSinusoid815 || resonantLine)
                 ? std::max(lagClarity * combGate, synLag)
                 : ((refinedHz > 880.0)
                     ? std::max(lagClarity * combGate, synLag * ((refinedHz - 880.0) / 270.0))
                     : std::max(lagClarity * combGate, buzzCombLagFloor)));
         const double effClarity = (refinedHz > 1150.0)
             ? std::clamp(0.48 + fit.snrScore * 0.05, 0.55, 0.98)
-            : (cleanHighSinusoid815
+            : ((cleanHighSinusoid815 || resonantLine)
                 ? std::clamp(0.48 + fit.snrScore * 0.05, 0.58, 0.98)
                 : (hasBuzzingHarmonicComb
                     ? std::max(effLagTerm, std::clamp(0.46 + combScore * 0.44, 0.0, 0.92))

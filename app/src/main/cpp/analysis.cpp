@@ -162,7 +162,7 @@ Frame Tuner::Impl::analyse(double rms, double peak, bool clipped) {
     }
 
     const double lowerHz = computeEffectiveLowerHz(ctx_.config_);
-    const double upperHz = std::min(maxAnalysisHz, input_.rate_ * 0.40);
+    const double upperHz = analysisUpperHz(ctx_.config_.mode, input_.rate_);
     const bool subLow = (ctx_.config_.mode != Mode::poly && lowerHz < subLowWindowHz &&
                          ((mono_.lastHz() > 0.0 && mono_.lastHz() < subLowWindowHz) ||
                           (ctx_.config_.lockedTargetHz > 0.0 && ctx_.config_.lockedTargetHz < subLowWindowHz)));

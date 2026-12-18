@@ -486,6 +486,11 @@ void LockInStrobeBank::stepHop(double seedOrGuideF0,
     // - Opposite-sign partial motion vetoes polarization beats, NEVER vetoing same-sign partials!
     int posVoters = 0, negVoters = 0;
     int posOppose = 0, negOppose = 0;
+    // A slow turn can stay below the two-hop coarse motion threshold.
+    // Require three high-quality crests to move in the same direction
+    // with almost identical slopes before using the short phase estimate.
+    unsigned fineVotes = 0;
+    double fineMin = 1e9, fineMax = -1e9;
     int survivingCleanCnt = 0;
     bool singleCarrierUltraClean = false;
     double minVoterSpan = 1e9, maxVoterSpan = -1e9, maxVoterLead = 0.0;
@@ -512,6 +517,15 @@ void LockInStrobeBank::stepHop(double seedOrGuideF0,
                                    spurRatio_[m] < 0.08 && residShortArr[m] < 0.09 &&
                                    mag_[m] >= slewCrestMag_[m] * 0.72 && straight5Arr[m] >= 0.88 &&
                                    std::abs(span2C) >= (isMic_ ? 0.48 : 0.28));
+            if (confidence_[m] >= 0.78 && cnr_[m] >= 8.0 &&
+                straight5Arr[m] >= 0.96 && residShortArr[m] <= 0.045 &&
+                mag_[m] >= slewCrestMag_[m] * 0.72 &&
+                std::abs(span2C) >= 0.085 && std::abs(span2C) < minSpanReq &&
+                span2C * leadC > 0.0 && std::abs(leadC) >= 0.045) {
+                ++fineVotes;
+                fineMin = std::min(fineMin, span2C);
+                fineMax = std::max(fineMax, span2C);
+            }
             if (span2C >= minSpanReq && leadC >= minLeadReq) {
                 ++posVoters;
                 if (soloQual) singleCarrierUltraClean = true;
@@ -532,7 +546,11 @@ void LockInStrobeBank::stepHop(double seedOrGuideF0,
         ((maxVoterSpan - minVoterSpan) <= (0.65 + 0.42 * meanAbsSpan));
     const bool allowSingleTailVote = (survivingCleanCnt == 1 && singleCarrierUltraClean);
     const int reqVoters = allowSingleTailVote ? 1 : 2;
-    const int hopDir = (!tightHarmonicAgreement) ? 0
+    const bool fineMotion = fineVotes >= 3 && fineMax - fineMin <= 0.065 &&
+                            posVoters == 0 && negVoters == 0 &&
+                            (fineMin > 0.0 ? negOppose == 0 : posOppose == 0);
+    const int hopDir = fineMotion ? (fineMin > 0.0 ? 1 : -1)
+                     : (!tightHarmonicAgreement) ? 0
                      : ((posVoters >= reqVoters && negOppose == 0) ? 1
                      : ((negVoters >= reqVoters && posOppose == 0) ? -1 : 0));
     if (hopDir != 0) {

@@ -16,8 +16,12 @@ inline constexpr std::size_t harmonicCount = 4;
 
 inline constexpr double minReferenceHz = 380.0;
 inline constexpr double maxReferenceHz = 500.0;
-inline constexpr double minAnalysisHz = 16.0;
-inline constexpr double maxAnalysisHz = 4800.0;
+// MONO includes C0 - 56c at A4 = 390 Hz and C8 + 56c at A4 = 490 Hz.
+// These are physical limits. Automatic targets also follow the live reference.
+inline constexpr double minAnalysisHz = 13.5;
+inline constexpr double maxAnalysisHz = 4900.0;
+inline constexpr double minPolyAnalysisHz = 16.0;
+inline constexpr double maxPolyAnalysisHz = 4800.0;
 
 enum class Mode { mono, poly };
 enum class Detection { missing, tracked, ambiguous };

@@ -70,6 +70,9 @@ PeakFrame Spectrum::analyse(const std::array<float, ringSize>& ring, std::uint64
     transform();
 
     const std::size_t half = size_ / 2;
+    // Only extend peak collection when the requested search reaches below
+    // the original floor. POLY and higher presets keep their existing bins.
+    const double peakFloorHz = lowerHz < 16.0 ? minAnalysisHz : 16.0;
     const double rumbleCutHz = std::clamp(lowerHz * 0.76, 12.0, 46.0);
     const std::size_t rumbleCutBin = std::max<std::size_t>(2, static_cast<std::size_t>(std::ceil(rumbleCutHz / bin)));
     const std::size_t musicalStartBin = std::max<std::size_t>(2, static_cast<std::size_t>(std::ceil(65.0 / bin)));
@@ -459,7 +462,7 @@ PeakFrame Spectrum::analyse(const std::array<float, ringSize>& ring, std::uint64
                         hz = phaseHz;
                     }
                 }
-                if (hz >= minAnalysisHz * 0.92) {
+                if (hz >= peakFloorHz * 0.92) {
                     peaks_.push_back({hz, trueAmp, snr, coh, peakSharpness});
                     if (hz >= std::max(14.8, lowerHz * 0.94)) maxSnr = std::max(maxSnr, snr);
                 }

@@ -19,14 +19,15 @@ Config validate(Config config) {
         throw std::invalid_argument("MONO supports at most 49 preset string targets");
     }
 
-    const double limit = std::min(maxAnalysisHz, config.sampleRate * 0.40);
+    const double floor = config.mode == Mode::mono ? minAnalysisHz : minPolyAnalysisHz;
+    const double limit = analysisUpperHz(config.mode, config.sampleRate);
     if (config.lockedTargetHz > 0.0 &&
-        (config.lockedTargetHz < minAnalysisHz || config.lockedTargetHz > limit)) {
+        (config.lockedTargetHz < floor || config.lockedTargetHz > limit)) {
         throw std::invalid_argument("locked target Hz is outside the supported input range");
     }
     for (std::size_t i = 0; i < config.stringCount; ++i) {
         const double hz = config.targetsHz[i];
-        if (!std::isfinite(hz) || hz < minAnalysisHz || hz > limit) {
+        if (!std::isfinite(hz) || hz < floor || hz > limit) {
             throw std::invalid_argument("string target is outside the supported input range");
         }
     }
@@ -52,12 +53,15 @@ double computeEffectiveLowerHz(const Config& config) noexcept {
         for (std::size_t i = 1; i < config.stringCount; ++i) {
             if (config.targetsHz[i] > 0.0) minTarget = std::min(minTarget, config.targetsHz[i]);
         }
-        if (minTarget > 0.0) return std::max(minAnalysisHz, minTarget * 0.74);
+        const double floor = config.mode == Mode::mono ? minAnalysisHz : minPolyAnalysisHz;
+        if (minTarget > 0.0) return std::max(floor, minTarget * 0.74);
     }
-    // Full 16.0 Hz (C0 = 16.35 Hz) analysis range across both MIC and Pickup:
-    // Sub-bass MIC candidates are verified via parallel 3 kHz high-resolution consecutive harmonic ladders,
-    // rejecting isolated <52 Hz HVAC/standing-wave rumble without cutting off real C0..B0 instruments.
-    return minAnalysisHz;
+    if (config.mode == Mode::poly) return minPolyAnalysisHz;
+    // Give MIC and pickup bass estimators 29c of search room beyond the C0
+    // display margin. Retain the existing 16 Hz search floor at higher A4.
+    constexpr double searchMargin = (chromaticMarginCents + 29.0) / 100.0;
+    const double lower = config.referenceHz * std::exp2((firstChromaticMidi - 69 - searchMargin) / 12.0);
+    return std::clamp(lower, minAnalysisHz, 16.0);
 }
 
 }  // namespace model110::detail

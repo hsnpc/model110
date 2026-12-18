@@ -103,10 +103,11 @@ bool MonoEngine::resolveMonoTarget(double hz, double& outTargetHz, int& outMatch
         return true;
     }
 
-    // Check the physical limit before rounding. C8 is the last chromatic
-    // target; keep the measured Hz and true cents throughout its +56c margin.
-    if (hz > ctx_.config_.referenceHz * std::exp2(39.56 / 12.0)) return false;
-    const double semitones = std::min(39.0, std::round(12.0 * std::log2(hz / ctx_.config_.referenceHz)));
+    // Only the target is rounded. Preserve the measured frequency and true
+    // deviation in the outer 6c beyond each endpoint's nearest-note boundary.
+    if (!insideChromaticRange(hz, ctx_.config_.referenceHz)) return false;
+    const double semitones = std::clamp(std::round(12.0 * std::log2(hz / ctx_.config_.referenceHz)),
+                                        firstChromaticMidi - 69.0, lastChromaticMidi - 69.0);
     outTargetHz = ctx_.config_.referenceHz * std::exp2(semitones / 12.0);
     outMatchedString = -1;
     return true;
@@ -119,9 +120,9 @@ int MonoEngine::resolveHmmStateIndex(double hz, int matchedString) const noexcep
     if (ctx_.config_.stringCount > 0 && matchedString >= 0) {
         return std::clamp(matchedString + 1, 1, CausalPitchHmm::kMaxVoices);
     }
-    // The state must agree with the last valid chromatic target (MIDI 108).
+    // Match the rounded target even within the C0 and C8 edge margins.
     const int midi = static_cast<int>(std::lround(69.0 + 12.0 * std::log2(std::max(1.0, hz) / ctx_.config_.referenceHz)));
-    return std::clamp(midi - 7, 1, 108 - 7);
+    return std::clamp(midi, firstChromaticMidi, lastChromaticMidi) - 7;
 }
 
 int MonoEngine::activeHmmVoiceCount() const noexcept {
@@ -165,18 +166,19 @@ void MonoEngine::learnIdle(bool fastCalibrating, double baseGate) {
         }
     }
     if (ctx_.config_.mode == Mode::mono && ctx_.config_.inputProfile == InputProfile::mic) {
+        const double idleLowerHz = std::min(16.0, computeEffectiveLowerHz(ctx_.config_));
         const std::uint64_t nsdfMask = fastCalibrating ? 3u : 15u;
         if (input_.end_ >= middleSize && (ctx_.sequence_ & nsdfMask) == 1u) {
-            (void)nsdf_.analyse(input_.ring_, input_.end_, middleSize, input_.rate_, 16.0, 1200.0,
+            (void)nsdf_.analyse(input_.ring_, input_.end_, middleSize, input_.rate_, idleLowerHz, 1200.0,
                                 {}, false, ctx_.config_.noiseSuppression, ctx_.config_.inputProfile, baseGate, false, false);
         }
         if (input_.end_ >= longSize && (ctx_.sequence_ & nsdfMask) == (fastCalibrating ? 2u : 6u)) {
-            (void)nsdf_.analyse(input_.ring_, input_.end_, longSize, input_.rate_, 16.0, 1200.0,
+            (void)nsdf_.analyse(input_.ring_, input_.end_, longSize, input_.rate_, idleLowerHz, 1200.0,
                                 {}, false, ctx_.config_.noiseSuppression, ctx_.config_.inputProfile, baseGate, false, false);
         }
         if (input_.subEnd_ >= 1024 && (ctx_.sequence_ & nsdfMask) == (fastCalibrating ? 3u : 11u)) {
             const std::size_t sWin = (input_.subEnd_ >= 2048) ? 2048 : 1024;
-            (void)subNsdf_.analyse(input_.subRing_, input_.subEnd_, sWin, input_.rate_ * 0.25, 16.0, 1200.0,
+            (void)subNsdf_.analyse(input_.subRing_, input_.subEnd_, sWin, input_.rate_ * 0.25, idleLowerHz, 1200.0,
                                    {}, false, ctx_.config_.noiseSuppression, ctx_.config_.inputProfile, baseGate, true, false, 0.0);
         }
     }
@@ -199,16 +201,17 @@ Frame MonoEngine::analyse(Frame& result, const PeakFrame& peaks, const Spectrum&
     const bool settlingMic = ctx_.config_.inputProfile == InputProfile::mic && !hmm_.isVoiced() &&
         ctx_.onsetActiveHops_ == 0 && anyMainSettling &&
         (peaks.bgNoiseRatio >= 0.10 || peaks.rawSpectralRms < baseGate * 11.0);
-    // Allow a gated microphone to wake in strong mode too, only for the
-    // existing weak-start interval. Noise, SNR and onset checks still apply.
-    const bool probeAllowed = !strongMode || ctx_.weakWakeHops_ > 0;
-    if (settlingMic && probeAllowed && ctx_.config_.stringCount == 0 && ctx_.config_.lockedTargetHz <= 0.0 &&
-        size != shortSize && upperHz > weakStartLineHz && ctx_.liveSignalHops_ <= 18u) {
+    // A loud first strike can leave the main bank settling in Strong too.
+    // Outside the weak-wake interval require a prominent upper-register line.
+    const bool upperOnly = strongMode && ctx_.weakWakeHops_ == 0;
+    const double probeMinHz = upperOnly ? 1900.0 : weakStartLineHz;
+    if (settlingMic && ctx_.config_.stringCount == 0 && ctx_.config_.lockedTargetHz <= 0.0 &&
+        size != shortSize && upperHz > probeMinHz && ctx_.liveSignalHops_ <= 18u) {
         bootShort.emplace(ctx_.short_.analyse(input_.ring_, input_.end_, input_.rate_, input_.hop_, lowerHz, freeze, true,
                                          ctx_.config_.noiseSuppression, ctx_.config_.inputProfile, baseGate, true));
         const double minLine = std::max(baseGate * 0.50, bootShort->bandCleanRms(weakStartLineHz, upperHz) * 0.56);
         for (const auto& p : bootShort->peaks) {
-            if (p.hz > weakStartLineHz && p.hz <= upperHz && p.snr >= 7.0 && p.amplitude >= minLine) {
+            if (p.hz > probeMinHz && p.hz <= upperHz && p.snr >= (upperOnly ? 8.0 : 7.0) && p.amplitude >= minLine) {
                 ctx_.onsetActiveHops_ = 2;
                 break;
             }
