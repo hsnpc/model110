@@ -1,0 +1,214 @@
+#pragma once
+
+#include "analysis_context.hpp"
+#include "dsp/kalman.hpp"
+#include "mono/evidence.hpp"
+#include "mono/stiffness.hpp"
+#include "mono/treble_sidecar.hpp"
+
+namespace model110::detail {
+
+class MonoEngine {
+public:
+    MonoEngine(AnalysisContext& context, const FrontEnd& input)
+        : ctx_(context), input_(input) {}
+    MonoEngine(const MonoEngine&) = delete;
+    MonoEngine& operator=(const MonoEngine&) = delete;
+
+    void reset() noexcept;
+    void clearMonoTrackState() noexcept;
+    void tickIdleSilence(double rms) noexcept { hmm_.tickIdleSilence(rms); }
+    void learnIdle(bool fastCalibrating, double baseGate);
+    bool isVoiced() const noexcept { return hmm_.isVoiced(); }
+    double lastHz() const noexcept { return lastMonoHz_; }
+    double activeHz() const noexcept { return hmm_.activeHz_; }
+    bool fastGlide() const noexcept { return monoKalman_.initialized && std::abs(monoKalman_.vel) > 52.0; }
+    bool hasSustainLock(bool strong) const noexcept {
+        return lockIn_.isActive() && lockIn_.maxConfidence() >= (strong ? 0.48 : 0.52);
+    }
+    Frame analyse(Frame& result, const PeakFrame& peaks, const Spectrum& spectrum,
+                  std::size_t size, double lowerHz, double upperHz, const FreezeMask& freeze,
+                  double baseGate, double effectiveGate, bool ultraDeepLocked);
+
+private:
+    AnalysisContext& ctx_;
+    const FrontEnd& input_;
+
+    // A ringing A2 followed by E3 and a missing-root A1 both contain 110
+    // and 165 Hz. Only the former has an established upper, followed later
+    // by a different, independently supported harmonic series. Preserve
+    // that history when the HMM changes notes or briefly goes unvoiced.
+    // Indices: 0 = old 2f / new 3f, 1 = old 3f / new 2f,
+    // 2 = old 1.5f / new 2f. All are relative to the putative bass f.
+    struct BassAntecedent {
+        double hz = 0.0;
+        std::array<double, 3> level{};
+        std::array<std::uint64_t, 3> alone{};
+        std::uint64_t seen = 0;
+    };
+
+    struct SuppressedLegatoNote {
+        double hz = 0.0;
+        double minAmp = 0.0;
+        unsigned hops = 0;
+    };
+
+    struct SustainPhase {
+        double cents = 0.0;
+        unsigned inliers = 0, crests = 0;
+    };
+
+    // Short-window evidence and the weak-start veto must cover the same notes.
+    static constexpr double weakStartLineHz = 880.0;
+
+    using SeedPool = std::array<double, 96>;
+    std::size_t collectSeeds(const NsdfResult& nsdf, const PeakFrame& peaks,
+                             double lowerHz, double upperHz, SeedPool& rawPool) const;
+
+    // bass.cpp
+    static double bassLine(const PeakFrame& pf, double hz) noexcept;
+    void rememberBassSource(const PeakFrame& pf) noexcept;
+    bool splitBassPair(const PeakFrame& pf, double f, int freshIndex = -1) noexcept;
+    bool repeatingLineWave(double lineHz) const noexcept;
+
+    // legato.cpp
+    bool isSuppressedLegatoFundamental(double fTest, double tolCents = 46.0) const noexcept;
+    void recordSuppressedLegatoNote(double oldHz, double curAmp, unsigned holdHops = 104u) noexcept;
+    static bool matchesPassiveNoteHarmonic(double fTest, double candHz, double refOldHz, int maxOrder = 7) noexcept;
+
+    // octave_decision.cpp
+    static double freshLowerSeries(const PeakFrame& fast, const PeakFrame& slow,
+                                   const Peak& high, double activeHz) noexcept;
+    static bool isIsolatedWoodenActionKnock(const PeakFrame& pf,
+                                            const PeakFrame* altPf,
+                                            double pkHz,
+                                            double candTrebleHz) noexcept;
+    static double resolvedLowLadder(const PeakFrame& pf) noexcept;
+    static bool hasIndependentLowerNote(const PeakFrame& pf, double f0, const Peak& upper) noexcept;
+
+    // treble.cpp
+    double confirmTrebleLine(const PeakFrame& pf,
+                             const PeakFrame& mainPf,
+                             double upperHz,
+                             double gate,
+                             double passiveActiveHz = 0.0,
+                             double legatoTargetHz = 0.0) noexcept;
+
+    // mono_engine.cpp
+    void resetNoteLoopOnly() noexcept;
+    bool resolveMonoTarget(double hz, double& outTargetHz, int& outMatchedString) const;
+    int resolveHmmStateIndex(double hz, int matchedString) const noexcept;
+    int activeHmmVoiceCount() const noexcept;
+
+    // candidates.cpp
+    static bool isPrimeOrUnitHarmonic(int k) noexcept;
+    static bool isTwoNoteDyadSuperposition(const Fit& fit,
+                                           std::size_t count,
+                                           double candHz,
+                                           double prevHz,
+                                           double lingerOldHz,
+                                           unsigned prevVoicedHops) noexcept;
+
+    // scoring.cpp
+    void evaluateSwipeCandidates(const NsdfResult& nsdf,
+                                 const PeakFrame& peaks,
+                                 double lowerHz,
+                                 double upperHz,
+                                 double baseGate,
+                                 bool onsetActive,
+                                 std::array<SwipeCandidate, CausalPitchHmm::kMaxVoices + 1>& outStates,
+                                 double confirmedLineHz = 0.0,
+                                 double liveOctaveUpHz = 0.0,
+                                 double legatoTargetHz = 0.0) const;
+
+    // strobe.cpp
+    bool trebleCarrier(double guide, double gate, double& hz) const noexcept;
+    SustainPhase sustainPhase(double target) const noexcept;
+    double stepQuadraturePitchLoop(const SwipeCandidate& cand,
+                                   double prelimTarget,
+                                   const PeakFrame& activePeaks,
+                                   double noiseFloorRms,
+                                   double baseGate,
+                                   bool sameNoteTrack,
+                                   bool onsetActive) noexcept;
+
+    // Per-hop stages in execution order.
+    Frame finishMonoFrame(Frame& result,
+                          const NsdfResult& nsdf,
+                          const PeakFrame& peaks,
+                          std::size_t size,
+                          double lowerHz,
+                          double upperHz,
+                          const FreezeMask& freeze,
+                          double baseGate,
+                          double effectiveGate,
+                          const PeakFrame* bootShort);
+    void analyseMidrange(HopEvidence& hop, const NsdfResult& nsdf);
+    void mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort);
+    void mergeLongWindow(HopEvidence& hop, Frame& result, const NsdfResult& nsdf);
+    void mergeSubBass(HopEvidence& hop);
+    void updatePersistence(HopEvidence& hop);
+    void suppressOvertones(HopEvidence& hop);
+    void verifyTreble(HopEvidence& hop);
+    Frame selectAndPublish(HopEvidence& hop, Frame& result, double hmmEnvRms);
+
+    CausalPitchHmm hmm_{};
+    FletcherStiffStringModel fletcher_{};
+    int trackedStateIdx_ = 0;
+    double lastMonoHz_ = 0.0, lastTargetHz_ = 0.0, lastClarity_ = 0.0;
+    int lastMatchedString_ = -1;
+    std::size_t acqCount_ = 0;
+    std::array<double, 4> acqBuf_{};
+    unsigned repluckClampHops_ = 0;
+    std::array<double, 7> pitchHist_{};
+    std::size_t pitchHistCount_ = 0, pitchHistHead_ = 0;
+    unsigned noteTrackHops_ = 0;
+    unsigned pllCoastHops_ = 0;
+    double lowPersistHz_ = 0.0;
+    mutable double pendingLowPersistHz_ = 0.0;
+    mutable double pendingLowPersistScore_ = 0.0;
+    unsigned lowPersistHops_ = 0;
+    unsigned recentTrebleHoldHops_ = 0;
+    unsigned semitoneOverlapHops_ = 0;
+    std::array<double, CausalPitchHmm::kMaxVoices + 1> prevTrebleCandHz_{};
+    std::array<double, CausalPitchHmm::kMaxVoices + 1> prevTrebleCandScore_{};
+    std::uint64_t prevLineSeq_ = 0;
+    double prevLineHz_ = 0.0, prevLineSnr_ = 0.0, prevLineCoh_ = 0.0, prevLineSharp_ = 0.0;
+    double lastSlowPreLockCents_ = 0.0;
+    double prevOctBaseHz_ = 0.0;
+    std::array<double, 3> prevOctSh1f_{};
+    std::array<double, 3> prevOctSh2f_{};
+    unsigned upwardOctaveHops_ = 0;
+    double upwardOctaveTargetHz_ = 0.0;
+    std::array<SuppressedLegatoNote, 3> suppressedLegato_{};
+    std::array<BassAntecedent, 3> bassPrior_{};
+    double legatoPrevMidBaseHz_ = 0.0;
+    double legatoPrevShBaseHz_ = 0.0;
+    std::array<double, CausalPitchHmm::kMaxVoices + 1> prevMidStateAmp0_{};
+    std::array<double, CausalPitchHmm::kMaxVoices + 1> prevMidStateAmp1_{};
+    std::array<double, CausalPitchHmm::kMaxVoices + 1> maxMidStateAmp_{};
+    std::array<double, CausalPitchHmm::kMaxVoices + 1> prevShStateAmp0_{};
+    std::array<double, CausalPitchHmm::kMaxVoices + 1> prevShStateAmp1_{};
+    std::array<double, CausalPitchHmm::kMaxVoices + 1> maxShStateAmp_{};
+    unsigned legatoSwitchHops_ = 0;
+    double legatoTargetHz_ = 0.0;
+    std::array<unsigned, CausalPitchHmm::kMaxVoices + 1> prevTrebleAge_{};
+    unsigned pegCatchupHops_ = 0;
+    unsigned slowPegVotes_ = 0;
+    double lastSlowPegDelta_ = 0.0;
+    double lastPegSlew01_ = 0.0;
+    double filtTargetHz_ = 0.0;
+    KalmanOneEuroTracker monoKalman_{};
+    std::array<KalmanOneEuroTracker, harmonicCount> harmKalman_{};
+    std::array<Harmonic, harmonicCount> lastHarmonics_{};
+
+    Spectrum overlapMiddle_{middleSize}, overlapLong_{longSize};
+    TrebleHarmonicSidecar trebleSidecar_{};
+    NsdfDetector overlapMidNsdf_{middleSize};
+    Spectrum subSpec1024_{1024}, subSpec2048_{2048};
+    NsdfDetector nsdf_{longSize};
+    NsdfDetector subNsdf_{2048};
+    LockInStrobeBank lockIn_{};
+};
+
+}  // namespace model110::detail

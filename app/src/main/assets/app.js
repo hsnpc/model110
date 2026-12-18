@@ -175,6 +175,12 @@
       msgConfirmResetCustoms: 'Reset custom presets back to the 2 default starters?',
       btnConfirmResetExec: 'Reset Now',
       btnSaveCustom: 'Save',
+      changelog006_1: 'Improved initial detection of soft high notes in MONO and fixed missed notes around 1,150–1,160 Hz',
+      changelog006_2: 'Stopped holding the previous note after MONO confirms a new high note',
+      changelog006_3: 'Aligned the input and reference signals in time for strobe phase calculations',
+      changelog006_4: 'Separated MONO and POLY processing into independent modules',
+      changelog006_5: 'Reduced the height of the version history window and enabled vertical scrolling',
+      changelog006_6: 'Fixed a tuning display error in older WebViews without rounded rectangle support',
       changelog005_1: 'Added conditional 48 kHz split-band high-frequency harmonic sidecar (4.5-19.2 kHz 2f-4f verification & strobe sync with zero bass CPU overhead)',
       changelog005_2: 'Enhanced top-octave sensitivity, key-knock rejection, and all-register legato & upward-octave transitions',
       changelog005_3: 'Improved buzzing-string and short high-pluck detection while reducing multi-string octave and subharmonic jumps',
@@ -564,6 +570,12 @@
       msgConfirmResetCustoms: '커스텀 목록을 초기 상태(기본 2종)로 되돌릴까요?',
       btnConfirmResetExec: '초기화 실행',
       btnSaveCustom: '저장',
+      changelog006_1: 'MONO에서 약한 고음의 초기 인식 개선 및 1,150~1,160 Hz 구간의 검출 누락 수정',
+      changelog006_2: 'MONO에서 새 고음을 확인한 뒤에도 이전 음이 표시되던 문제 수정',
+      changelog006_3: '스트로브 위상 계산에서 입력 신호와 기준음의 시점 일치',
+      changelog006_4: 'MONO와 POLY의 음정 분석 코드를 별도 모듈로 분리',
+      changelog006_5: '버전별 변경사항 창의 높이를 줄이고 세로 스크롤 적용',
+      changelog006_6: '구형 WebView에서 튜너 화면을 그릴 때 발생하던 오류 수정',
       changelog005_1: '48 kHz 조건부 대역 분할 고역 배음 사이드카 추가 (4.5~19.2 kHz 초고음 2~4배음 검증·스트로브 동기화 및 저음 CPU 부하 보존)',
       changelog005_2: '초고음 감도 강화, 건반 충격·노크 오탐 차단 및 전 음역 레가토·상행 옥타브 전환 개선',
       changelog005_3: '버징 현 및 중고음·고음 단타 탄현 인식 개선과 다중 공명 옥타브·분수배 배음 오판 감소',
@@ -3349,7 +3361,27 @@
   // ======================================================================
   const pitchDock = document.getElementById('pitchEditDock');
   const rulerCanvas = document.getElementById('pedRulerCanvas');
-  const rulerCtx = rulerCanvas.getContext('2d');
+  // Older WebViews lack roundRect(). Both canvases use one scalar radius.
+  // Keep the fallback local to these contexts and leave the native path intact.
+  function drawingContext(element) {
+    const context = element.getContext('2d');
+    if (context && typeof context.roundRect !== 'function') {
+      context.roundRect = function (x, y, w, h, radius) {
+        const left = Math.min(x, x + w), right = Math.max(x, x + w);
+        const top = Math.min(y, y + h), bottom = Math.max(y, y + h);
+        const r = Math.min(radius, (right - left) / 2, (bottom - top) / 2);
+        this.moveTo(left + r, top);
+        this.arcTo(right, top, right, bottom, r);
+        this.arcTo(right, bottom, left, bottom, r);
+        this.arcTo(left, bottom, left, top, r);
+        this.arcTo(left, top, right, top, r);
+        this.closePath();
+      };
+    }
+    return context;
+  }
+
+  const rulerCtx = drawingContext(rulerCanvas);
 
   function getFreeEditBaseMidi(strObj) {
     if (!strObj) return 57;
@@ -4075,7 +4107,7 @@
   // 10. 14-Segment Alphabet LCD + Fixed Ghost ♯/♭ + 2/4-Stage Strobe Canvas
   // ======================================================================
   const canvas = document.getElementById('tunerCanvas');
-  const ctx = canvas.getContext('2d');
+  const ctx = drawingContext(canvas);
   let lastTs = performance.now();
 
   // Candidate A Palette: 1f·2f·4f unified octave luminance steps + lone 3f (5th partial) contrasting tone
@@ -8673,9 +8705,11 @@
   function showAboutView(subView) {
     const v = ['history', 'privacy'].includes(subView) ? subView : 'main';
     state.aboutSubView = v;
+    aboutDlg.dataset.subview = v;
     document.getElementById('aboutMainView').hidden = (v !== 'main');
     document.getElementById('aboutHistoryView').hidden = (v !== 'history');
     document.getElementById('aboutPrivacyView').hidden = (v !== 'privacy');
+    document.getElementById('aboutDialogBody').scrollTop = 0;
 
     const backBtn = document.getElementById('btnAboutBack');
     backBtn.hidden = (v === 'main');

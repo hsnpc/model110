@@ -5,6 +5,19 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Portable DSP library. The host runner uses the same source manifest.
+include("${CMAKE_CURRENT_SOURCE_DIR}/core_sources.cmake")
+add_library(tuner110_core STATIC ${TUNER_CORE_SOURCES})
+set_target_properties(tuner110_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(tuner110_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(tuner110_core PRIVATE -O3 -Wall -Wextra)
+
+if(NOT ANDROID)
+    return()
+endif()
+
+target_compile_options(tuner110_core PRIVATE -fno-math-errno)
+
 # Option A (Recommended in build.gradle): android { buildFeatures { prefab true } }
 # and implementation 'com.google.oboe:oboe:1.9.3' (16KB page-size aligned)
 find_package(oboe QUIET CONFIG)
@@ -20,7 +33,6 @@ if(NOT oboe_FOUND)
 endif()
 
 add_library(tuner110 SHARED
-    tuner.cpp
     android_jni_bridge.cpp
 )
 
@@ -40,6 +52,7 @@ find_library(log-lib log)
 
 target_link_libraries(tuner110
     PRIVATE
+    tuner110_core
     oboe::oboe
     ${log-lib}
 )
