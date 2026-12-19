@@ -48,8 +48,12 @@ public class MainActivity extends Activity {
     private AudioManager audioManager;
     private AudioDeviceCallback deviceCallback;
     private final Object streamLock = new Object();
-    private volatile boolean interceptBack = false;
-    private volatile boolean tunerWantedByUi = false;
+    private boolean interceptBack = false;
+    // Capture requests can arrive from the WebView thread during an activity transition.
+    // These three flags are protected by streamLock.
+    private boolean resumed = false;
+    private boolean deferredStart = false;
+    private boolean tunerWantedByUi = false;
     private volatile boolean preferBuiltInMic = true;
     private volatile int activeDeviceId = -1;
     private boolean lastExternalPresent = false;
@@ -102,10 +106,6 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        Window window = getWindow();
-        window.setStatusBarColor(Color.parseColor("#090A0D"));
-        window.setNavigationBarColor(Color.parseColor("#090A0D"));
-
         rootContainer = new FrameLayout(this);
         rootContainer.setBackgroundColor(Color.parseColor("#090A0D"));
 
@@ -117,21 +117,24 @@ public class MainActivity extends Activity {
         ));
         setContentView(rootContainer);
 
-        // Apply system bar & camera cutout safe-area padding cleanly across Portrait & Landscape
+        // The native container owns the safe area. Forward keyboard changes to WebView
+        // without applying system bar and cutout padding again through CSS env().
         rootContainer.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Insets bars = insets.getInsets(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
-                );
+                int handled = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+                Insets bars = insets.getInsets(handled);
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            } else {
-                v.setPadding(
-                    insets.getSystemWindowInsetLeft(),
-                    insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(),
-                    insets.getSystemWindowInsetBottom()
-                );
+                return new WindowInsets.Builder(insets)
+                    .setInsets(handled, Insets.NONE)
+                    .setDisplayCutout(null)
+                    .build();
             }
+            v.setPadding(
+                insets.getSystemWindowInsetLeft(),
+                insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(),
+                insets.getSystemWindowInsetBottom()
+            );
             return insets;
         });
 
@@ -240,7 +243,7 @@ public class MainActivity extends Activity {
     private void rebindInputDeviceIfChanged() {
         notifyExternalInputState(false);
         synchronized (streamLock) {
-            if (!tunerWantedByUi || !hasRecordPermission()) return;
+            if (!resumed || !tunerWantedByUi || !hasRecordPermission()) return;
             int preferred = resolvePreferredInputDeviceId();
             if (preferred != activeDeviceId) {
                 activeDeviceId = preferred;
@@ -250,8 +253,30 @@ public class MainActivity extends Activity {
     }
 
     private boolean hasRecordPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestRecordPermission() {
+        synchronized (streamLock) {
+            // The WebView may have queued this request just before onPause.
+            if (!resumed) {
+                deferredStart = true;
+                return;
+            }
+        }
+        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO);
+    }
+
+    private void notifyRecordPermission(boolean granted) {
+        if (webView == null) return;
+        webView.post(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                    "window.__tuner110OnAudioPermission && window.__tuner110OnAudioPermission(" + granted + ");",
+                    null
+                );
+            }
+        });
     }
 
     @Override
@@ -259,12 +284,7 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_RECORD_AUDIO) {
             boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            if (webView != null) {
-                webView.post(() -> webView.evaluateJavascript(
-                    "window.__tuner110OnAudioPermission && window.__tuner110OnAudioPermission(" + granted + ");",
-                    null
-                ));
-            }
+            notifyRecordPermission(granted);
         }
     }
 
@@ -300,7 +320,14 @@ public class MainActivity extends Activity {
             webView.onResume();
         }
         synchronized (streamLock) {
-            if (tunerWantedByUi && hasRecordPermission()) {
+            resumed = true;
+            if (deferredStart) {
+                deferredStart = false;
+                // Let the existing WebView permission callback retry startTuner and
+                // publish the actual stream result, including an open failure.
+                if (hasRecordPermission()) notifyRecordPermission(true);
+                else requestRecordPermission();
+            } else if (tunerWantedByUi && hasRecordPermission()) {
                 activeDeviceId = resolvePreferredInputDeviceId();
                 nativeStart(activeDeviceId, 0);
             }
@@ -316,6 +343,7 @@ public class MainActivity extends Activity {
             );
         }
         synchronized (streamLock) {
+            resumed = false;
             activeDeviceId = -1;
             nativeSetGuideTone(false, 440.0);
             nativeStop();
@@ -328,6 +356,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        syncBackDispatcherRegistration(false);
         if (audioManager != null && deviceCallback != null) {
             audioManager.unregisterAudioDeviceCallback(deviceCallback);
         }
@@ -346,15 +375,17 @@ public class MainActivity extends Activity {
     }
 
     private void syncBackDispatcherRegistration(boolean shouldIntercept) {
+        if (interceptBack == shouldIntercept) return;
         interceptBack = shouldIntercept;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backInvokedCallback != null) {
             OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
-            dispatcher.unregisterOnBackInvokedCallback(backInvokedCallback);
             if (shouldIntercept) {
                 dispatcher.registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                     backInvokedCallback
                 );
+            } else {
+                dispatcher.unregisterOnBackInvokedCallback(backInvokedCallback);
             }
         }
     }
@@ -362,8 +393,13 @@ public class MainActivity extends Activity {
     private void applySystemBarAppearance(boolean lightBars) {
         Window window = getWindow();
         int barColor = lightBars ? Color.parseColor("#EEF2F6") : Color.parseColor("#090A0D");
-        window.setStatusBarColor(barColor);
-        window.setNavigationBarColor(barColor);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            window.setStatusBarColor(barColor);
+            window.setNavigationBarColor(barColor);
+        } else {
+            // Draw the same theme color behind gesture and three-button navigation.
+            window.setNavigationBarContrastEnforced(false);
+        }
         if (rootContainer != null) {
             rootContainer.setBackgroundColor(barColor);
         }
@@ -381,25 +417,25 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean startTuner() {
-            tunerWantedByUi = true;
-            if (!hasRecordPermission()) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    runOnUiThread(() -> requestPermissions(
-                        new String[]{Manifest.permission.RECORD_AUDIO},
-                        REQ_RECORD_AUDIO
-                    ));
-                }
-                return false;
-            }
             synchronized (streamLock) {
+                if (!resumed) {
+                    deferredStart = true;
+                    return false;
+                }
+                if (!hasRecordPermission()) {
+                    runOnUiThread(MainActivity.this::requestRecordPermission);
+                    return false;
+                }
                 activeDeviceId = resolvePreferredInputDeviceId();
-                return nativeStart(activeDeviceId, 0);
+                tunerWantedByUi = nativeStart(activeDeviceId, 0);
+                return tunerWantedByUi;
             }
         }
 
         @JavascriptInterface
         public void stopTuner() {
             synchronized (streamLock) {
+                deferredStart = false;
                 tunerWantedByUi = false;
                 activeDeviceId = -1;
                 nativeStop();

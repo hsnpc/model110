@@ -8,3 +8,4 @@
 /app/.cxx/
 /captures/
 .externalNativeBuild/
+/app/release/

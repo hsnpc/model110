@@ -47,9 +47,10 @@ target_compile_options(tuner110 PRIVATE
     -fno-math-errno
 )
 
-# Android 15+ 16KB memory page size ELF alignment
+# Keep both ELF page sizes explicit when building with an older side-by-side NDK.
 target_link_options(tuner110 PRIVATE
     "-Wl,-z,max-page-size=16384"
+    "-Wl,-z,common-page-size=16384"
 )
 
 find_library(log-lib log)

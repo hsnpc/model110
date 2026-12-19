@@ -367,6 +367,70 @@ void MonoEngine::recoverPartialSeries(Frame& frame, const HopEvidence& hop,
     const double lower = corroboratedRoot(hop, missing ? 0.0 : frame.mono.hz);
     if (lower > 0.0 && publish(hop.peaks, lower, 0.78)) return;
 
+    // An impact can interrupt a sustained series and leave one bright
+    // partial as the tracker's winner. Require the original 1f in the
+    // long bank, independent current partials, and the same upper line
+    // before the impact. Never infer a new root from a harmonic ratio.
+    if (!missing && hop.subBassPeaks && hop.shortTreblePeaks &&
+        frame.mono.hz >= weakStartLineHz && frame.mono.hz <= 1150.0 &&
+        attack_.sequence == ctx_.sequence_ && attack_.count == attack_.recent.size()) {
+        const bool continuing = recoveredSequence_ && ctx_.sequence_ == recoveredSequence_ + 1 &&
+            hmm_.prevNoteHops_ && hmm_.voicedHops_ <= 16 &&
+            std::abs(cents(recoveredHz_, hmm_.prevNoteHz_)) < 35.0;
+        const double f = continuing ? recoveredHz_ : establishedHz;
+        const auto inspectSeries = [&]() {
+            if (f < 68.0 || f > frame.mono.hz * 0.52) return false;
+            const int order = static_cast<int>(std::lround(frame.mono.hz / f));
+            if (order > 8 || std::abs(cents(frame.mono.hz, order * f)) > 32.0) return false;
+            const auto& slow = *hop.subBassPeaks;
+            const auto& fast = *hop.shortTreblePeaks;
+            const auto* root = nearestPeak(slow, f, std::max(1.5 * slow.bin, 0.012 * f));
+            const auto* upper = nearestPeak(hop.peaks, frame.mono.hz, 0.01 * frame.mono.hz);
+            if (!root || root->snr < 5.0 || root->coherence < 0.55 ||
+                root->amplitude < 0.18 * slow.strongest || !upper) return false;
+            const double now = fast.cleanAmpNearHz(upper->hz);
+            if (now > upper->amplitude * 1.80) return false;
+            if (!continuing) {
+                int seen = 0;
+                for (std::size_t i = 1; i < attack_.recent.size(); ++i) {
+                    for (const auto& line : attack_.recent[i]) {
+                        if (std::abs(line.hz - upper->hz) <= 0.014 * upper->hz &&
+                            line.amp >= 0.52 * now) {
+                            ++seen;
+                            break;
+                        }
+                    }
+                }
+                if (seen < 2) return false;
+            }
+            // A new attack at the overtone can bring up a new series
+            // even when that line was already present.
+            for (int k : {2, 3}) {
+                const auto* p = nearestPeak(fast, upper->hz * k, upper->hz * k * 0.012);
+                if (p && p->snr >= 3.0 && p->coherence >= 0.6 &&
+                    p->amplitude > fast.strongest * 0.16 &&
+                    p->amplitude > 1.6 * hop.peaks.cleanAmpNearHz(p->hz)) return false;
+            }
+            int support = 0;
+            const auto sibling = [&](const PeakFrame& bank, int k) {
+                const auto* p = nearestStiffPeak(bank, root->hz * k, k);
+                return p && p->snr >= 2.5 && p->coherence >= 0.45 &&
+                       p->amplitude > 0.12 * bank.strongest;
+            };
+            for (int k = 1; k <= 5; ++k) {
+                if (k % order == 0) continue;
+                if (sibling(hop.peaks, k) || sibling(fast, k)) ++support;
+            }
+            // Allow a single current 1f only in uninterrupted recovery,
+            // backed by both lower overtones in the slower bank.
+            const bool fading = continuing && support == 1 && order > 3 &&
+                sibling(hop.peaks, 1) && root->snr >= 10.0 && sibling(slow, 2) && sibling(slow, 3);
+            if (support < 2 && !fading) return false;
+            return publish(hop.peaks, root->hz, root->coherence);
+        };
+        if (inspectSeries()) return;
+    }
+
     if (!missing && frame.mono.hz >= 560.0 && frame.mono.hz <= 1650.0) {
         const bool continuing = recoveredSequence_ && ctx_.sequence_ == recoveredSequence_ + 1 &&
                                 std::abs(cents(recoveredHz_ * 4.0, frame.mono.hz)) < 55.0;
