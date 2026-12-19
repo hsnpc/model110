@@ -135,6 +135,75 @@ void MonoEngine::updatePersistence(HopEvidence& hop) {
             }
         }
     }
+
+    // A sudden increase of an even partial can temporarily remove the
+    // fundamental from the main scorer. Keep it eligible only while the
+    // short spectrum independently resolves coherent 1f, 3f and 2f or 4f
+    // at the same spacing, without evidence for a separate octave attack.
+    if (hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic &&
+        hop.shortTreblePeaks && hmm_.isVoiced() && hmm_.voicedHops_ >= 7 &&
+        hmm_.activeHz_ > 575.0 && hmm_.activeHz_ <= 1150.0 && hop.liveOctaveUpHz <= 0.0 &&
+        !hop.stateObs[static_cast<std::size_t>(hmm_.activeState_)].valid) {
+        const auto& sh = *hop.shortTreblePeaks;
+        const auto* root = nearestPeak(sh, hmm_.activeHz_, hmm_.activeHz_ * 0.008);
+        if (root && root->snr >= 7.0 && root->sharpness >= 0.66 && root->coherence >= 0.80 &&
+            root->amplitude >= std::max(hop.baseGate * 1.5, sh.strongest * 0.15) &&
+            sh.strongest >= root->amplitude * 1.8) {
+            const auto present = [&](int order, double ratio) noexcept {
+                const double freq = root->hz * order;
+                const auto* line = nearestPeak(sh, freq, freq * 0.002);
+                return line && line->snr >= 4.0 && line->sharpness >= 0.60 &&
+                    line->coherence >= 0.72 && line->amplitude >= root->amplitude * ratio;
+            };
+            if (present(3, 0.04) && (present(2, 1.8) || present(4, 1.8))) {
+                const auto idx = static_cast<std::size_t>(hmm_.activeState_);
+                hop.stateObs[idx] = SwipeCandidate{true, hmm_.activeState_, hmm_.activeMatchedStr_,
+                    root->hz, hmm_.activeTargetHz_, 2.05, root->coherence, 0.65};
+                hop.fromShortTreble[idx] = true;
+                hop.fromSubBass[idx] = false;
+            }
+        }
+    }
+
+    // A promoted mid or long window can reintroduce the old root.
+    // Discard that observation only after scoring the octave attack.
+    if (hop.liveOctaveUpHz > 0.0 && legatoSwitchHops_ > 0 && hmm_.isVoiced() &&
+        CausalPitchHmm::isUpperIntegerOvertone(hop.liveOctaveUpHz, hmm_.activeHz_)) {
+        for (const auto& c : hop.stateObs) {
+            if (c.valid && c.score >= 1.96 && std::abs(cents(c.hz, hop.liveOctaveUpHz)) <= 18.0) {
+                hop.stateObs[static_cast<std::size_t>(hmm_.activeState_)] = {};
+                break;
+            }
+        }
+    }
+
+    // After an octave transition, the slower window can still favor
+    // the previous note. Require renewed energy at its own fundamental
+    // before it displaces a still-supported upper note.
+    if (hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic &&
+        hop.shortTreblePeaks && hmm_.isVoiced() && hmm_.activeHz_ > 1150.0 &&
+        hmm_.prevNoteHops_ >= 48 && hmm_.prevNoteHz_ > 575.0 && hmm_.prevNoteHz_ <= 1150.0 &&
+        (std::abs(cents(hmm_.activeHz_, 2.0 * hmm_.prevNoteHz_)) <= 45.0 ||
+         std::abs(cents(hmm_.activeHz_, 4.0 * hmm_.prevNoteHz_)) <= 45.0)) {
+        const auto& sh = *hop.shortTreblePeaks;
+        const double old = sh.cleanAmpNearHz(hmm_.prevNoteHz_);
+        if (sh.cleanAmpNearHz(hmm_.activeHz_) > std::max(old * 0.18, hop.baseGate * 0.6) &&
+            old <= hop.peaks.cleanAmpNearHz(hmm_.prevNoteHz_) * 1.5) {
+            const auto hasLine = [&](double hz) noexcept {
+                const auto* pk = nearestPeak(sh, hz, std::max(sh.bin, hz * 0.018));
+                return pk && pk->snr >= 3.5 && pk->sharpness >= 0.45 && pk->coherence >= 0.55 &&
+                    pk->amplitude >= old * 0.12;
+            };
+            for (auto& c : hop.stateObs) {
+                if (!c.valid) continue;
+                // Reject a half-frequency alias of the tail only if the
+                // new lower candidate lacks its own fundamental and 3f.
+                const bool alias = std::abs(cents(c.hz * 2.0, hmm_.prevNoteHz_)) < 45.0 &&
+                    !hasLine(c.hz) && !hasLine(c.hz * 3.0);
+                if (alias || std::abs(cents(c.hz, hmm_.prevNoteHz_)) < 45.0) c = {};
+            }
+        }
+    }
 }
 
 }  // namespace model110::detail

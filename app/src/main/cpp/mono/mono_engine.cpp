@@ -279,6 +279,77 @@ Frame MonoEngine::analyse(Frame& result, const PeakFrame& peaks, const Spectrum&
                            bootShort ? &*bootShort : nullptr);
 }
 
+// A short bank can resolve a struck fundamental before the main lobe has
+// narrowed, or while a learned floor hides it in the longer window. Compare
+// against the whole input, including inharmonic lines outside its own band.
+void MonoEngine::reconcileResonance(HopEvidence& hop, const NsdfResult& nsdf) {
+    if (!hop.chromaticMode || !hop.shortTreblePeaks || hop.liveOctaveUpHz > 0.0 ||
+        legatoSwitchHops_ > 0 || (hmm_.isVoiced() && hmm_.voicedHops_ > 12)) return;
+    const auto& pf = *hop.shortTreblePeaks;
+    if (pf.rawSpectralRms < hop.baseGate * 2.0 || pf.bgNoiseRatio > 0.24) return;
+    const auto it = std::max_element(pf.peaks.begin(), pf.peaks.end(),
+        [](const Peak& a, const Peak& b) { return a.amplitude < b.amplitude; });
+    if (it == pf.peaks.end()) return;
+    const double f = it->hz;
+    const double amp = it->amplitude;
+    if (f < 115.0 || f > 1150.0 || it->snr < 9.0 || it->coherence < 0.76 ||
+        it->sharpness < 0.56 || amp < 0.7 * pf.rawSpectralRms) return;
+
+    // Preserve genuine lower fundamentals even when only their harmonics
+    // survive. A visibly strong partial alone is insufficient to move up.
+    if (hmm_.isVoiced() && hmm_.activeHz_ < f * 0.94) return;
+    if (nsdf.valid && nsdf.clarity >= 0.55 && nsdf.hz < f * 0.76 &&
+        CausalPitchHmm::isUpperIntegerOvertone(f, nsdf.hz)) return;
+    if (pf.bandCleanRms(38.0, f * 0.79) > amp * 0.065) return;
+    bool rival = false;
+    for (const auto& c : hop.stateObs) {
+        if (c.valid && c.hz > 1150.0 && c.hz > f * 1.78) rival = true;
+        if (c.valid && c.hz < f * 0.88 && c.score >= 1.45) return;
+    }
+    const auto* mainLine = nearestPeak(hop.peaks, f, std::max(hop.peaks.bin, f * 0.012));
+    // A keybed impulse can lead the string by a hop and then fall
+    // much faster. A fading knock cannot displace a ringing note.
+    if (mainLine && amp < 0.52 * mainLine->amplitude) return;
+    if (rival && f < 240.0 && !std::any_of(hop.stateObs.begin(), hop.stateObs.end(),
+        [f](const SwipeCandidate& c) {
+            return c.valid && c.hz > 1150.0 && c.hz <= 12.0 * f;
+        })) return;
+    const bool supported = mainLine && mainLine->amplitude >= amp * 0.12 &&
+        mainLine->snr >= 3.0 && mainLine->coherence >= 0.43;
+    const bool periodic = nsdf.valid && nsdf.clarity >= 0.82 && std::abs(cents(nsdf.hz, f)) < 42.0;
+    if (!supported && !periodic) return;
+    if (!rival && (!periodic || f < 340.0)) return;
+    if (hmm_.isVoiced() && hmm_.activeHz_ < f * 1.75 && !rival) return;
+    // Even when its first partial is buried, lower spacing can be seen
+    // in the odd members of a lower series.
+    for (const auto& p : pf.peaks) {
+        if (p.hz > f * 0.85 && p.hz < f * 1.15) continue;
+        if (p.snr < 4.0 || p.amplitude < amp * 0.043) continue;
+        const double order = p.hz / f;
+        if (order < 0.8 || (order < 2.65 &&
+                            std::abs(order - std::round(order)) > 0.09)) return;
+    }
+    if (!rival && pf.bandCleanRms(1.2 * f, hop.upperHz) > amp * 0.2) return;
+
+    double target = 0.0;
+    int match = -1;
+    if (!resolveMonoTarget(f, target, match)) return;
+    const int state = resolveHmmStateIndex(f, match);
+    const auto idx = static_cast<std::size_t>(state);
+    auto& root = hop.stateObs[idx];
+    if (!root.valid || root.score < 1.65) {
+        root = {true, state, match, f, target, 3.15, it->coherence, it->snr / (it->snr + 14.0)};
+        hop.fromShortTreble[idx] = true;
+        hop.fromSubBass[idx] = false;
+    }
+    for (auto& c : hop.stateObs) {
+        if (!c.valid || c.hz < f * 1.78 || c.hz <= 1150.0) continue;
+        if (pf.cleanAmpNearHz(c.hz) > amp * 0.85) continue;
+        c.score = std::min(c.score, 0.5);
+        root.score = std::max(root.score, 3.55);
+    }
+}
+
 Frame MonoEngine::finishMonoFrame(Frame& result,
                       const NsdfResult& nsdf,
                       const PeakFrame& peaks,
@@ -337,6 +408,7 @@ Frame MonoEngine::finishMonoFrame(Frame& result,
     if (ctx_.config_.inputProfile == InputProfile::mic) {
         suppressOvertones(hop);
         verifyTreble(hop);
+        reconcileResonance(hop, nsdf);
     }
     return selectAndPublish(hop, result, hmmEnvRms);
 }

@@ -2,6 +2,39 @@
 
 namespace model110::detail {
 
+// A high attack and a keybed thump can share an FFT window. Check the
+// candidate independently on the two halves of the short window's crest.
+// Second differences attenuate low impact noise before demodulation.
+static bool coherentStrike(const FrontEnd& input, double hz) noexcept {
+    constexpr auto length = shortSize / 4;
+    if (input.end_ < shortSize) return false;
+    const double phase = tau * hz / input.rate_;
+    const double c = std::cos(phase), s = std::sin(phase);
+    double re = 1.0, im = 0.0;
+    double x[2]{}, y[2]{}, e[2]{};
+    auto n = input.end_ - 3 * length;
+    for (int block = 0; block < 2; ++block) {
+        for (std::size_t i = 0; i < length; ++i, ++n) {
+            const auto& ring = input.ring_;
+            const double sample = ring[n & (ringSize - 1)] - 2.0 * ring[(n - 1) & (ringSize - 1)] +
+                                  ring[(n - 2) & (ringSize - 1)];
+            x[block] += sample * re;
+            y[block] += sample * im;
+            e[block] += sample * sample;
+            const double next = re * c - im * s;
+            im = im * c + re * s;
+            re = next;
+        }
+    }
+    const double a = x[0] * x[0] + y[0] * y[0];
+    const double b = x[1] * x[1] + y[1] * y[1];
+    const double dot = x[0] * x[1] + y[0] * y[1];
+    // For a sinusoid, 2 * |X|^2 / (N * energy) is the fraction of
+    // power it explains. Require 14% in each block and a phase mismatch
+    // below about 50 degrees between the demodulated phasors.
+    return a > 0.07 * length * e[0] && b > 0.07 * length * e[1] && dot > 0.65 * std::sqrt(a * b);
+}
+
 double MonoEngine::confirmTrebleLine(const PeakFrame& pf,
                          const PeakFrame& mainPf,
                          double upperHz,
@@ -68,8 +101,13 @@ double MonoEngine::confirmTrebleLine(const PeakFrame& pf,
             adjHiBandRms = std::sqrt(std::max(1e-12, adjHiBandRms * adjHiBandRms - passivePowSq));
         }
     }
+    // Let a first high peak seed the next hop even when impact energy
+    // depresses its share of the band. Never promote the seed by itself.
+    const bool strikeSeed = best && best->hz >= 2300.0 && !hmm_.isVoiced() && ctx_.liveSignalHops_ <= 12u &&
+        pf.rawHiFlatness < 0.62 && best->snr >= 7.0 && best->coherence >= 0.55 &&
+        best->amplitude >= 0.30 * adjHiBandRms;
     if (best && pf.rawHiFlatness < 0.68 && pf.bgNoiseRatio < 0.46 &&
-        (best->amplitude >= 0.56 * adjHiBandRms ||
+        (strikeSeed || best->amplitude >= 0.56 * adjHiBandRms ||
          ((best->snr >= 16.0 || bestUltraPureTop) && best->amplitude >= (bestUltraPureTop ? 0.68 : 0.78) * pf.bandCleanRms(
              best->hz * 0.88, std::min(upperHz, best->hz * 1.12))))) {
         const double dcPrev = (prevLineHz_ > 0.0) ? std::abs(cents(best->hz, prevLineHz_)) : 999.0;
@@ -89,8 +127,9 @@ double MonoEngine::confirmTrebleLine(const PeakFrame& pf,
              std::min(best->coherence, prevLineCoh_) >= 0.72 &&
              std::max(best->coherence, prevLineCoh_) >= 0.78 &&
              std::min(best->sharpness, prevLineSharp_) >= 0.64);
+        const bool strikePair = strikeSeed && dcPrev <= 8.0 && best->sharpness >= 0.46 && prevLineCoh_ >= 0.55;
         if (prevLineSeq_ + 1 == ctx_.sequence_ && prevLineHz_ > 0.0 &&
-            dcPrev <= 18.0 && (standardPair || topOctPurePair)) {
+            dcPrev <= 18.0 && (standardPair || topOctPurePair || strikePair)) {
             verified = best->hz;
             for (const auto& p : pf.peaks) {
                 if (p.snr < 3.6 || p.sharpness < 0.40 ||
@@ -308,14 +347,26 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
             // the two-frame check test a narrow, dominant top-octave tone.
             const bool firstUpper = !allowConfirm && !hmm_.isVoiced() &&
                 hop.onsetActive && ctx_.liveSignalHops_ <= 18u &&
-                hop.shortTreblePeaks->bgNoiseRatio < 0.43 && hop.shortTreblePeaks->rawHiFlatness < 0.50;
+                hop.shortTreblePeaks->bgNoiseRatio < 0.43 &&
+                (hop.shortTreblePeaks->rawHiFlatness < 0.50 ||
+                 (ctx_.liveSignalHops_ <= 6u && hop.shortTreblePeaks->rawHiFlatness < 0.62 &&
+                  hop.shortTreblePeaks->bandCleanRms(2300.0, hop.upperHz) >
+                  hop.shortTreblePeaks->bandCleanRms(1150.0, 2300.0)));
             if ((allowConfirm || firstUpper) && hop.shortLadderHz <= 0.0) {
                 const auto& sh = *hop.shortTreblePeaks;
                 const double line = confirmTrebleLine(sh, hop.peaks, hop.upperHz, hop.baseGate,
                                                       passiveActForLine, legatoTargetHz_);
-                if (allowConfirm || (line >= 2000.0 && sh.cleanAmpNearHz(line) >=
-                    0.75 * sh.bandCleanRms(1150.0, hop.upperHz))) {
+                if (allowConfirm) {
                     hop.confirmedLineHz = line;
+                } else if (line >= 2000.0) {
+                    const double amp = sh.cleanAmpNearHz(line);
+                    const double band = sh.bandCleanRms(1150.0, hop.upperHz);
+                    const bool dominant = sh.rawHiFlatness < 0.50 && amp >= 0.75 * band;
+                    if (dominant || (line >= 2300.0 && amp >= 0.30 * band &&
+                        prevLineSnr_ >= 7.0 && prevLineCoh_ >= 0.55 && prevLineSharp_ >= 0.46 &&
+                        coherentStrike(input_, line))) {
+                        hop.confirmedLineHz = line;
+                    }
                 }
             }
 
@@ -349,6 +400,36 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
                         upwardOctaveTargetHz_ = fBase * 2.0;
                         ctx_.onsetActiveHops_ = std::max<unsigned>(ctx_.onsetActiveHops_, 4u);
                     }
+                    // A second attack need not silence the first string. Look
+                    // for differential growth of a narrow upper line against
+                    // both the old fundamental and the longer spectrum. A
+                    // same-note restrike normally raises the odd lines too.
+                    if (hop.onsetActive && hmm_.voicedHops_ >= 7 && fBase > shortMinHz * 0.5 &&
+                        fBase <= 1150.0 && main1f >= hop.baseGate && sh1f <= main1f * 1.7) {
+                        const auto& sh = *hop.shortTreblePeaks;
+                        for (int order : {2, 4}) {
+                            const double expected = fBase * order;
+                            if (expected > hop.upperHz) break;
+                            const auto* p = nearestPeak(sh, expected, expected * 0.021);
+                            if (!p || p->snr < 8.0 || p->sharpness < 0.60 || p->coherence < 0.68 ||
+                                p->amplitude < std::max({hop.baseGate * 2.0, sh1f * (order == 2 ? 2.35 : 0.7),
+                                    sh.strongest * 0.68, hop.peaks.cleanAmpNearHz(p->hz) * 1.90}) ||
+                                sh3f > p->amplitude * 0.12 ||
+                                (order == 2 && p->amplitude < refSh2f * 3.0) ||
+                                (order == 4 && sh2f > p->amplitude * 0.62)) continue;
+                            // An exact harmonic growing by itself is ambiguous.
+                            // Require an independently growing octave pair or
+                            // a center measurably displaced from the old comb.
+                            const double second = 2.0 * p->hz;
+                            const bool pair = second <= hop.upperHz &&
+                                sh.cleanAmpNearHz(second) >= std::max(p->amplitude * 0.015,
+                                    hop.peaks.cleanAmpNearHz(second) * 1.55);
+                            if (!pair && std::abs(cents(p->hz, expected)) < 5.0) continue;
+                            legatoTargetHz_ = p->hz;
+                            legatoSwitchHops_ = 4u;
+                            break;
+                        }
+                    }
                     prevOctSh1f_[0] = prevOctSh1f_[1];
                     prevOctSh1f_[1] = prevOctSh1f_[2];
                     prevOctSh1f_[2] = sh1f;
@@ -358,6 +439,17 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
                 }
             } else if (!hmm_.isVoiced()) {
                 prevOctBaseHz_ = 0.0;
+            }
+            if (legatoSwitchHops_ > 0 && legatoSwitchHops_ <= 4 && legatoTargetHz_ > shortMinHz &&
+                hmm_.isVoiced() && hmm_.voicedHops_ >= 7 &&
+                (std::abs(cents(legatoTargetHz_, 2.0 * hmm_.activeHz_)) <= 45.0 ||
+                 std::abs(cents(legatoTargetHz_, 4.0 * hmm_.activeHz_)) <= 45.0)) {
+                const auto& sh = *hop.shortTreblePeaks;
+                const auto* pk = nearestPeak(sh, legatoTargetHz_, legatoTargetHz_ * 0.012);
+                if (pk && pk->snr >= 6.0 && pk->coherence >= 0.55 && pk->sharpness >= 0.54 &&
+                    pk->amplitude >= std::max(hop.baseGate * 0.80, sh.cleanAmpNearHz(hmm_.activeHz_) * 0.50)) {
+                    hop.liveOctaveUpHz = pk->hz;
+                }
             }
             if (upwardOctaveHops_ > 0 && upwardOctaveTargetHz_ > 0.0) {
                 const double oldRoot = upwardOctaveTargetHz_ * 0.5;
@@ -409,6 +501,36 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
             }
             evaluateSwipeCandidates(NsdfResult{}, *hop.shortTreblePeaks, std::max(hop.lowerHz, shortMinHz), hop.upperHz,
                                     hop.baseGate, hop.onsetActive, shortObs, hop.confirmedLineHz, hop.liveOctaveUpHz, legatoTargetHz_);
+            // A partly filled main window may still have no candidate.
+            // A new track requires the spectral pair and a clear phase
+            // match. Support a fading track at a score below both entry
+            // thresholds, only while a matching peak is still present.
+            const bool active = hmm_.isVoiced();
+            const double probe = active ? hmm_.activeHz_ : hop.confirmedLineHz;
+            if (hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic &&
+                probe >= 2300.0 && (!active || hmm_.voicedHops_ < 5) &&
+                ctx_.liveSignalHops_ <= 12u && hop.shortLadderHz <= 0.0) {
+                const auto idx = static_cast<std::size_t>(resolveHmmStateIndex(probe, -1));
+                const auto& sh = *hop.shortTreblePeaks;
+                const auto* p = nearestPeak(sh, probe, sh.bin * 1.25);
+                double target = 0.0;
+                int str = -1;
+                const bool needSupport = active
+                    ? (shortObs[idx].score < 1.35 && hop.stateObs[idx].score < 1.35)
+                    : (!shortObs[idx].valid && hop.onsetActive && hop.peaks.musicalRms < 0.25 * shHiBand &&
+                       std::none_of(hop.stateObs.begin(), hop.stateObs.end(),
+                           [](const SwipeCandidate& c) { return c.valid && c.score > 1.0; }));
+                if (needSupport && p && p->hz <= hop.upperHz && p->snr >= (active ? 2.60 : 12.0) &&
+                    p->coherence >= (active ? 0.52 : 0.65) && (active || p->sharpness >= 0.60) &&
+                    p->amplitude >= hop.baseGate * (active ? 0.60 : 1.50) &&
+                    p->amplitude >= shHiBand * (active ? 0.32 : 0.45) && sh.rawHiFlatness < 0.62 &&
+                    resolveHmmStateIndex(p->hz, -1) == static_cast<int>(idx) &&
+                    resolveMonoTarget(p->hz, target, str) && coherentStrike(input_, p->hz)) {
+                    const double clarity = std::clamp(p->coherence, 0.55, 0.82);
+                    shortObs[idx] = SwipeCandidate{true, static_cast<int>(idx), str, p->hz, target,
+                        active ? 1.35 : 2.30, clarity, p->snr / (p->snr + 14.0)};
+                }
+            }
             for (int s = 1; s <= nVShort; ++s) {
                 const auto idx = static_cast<std::size_t>(s);
                 bool is3rdHarmOfMid = false;

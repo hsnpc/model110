@@ -149,6 +149,7 @@ private:
     void mergeSubBass(HopEvidence& hop);
     void updatePersistence(HopEvidence& hop);
     void suppressOvertones(HopEvidence& hop);
+    void reconcileResonance(HopEvidence& hop, const NsdfResult& nsdf);
     void verifyTreble(HopEvidence& hop);
     Frame selectAndPublish(HopEvidence& hop, Frame& result, double hmmEnvRms);
 

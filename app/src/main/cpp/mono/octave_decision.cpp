@@ -423,6 +423,62 @@ void MonoEngine::suppressOvertones(HopEvidence& hop) {
             }
         }
     }
+
+    // When the fundamental is weak, the HMM can prefer a cleaner 2f or 3f
+    // even though that period fails to explain the other coherent peaks.
+    // Compare already-scored roots. Never synthesize a missing candidate.
+    if (!hop.chromaticMode || hop.liveOctaveUpHz > 0.0 || legatoSwitchHops_ > 0) return;
+    const auto& bank = *hop.activeMonoPeaks;
+    for (auto& upper : hop.stateObs) {
+        if (!upper.valid || upper.hz >= weakStartLineHz || upper.hz < 68.0 || upper.score < 1.45) continue;
+        const bool retry = hmm_.isVoiced() && upper.stateIdx == hmm_.activeState_;
+        if (retry && hmm_.voicedHops_ > 12u) continue;
+        const SwipeCandidate* best = nullptr;
+        for (const auto& lower : hop.stateObs) {
+            if (!lower.valid || lower.hz < 34.0 || lower.score < 2.85 ||
+                lower.clarity < 0.78 || lower.hz > upper.hz * 0.52) continue;
+            if (hmm_.isVoiced() && !retry && lower.stateIdx != hmm_.activeState_) continue;
+            const int order = static_cast<int>(std::round(upper.hz / lower.hz));
+            if (order < 2 || order > 4 || std::abs(cents(upper.hz, lower.hz * order)) > 30.0) continue;
+            const auto* main = nearestPeak(bank, upper.hz, std::max(bank.bin, upper.hz * 0.012));
+            if (!main || main->amplitude < bank.strongest * 0.80) continue;
+            int independent = 0, hits = 0;
+            double strongest = 0.0, shared = 0.0;
+            for (int k = 1; k <= 12; ++k) {
+                const double hz = lower.hz * k;
+                if (hz > hop.upperHz) break;
+                const auto* p = nearestPeak(bank, hz, std::max(0.85 * bank.bin, hz * 0.012));
+                if (!p || p->snr < 3.5 || p->coherence < 0.45 ||
+                    p->amplitude < bank.strongest * 0.04) continue;
+                ++hits;
+                if (k % order == 0) {
+                    if (k > order) shared += p->amplitude * p->amplitude;
+                    continue;
+                }
+                // In the main register exclude attack thumps below the
+                // dominant peak. At sub-bass spacings the resolved low
+                // orders themselves can carry the only usable evidence.
+                if (k <= order && lower.hz >= 68.0) continue;
+                ++independent;
+                strongest = std::max(strongest, p->amplitude);
+            }
+            if (independent < 2 || hits < 4 || strongest < main->amplitude * 0.16) continue;
+            // A well-supported upper series can coexist with faint lines
+            // at half its spacing, for example during a wind overblow.
+            if (shared > main->amplitude * main->amplitude * 0.42) continue;
+            if (!best || best->score < lower.score) best = &lower;
+        }
+        if (!best) continue;
+        if (retry) {
+            if (hmm_.voicedHops_ < 2 || best->clarity < 0.80) continue;
+            // Request one pass through the existing verified downward
+            // handoff. Keep every ordinary HMM release and hold rule.
+            legatoSwitchHops_ = 1;
+            legatoTargetHz_ = best->hz;
+        } else {
+            upper.score = std::min(upper.score, best->score - 1.40);
+        }
+    }
 }
 
 }  // namespace model110::detail
