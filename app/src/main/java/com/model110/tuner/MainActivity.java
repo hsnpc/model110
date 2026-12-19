@@ -32,6 +32,9 @@ import android.widget.FrameLayout;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import java.io.FileDescriptor;
+import java.io.PrintWriter;
+
 public class MainActivity extends Activity {
 
     static {
@@ -62,6 +65,35 @@ public class MainActivity extends Activity {
     private static native void nativeSetOutputVolume(float volume01, boolean muted);
     private static native void nativeSetGuideTone(boolean active, double freqHz);
     private static native void nativeTriggerUiSound(int kind);
+    private static native String nativeTraceCommand(int command);
+    private static native void nativeTraceWeb(int session, long sequence, int stage, double jsMs,
+            boolean visible, double hz, double targetHz, double cents, double display, double readout);
+
+    // Only the local dumpsys command can start or export an in-memory trace.
+    @Override
+    public void dump(String prefix, FileDescriptor fd, PrintWriter writer, String[] args) {
+        if (BuildConfig.DEBUG && args != null) {
+            for (String arg : args) {
+                switch (arg) {
+                    case "model110-start": writer.print(nativeTraceCommand(1)); return;
+                    case "model110-dump": writer.print(nativeTraceCommand(2)); return;
+                    case "model110-clear": writer.print(nativeTraceCommand(0)); return;
+                }
+            }
+        }
+        super.dump(prefix, fd, writer, args);
+    }
+
+    public static final class TraceBridge {
+        @JavascriptInterface
+        public void observe(int session, double sequence, int stage, double jsMs, boolean visible,
+                            double hz, double targetHz, double cents, double display, double readout) {
+            if (BuildConfig.DEBUG) {
+                nativeTraceWeb(session, (long) sequence, stage, jsMs, visible, hz, targetHz, cents,
+                        display, readout);
+            }
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -122,6 +154,7 @@ public class MainActivity extends Activity {
         });
         webView.setWebChromeClient(new WebChromeClient());
         webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
+        if (BuildConfig.DEBUG) webView.addJavascriptInterface(new TraceBridge(), "Model110Trace");
 
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         if (audioManager != null) {
@@ -299,6 +332,10 @@ public class MainActivity extends Activity {
         nativeSetGuideTone(false, 440.0);
         nativeStop();
         if (webView != null) {
+            if (BuildConfig.DEBUG) {
+                webView.removeJavascriptInterface("Model110Trace");
+                nativeTraceCommand(0);
+            }
             webView.removeJavascriptInterface("AndroidBridge");
             webView.destroy();
             webView = null;

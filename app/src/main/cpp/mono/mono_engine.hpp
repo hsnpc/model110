@@ -176,6 +176,8 @@ private:
     void recoverPartialSeries(Frame& frame, const HopEvidence& hop, const NsdfResult& nsdf, double establishedHz);
     void reconcileResonance(HopEvidence& hop, const NsdfResult& nsdf);
     void verifyTreble(HopEvidence& hop);
+    void checkSeriesTransitions(HopEvidence& hop, double hmmEnvRms, bool attackBlank);
+    double corroboratedRoot(const HopEvidence& hop, double high) const;
     Frame selectAndPublish(HopEvidence& hop, Frame& result, double hmmEnvRms);
 
     CausalPitchHmm hmm_{};

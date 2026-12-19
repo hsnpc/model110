@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#ifdef MODEL110_DEVICE_TRACE
+#include "device_trace.hpp"
+#endif
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
@@ -196,6 +199,9 @@ void serializeFrameJson(const Frame& f, StackJsonWriter& w) noexcept {
                 modeToJson(f.mode),
                 modeToJson(f.activeMode));
     w.appendNum(f.rmsDbfs);
+#ifdef MODEL110_DEVICE_TRACE
+    if (const int token = device_trace::poll(f)) w.appendFmt(",\"traceSession\":%d", token);
+#endif
     w.appendRaw(",\"peakDbfs\":");
     w.appendNum(f.peakDbfs);
     w.appendRaw(",\"clarity\":");
@@ -683,6 +689,9 @@ private:
         {
             std::lock_guard<std::mutex> cfgLock(configMutex_);
             const int actualRate = stream_->getSampleRate();
+#ifdef MODEL110_DEVICE_TRACE
+            device_trace::route(stream_->getDeviceId(), actualRate);
+#endif
             if (actualRate >= 8000 && actualRate <= 192000 && actualRate != currentConfig_.sampleRate) {
                 currentConfig_.sampleRate = actualRate;
             }
@@ -738,6 +747,9 @@ private:
 
     void workerLoop() {
         while (running_.load(std::memory_order_acquire)) {
+#ifdef MODEL110_DEVICE_TRACE
+            device_trace::batchGain(activeLinearGain_.load(std::memory_order_relaxed));
+#endif
             const std::size_t consumed = realtime_.processAvailable(4096);
             if (consumed == 0) {
                 if (!wakeFlag_.exchange(false, std::memory_order_acq_rel)) {
@@ -777,6 +789,23 @@ AndroidOboeTunerHost& hostInstance() {
 }  // namespace
 
 extern "C" {
+
+#ifdef MODEL110_DEVICE_TRACE
+JNIEXPORT jstring JNICALL
+Java_com_model110_tuner_MainActivity_nativeTraceCommand(JNIEnv* env, jclass, jint command) {
+    using model110::device_trace::Command;
+    const auto action = command == 1 ? Command::start : command == 2 ? Command::dump : Command::clear;
+    return env->NewStringUTF(model110::device_trace::control(action).c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_com_model110_tuner_MainActivity_nativeTraceWeb(JNIEnv*, jclass, jint session, jlong sequence,
+        jint stage, jdouble jsMs, jboolean visible, jdouble hz, jdouble targetHz, jdouble cents,
+        jdouble displayCents, jdouble readoutCents) {
+    model110::device_trace::web(session, sequence, stage, jsMs, visible == JNI_TRUE, hz,
+                                targetHz, cents, displayCents, readoutCents);
+}
+#endif
 
 JNIEXPORT jboolean JNICALL
 Java_com_model110_tuner_MainActivity_nativeStart(JNIEnv*, jclass, jint preferredDeviceId, jint selectedChannel) {

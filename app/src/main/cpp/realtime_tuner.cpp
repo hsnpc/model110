@@ -1,5 +1,8 @@
 #include "dsp/common.hpp"
 #include <atomic>
+#ifdef MODEL110_DEVICE_TRACE
+#include "device_trace.hpp"
+#endif
 
 namespace model110 {
 
@@ -161,10 +164,16 @@ private:
             lastReadFrameSeq_.load(std::memory_order_relaxed) != publishedFrame_.sequence &&
             unreadTrackedHoldHops_ < 4u) {
             ++unreadTrackedHoldHops_;
+#ifdef MODEL110_DEVICE_TRACE
+            device_trace::frame(frame, false, queuedSamples(), droppedSamples());
+#endif
             return;
         }
         unreadTrackedHoldHops_ = incomingTracked ? 0u : 4u;
         const std::uint64_t s = frameSeq_.load(std::memory_order_relaxed);
+#ifdef MODEL110_DEVICE_TRACE
+        device_trace::frame(frame, true, queuedSamples(), droppedSamples());
+#endif
         frameSeq_.store(s + 1, std::memory_order_release);  // Odd = writing
         publishedFrame_ = frame;
         frameSeq_.store(s + 2, std::memory_order_release);  // Even = committed (>= 2)

@@ -175,6 +175,9 @@
       msgConfirmResetCustoms: 'Reset custom presets back to the 2 default starters?',
       btnConfirmResetExec: 'Reset Now',
       btnSaveCustom: 'Save',
+      changelog011_1: 'MONO uses the spacing of a ringing string’s overtones to distinguish new high notes',
+      changelog011_2: 'Reduced jumps to the fourth or fifth harmonic during tuning',
+      changelog011_3: 'Standard mode checks for faint high notes masked by piano action noise',
       changelog010_1: 'MONO keeps the original note more reliably when its third harmonic grows louder',
       changelog010_2: 'Improved note recovery during tuning when the fundamental briefly weakens',
       changelog010_3: 'Checks for a separate high note before favoring the lower pitch',
@@ -584,6 +587,9 @@
       msgConfirmResetCustoms: '커스텀 목록을 초기 상태(기본 2종)로 되돌릴까요?',
       btnConfirmResetExec: '초기화 실행',
       btnSaveCustom: '저장',
+      changelog011_1: 'MONO에서 현의 배음 간격을 분석해 여운과 새로 연주한 고음을 구분',
+      changelog011_2: '조율 중 4배음이나 5배음으로 잘못 전환되는 현상 완화',
+      changelog011_3: '표준 모드에서 피아노 건반의 기계음에 가려진 약한 고음을 추가로 확인',
       changelog010_1: 'MONO에서 3배음이 강해져도 연주하던 음을 더 안정적으로 추적',
       changelog010_2: '조율 중 기본음이 잠시 약해진 뒤 다시 음을 잡는 동작 개선',
       changelog010_3: '낮은 음을 선택하기 전에 실제로 새 고음이 울렸는지 확인',
@@ -2154,12 +2160,27 @@
     state.nativePendingSeq = -1;
   }
 
+  // Only a debug JNI poll during a local capture carries a traceSession.
+  let pendingTrace = null;
+  function observeTrace(f, stage) {
+    try {
+      const active = state.nativeSignalActive && !f.muted;
+      window.Model110Trace.observe(f.traceSession, f.sequence, stage, performance.now(), active,
+        active ? state.detectedFreq : 0, state.targetFreq, state.centDiff,
+        state.displayCent, state.proReadoutCent);
+    } catch (e) {} // A diagnostic failure must not interrupt tuning.
+  }
+
   function applyNativeFrame(f) {
     if (!f || typeof f !== 'object') return;
     canvasDirty = true;
     if (typeof f.peakDbfs === 'number') state.nativePeakDbfs = f.peakDbfs;
     state.nativeClipped = Boolean(f.clipped);
-    if (f.muted) return;
+    if (f.traceSession) pendingTrace = f;
+    if (f.muted) {
+      if (f.traceSession) observeTrace(f, 3);
+      return;
+    }
 
     const info = getActivePresetInfo();
     const a4 = getEffectiveA4();
@@ -2202,6 +2223,7 @@
         }
         const reqHits = (candTarget > 1150 && typeof f.clarity === 'number' && f.clarity >= 0.70) ? 1 : 3;
         if (state.nativePendingHits < reqHits) {
+          if (f.traceSession) observeTrace(f, 2);
           return;
         }
       }
@@ -2300,6 +2322,7 @@
         state.chromaticOctave = getWrittenOctave(near, getActiveTranspositionSemi(info));
         if (state.appMode === 'pro' && prevMidi !== near) renderHeadstockOrProStrings();
       }
+      if (f.traceSession) observeTrace(f, 0);
     } else {
       state.nativePendingHits = 0;
       state.nativePendingTargetHz = 0;
@@ -2309,6 +2332,7 @@
         state.nativeClarity = 0;
         state.nativeHarmonics = [null, null, null, null];
       }
+      if (f.traceSession) observeTrace(f, 1);
     }
   }
   window.__tuner110ApplyNativeFrame = applyNativeFrame;
@@ -5170,6 +5194,10 @@
     }
     syncTunedStringGreenDOM(info, state.selectedStrIdx, activeModeLocked);
     canvasDirty = false;
+    if (pendingTrace) {
+      observeTrace(pendingTrace, 4);
+      pendingTrace = null;
+    }
 
     requestAnimationFrame(renderFrame);
   }

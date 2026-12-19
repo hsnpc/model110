@@ -19,6 +19,7 @@ set(TUNER_CORE_SOURCES
     mono/stiffness.cpp
     mono/strobe.cpp
     mono/tracker.cpp
+    mono/transitions.cpp
     mono/treble.cpp
     mono/treble_guard.cpp
     mono/treble_sidecar.cpp

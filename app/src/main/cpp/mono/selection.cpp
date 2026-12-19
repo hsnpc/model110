@@ -155,6 +155,8 @@ Frame MonoEngine::selectAndPublish(HopEvidence& hop, Frame& result, double hmmEn
         }
     }
 
+    checkSeriesTransitions(hop, hmmEnvRms, effAttackBlank);
+
     // Execute verified all-register causal legato handoff once target candidate passes post-Hop2 gates:
     int verifiedLegatoState = 0;
     if (hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic &&

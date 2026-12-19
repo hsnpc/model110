@@ -531,6 +531,75 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
                         active ? 1.35 : 2.30, clarity, p->snr / (p->snr + 14.0)};
                 }
             }
+            // Limit this fallback to B7 and higher on the configured A4 grid.
+            // Lower isolated lines can be upper partials of a guitar or piano.
+            const double topMinHz = ctx_.config_.referenceHz * std::exp2((lastChromaticMidi - 1 - 69) / 12.0);
+            // A split top-register line can be much weaker than the action
+            // noise below it. Check the isolated upper band in both windows.
+            // The phase test spans two non-overlapping blocks, independently
+            // of the overlapping FFTs. Keep normal impulse and HMM checks.
+            // Strong retains its normal entry path. A marginal early lock
+            // there can suppress the following louder part of the attack.
+            // Leave dominant lines to the normal acquisition path. Require
+            // an impact at least five times louder and reject a plausible
+            // lower root before offering a new observation. Early support
+            // stays below both entry thresholds and cannot change state.
+            if (hop.chromaticMode && !hop.strongMode && hop.shortLadderHz <= 0.0 &&
+                ctx_.config_.inputProfile == InputProfile::mic &&
+                ((!active && hop.onsetActive) ||
+                 (active && hmm_.activeHz_ >= topMinHz && hmm_.voicedHops_ <= 3)) &&
+                std::none_of(hop.stateObs.begin(), hop.stateObs.end(),
+                    [](const SwipeCandidate& c) { return c.valid && c.score > 1.0; }) &&
+                std::none_of(shortObs.begin(), shortObs.end(),
+                    [](const SwipeCandidate& c) { return c.valid; })) {
+                const auto& sh = *hop.shortTreblePeaks;
+                const double topBand = sh.bandCleanRms(2550.0, hop.upperHz);
+                for (const auto& p : sh.peaks) {
+                    if (p.hz < topMinHz || p.hz > hop.upperHz || p.snr < (active ? 2.6 : 4.0) ||
+                        p.amplitude > sh.musicalStrongest * 0.20 || p.amplitude > shHiBand * 0.68 ||
+                        p.amplitude < hop.baseGate * 2.0 || p.amplitude < shHiBand * 0.20 ||
+                        sh.rawHiFlatness >= 0.56 || sh.bgNoiseRatio >= 0.28 ||
+                        p.amplitude < topBand * 0.58) continue;
+                    const auto* main = nearestPeak(hop.peaks, p.hz, p.hz * 0.0075);
+                    if (!main || main->snr < 2.2 || main->amplitude < p.amplitude * 0.28) continue;
+                    const int idx = resolveHmmStateIndex(p.hz, -1);
+                    int str = -1;
+                    double target = 0.0;
+                    if (idx < 1 || idx > nVShort || !resolveMonoTarget(p.hz, target, str)) continue;
+                    if (active) {
+                        if (idx != hmm_.activeState_ || std::abs(cents(p.hz, hmm_.activeHz_)) > 16.0) continue;
+                    } else {
+                        if (p.coherence < 0.46 || !coherentStrike(input_, p.hz) ||
+                            (hmm_.releaseAnchorHops_ && hmm_.releaseAnchorHz_ < 2300.0 &&
+                             CausalPitchHmm::isUpperIntegerOvertone(p.hz, hmm_.releaseAnchorHz_))) continue;
+                        bool overtone = false;
+                        // A second upper peak far outside the unison spread
+                        // suggests a partial series rather than a split top note.
+                        for (const auto& other : sh.peaks) {
+                            if (other.hz >= 2550.0 && other.snr >= 3.0 &&
+                                other.amplitude >= p.amplitude * 0.40 &&
+                                std::abs(cents(other.hz, p.hz)) > 48.0) {
+                                overtone = true;
+                                break;
+                            }
+                        }
+                        for (int d = 2; !overtone && d <= 6; ++d) {
+                            const double base = p.hz / d;
+                            const auto* low = nearestPeak(hop.peaks, base, base * 0.014);
+                            if (low && low->snr >= 3.5 && low->coherence >= 0.60 &&
+                                low->sharpness >= 0.48 && low->amplitude > p.amplitude * 0.22) {
+                                overtone = true;
+                                break;
+                            }
+                        }
+                        if (overtone) continue;
+                        hop.confirmedLineHz = p.hz;
+                    }
+                    shortObs[static_cast<std::size_t>(idx)] = SwipeCandidate{
+                        true, idx, str, p.hz, target, active ? 1.35 : 2.30, 0.76, p.snr / (p.snr + 14.0)};
+                    break;
+                }
+            }
             for (int s = 1; s <= nVShort; ++s) {
                 const auto idx = static_cast<std::size_t>(s);
                 bool is3rdHarmOfMid = false;

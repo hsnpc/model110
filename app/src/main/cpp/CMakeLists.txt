@@ -36,6 +36,10 @@ add_library(tuner110 SHARED
     android_jni_bridge.cpp
 )
 
+# Debug-only observer of the transport and Android/WebView handoff.
+target_compile_definitions(tuner110_core PUBLIC "$<$<CONFIG:Debug>:MODEL110_DEVICE_TRACE>")
+target_sources(tuner110 PRIVATE "$<$<CONFIG:Debug>:device_trace.cpp>")
+
 target_compile_options(tuner110 PRIVATE
     -O3
     -Wall

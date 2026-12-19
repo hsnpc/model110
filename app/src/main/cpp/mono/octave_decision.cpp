@@ -218,6 +218,9 @@ void MonoEngine::recoverPartialSeries(Frame& frame, const HopEvidence& hop,
         publish(mid, first->hz, first->coherence);
         return;
     }
+    const double lower = corroboratedRoot(hop, missing ? 0.0 : frame.mono.hz);
+    if (lower > 0.0 && publish(hop.peaks, lower, 0.78)) return;
+
     if (!hop.shortTreblePeaks || (!missing && (frame.mono.hz < 750.0 || frame.mono.hz > 1500.0))) return;
     const auto& fast = *hop.shortTreblePeaks;
     const auto inspect = [&](const PeakFrame& pf) {
