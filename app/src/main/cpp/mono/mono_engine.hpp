@@ -173,6 +173,7 @@ private:
     void mergeSubBass(HopEvidence& hop);
     void updatePersistence(HopEvidence& hop);
     void suppressOvertones(HopEvidence& hop);
+    void recoverPartialSeries(Frame& frame, const HopEvidence& hop, const NsdfResult& nsdf, double establishedHz);
     void reconcileResonance(HopEvidence& hop, const NsdfResult& nsdf);
     void verifyTreble(HopEvidence& hop);
     Frame selectAndPublish(HopEvidence& hop, Frame& result, double hmmEnvRms);
@@ -234,6 +235,11 @@ private:
     NsdfDetector nsdf_{longSize};
     NsdfDetector subNsdf_{2048};
     LockInStrobeBank lockIn_{};
+
+    // Only advanced on independently supported third-partial recoveries.
+    LockInStrobeBank recoveredBank_{};
+    std::uint64_t recoveredSequence_ = 0;
+    double recoveredHz_ = 0.0, recoveredTarget_ = 0.0;
 };
 
 }  // namespace model110::detail

@@ -112,6 +112,176 @@ bool MonoEngine::hasIndependentLowerNote(const PeakFrame& pf, double f0, const P
     return false;
 }
 
+// A short, bright pluck can put most of its energy into 3f while the
+// lower candidates fall through the acquisition gates. Check the actual
+// decision, so a successful lower track (including its beat handling)
+// passes through untouched. Do not feed a repair into noise adaptation,
+// the HMM or the next note's octave and legato history.
+void MonoEngine::recoverPartialSeries(Frame& frame, const HopEvidence& hop,
+                                      const NsdfResult& nsdf, double establishedHz) {
+    if (!hop.chromaticMode || hop.liveOctaveUpHz > 0.0 ||
+        hop.inAttackBlank || ctx_.config_.inputProfile != InputProfile::mic) return;
+    const bool missing = frame.mono.detection != Detection::tracked;
+    const auto publish = [&](const PeakFrame& pf, double hz, double quality) {
+        const bool continuing = recoveredSequence_ > 0 && ctx_.sequence_ == recoveredSequence_ + 1 &&
+                                std::abs(cents(recoveredHz_, hz)) < 55.0;
+        int str = -1;
+        double target = 0.0;
+        if (!resolveMonoTarget(hz, target, str)) return false;
+        recoveredBank_.stepHop(hz, target, input_.ring_, input_.end_, input_.hop_,
+                               input_.rate_, ctx_.config_.inputProfile, hop.baseGate, &pf,
+                               0.0, !continuing);
+        double measured = 0.0, confidence = 0.0;
+        int carriers = 0;
+        if (hz > 200.0 && recoveredBank_.estimateFundamentalHz(0.0, measured, confidence, carriers) &&
+            carriers >= 2 && confidence >= 0.55 && std::abs(cents(measured, hz)) < 10.0) {
+            hz = measured;
+        }
+        double previousOnGrid = 0.0;
+        if (continuing && resolveMonoTarget(recoveredTarget_, previousOnGrid, str) &&
+            std::abs(cents(hz, previousOnGrid)) <= chromaticMarginCents)
+            target = previousOnGrid;
+        else if (!resolveMonoTarget(hz, target, str)) return false;
+        recoveredBank_.setDisplayTarget(target);
+        recoveredSequence_ = ctx_.sequence_;
+        recoveredHz_ = hz;
+        recoveredTarget_ = target;
+        // A previously silent output needs consecutive observations. A
+        // lone collision must not light the display or prolong a stale hold.
+        if (missing && !continuing) return true;
+        frame.mono = tracked(hz, target);
+        frame.matchedString = str;
+        frame.clarity = std::clamp(quality, 0.0, 0.90);
+        frame.harmonics = extractHarmonics(hz, target, pf, hop.upperHz);
+        for (std::size_t i = 0; i < frame.harmonics.size(); ++i) {
+            auto& h = frame.harmonics[i];
+            if (h.detection != Detection::tracked) continue;
+            h.phaseRad = recoveredBank_.trackPhaseRad(i);
+            h.confidence = recoveredBank_.trackConfidence(i);
+            const double carrier = recoveredBank_.trackHz(i);
+            if (carrier > 0.0 && h.confidence >= 0.48 && recoveredBank_.trackAtCrest(i) &&
+                std::abs(cents(carrier, h.hz)) < 16.0) h.hz = carrier;
+            else h.hz = hz * static_cast<double>(i + 1);
+            h.cents = cents(h.hz, h.targetHz);
+        }
+        return true;
+    };
+
+    // A sub-bass decision can also be a false divisor of a mature note.
+    // Require the same fundamental in both windows and a full upper ladder.
+    // Real bass energy in either of the first two lines vetoes the repair.
+    if (!missing && frame.mono.hz >= 26.0 && frame.mono.hz < 53.0 && hop.subBassPeaks) {
+        const double low = frame.mono.hz;
+        const bool resuming = recoveredSequence_ > 0 && ctx_.sequence_ == recoveredSequence_ + 1;
+        const double prior = resuming ? recoveredHz_ : establishedHz;
+        if (prior <= 0.0 || std::abs(cents(prior, low * 3.0)) > 38.0) return;
+        const auto& slow = *hop.subBassPeaks;
+        const auto& mid = hop.peaks;
+        const auto* first = nearestPeak(mid, prior, prior * 0.02);
+        const auto* corroboration = nearestPeak(slow, prior, prior * 0.02);
+        if (!first || !corroboration || first->snr < 4.0 || corroboration->snr < 5.0 ||
+            std::abs(cents(first->hz, corroboration->hz)) > 24.0 ||
+            corroboration->amplitude < slow.strongest * 0.60) return;
+        const double a = std::max(first->amplitude, corroboration->amplitude);
+        const auto level = [&](double hz) { return std::max(bassLine(mid, hz), bassLine(slow, hz)); };
+        if (level(low) >= 0.05 * a || level(low * 2.0) >= 0.08 * a || level(low * 5.0) >= 0.18 * a)
+            return;
+        // A third-dominant real bass can retain a weak but coherent
+        // nonshared series even with both lower harmonics absent.
+        // Test weaker lines at entry, when the risk of masking a
+        // genuine bass transition is highest. During recovery weak
+        // resonances must not interrupt an established upper series.
+        const double threshold = resuming ? 0.115 : 0.065;
+        int independent = 0;
+        for (int k : {4, 5, 7, 8, 10, 11}) {
+            const double expected = low * k;
+            const auto support = [&](const PeakFrame& pf) {
+                const auto* p = nearestPeak(pf, expected, expected * 0.006);
+                return p && p->snr >= 3.0 && p->sharpness >= 0.40 ? p->amplitude : 0.0;
+            };
+            const double evidence = std::max(support(mid), support(slow));
+            if (level(expected) >= 0.20 * a) return;
+            if (evidence >= threshold * a) ++independent;
+            if (independent >= 2) return;
+        }
+        // Match each window to its own 1f. Higher string partials can be
+        // stretched, and a weaker peak may be closer to an exact multiple.
+        const auto supported = [&](const PeakFrame& bank, double root, int order) {
+            const double expected = root * order;
+            const auto* p = nearestStiffPeak(bank, expected, order);
+            return p && p->snr >= 2.8 && p->sharpness >= 0.38 &&
+                   p->amplitude > a * (order == 2 ? 0.09 : 0.14);
+        };
+        for (int k : {2, 3, 4}) {
+            if (!supported(mid, first->hz, k) && !supported(slow, corroboration->hz, k)) return;
+        }
+        publish(mid, first->hz, first->coherence);
+        return;
+    }
+    if (!hop.shortTreblePeaks || (!missing && (frame.mono.hz < 750.0 || frame.mono.hz > 1500.0))) return;
+    const auto& fast = *hop.shortTreblePeaks;
+    const auto inspect = [&](const PeakFrame& pf) {
+        if (pf.strongest < 3.0 * hop.baseGate || pf.bgNoiseRatio > 0.29) return false;
+        const auto strongest = std::max_element(pf.peaks.begin(), pf.peaks.end(),
+            [](const Peak& a, const Peak& b) { return a.amplitude < b.amplitude; });
+        if (strongest == pf.peaks.end()) return false;
+        const auto* third = &*strongest;
+        // During decay the true fundamental may overtake the third. Only
+        // re-enter on that spacing if the previous note agrees as well.
+        if (missing && hmm_.releaseAnchorHops_ > 0 && hmm_.releaseAnchorHz_ > 0.0 &&
+            std::abs(cents(third->hz, hmm_.releaseAnchorHz_)) <= 32.0) {
+            third = nearestPeak(pf, third->hz * 3.0, third->hz * 0.023);
+            if (!third || third->amplitude < strongest->amplitude * 0.30) return false;
+        }
+        if (third->hz < 3.0 * 260.0 || third->hz > 3.0 * 480.0 ||
+            third->snr < (third == &*strongest ? 5.0 : 2.3) || third->coherence < 0.40) return false;
+        if (!missing && std::abs(cents(frame.mono.hz, third->hz)) > 42.0) return false;
+        const double f = third->hz / 3.0;
+        const double a = third->amplitude;
+        const bool prior = hmm_.releaseAnchorHops_ > 0 && hmm_.releaseAnchorHz_ > 0.0 &&
+                           std::abs(cents(hmm_.releaseAnchorHz_, f)) < 85.0;
+        const bool continuing = recoveredSequence_ > 0 && ctx_.sequence_ == recoveredSequence_ + 1 &&
+                                std::abs(cents(recoveredHz_, f)) < 55.0;
+        const bool periodic = nsdf.valid && nsdf.clarity >= 0.58 && std::abs(cents(nsdf.hz, f)) < 26.0;
+        const auto line = [&](int order, double level, double snr) -> const Peak* {
+            const auto* p = nearestPeak(pf, f * order, std::max(0.55 * pf.bin, 0.009 * f * order));
+            return p && p->amplitude > std::max(level * a, hop.baseGate * 0.45) &&
+                   p->snr >= snr && p->coherence >= 0.45 ? p : nullptr;
+        };
+        // A beat can cancel one lower partial while the other two
+        // stay sharp. Keep requiring all three lines and strong SNR
+        // on the others before relaxing a relative amplitude test.
+        const bool linked = !missing && (prior || continuing);
+        const auto* first = line(1, linked ? 0.045 : 0.083, continuing ? 1.8 : 2.65);
+        const auto* second = line(2, linked ? 0.018 : 0.055, (prior || continuing) ? 1.45 : 2.65);
+        const auto* fourth = line(4, 0.022, 2.55);
+        if (!first || !second) return false;
+        const bool beat = linked && first->snr >= 5.0 && second->snr >= 5.0 &&
+                          std::abs(cents(first->hz, second->hz * 0.5)) < 14.0;
+        if ((first->amplitude < 0.083 * a || second->amplitude < 0.055 * a) &&
+            (!beat || !fourth || fourth->snr < 5.0)) return false;
+        // Without a fourth line require a previously supported fundamental
+        // and substantial independent energy in both lower lines.
+        if (!fourth && !(beat && continuing && first->snr > 12.0 && second->snr > 12.0) &&
+            (!(prior || continuing) || first->amplitude < a * 0.20 ||
+                        second->amplitude < a * 0.12)) return false;
+        if (!prior && !continuing && !periodic && (first->snr < 5.0 || second->snr < 4.0)) return false;
+        if (missing && !prior && !continuing && !(periodic && fourth && first->snr > 5.0)) return false;
+        // Protect independent upper attacks, including a fresh upper
+        // harmonic that is not yet visible in the longer window.
+        const bool lowerLadder = missing && (prior || continuing) && fourth &&
+            second->amplitude > 0.18 * a && fourth->amplitude > 0.12 * a;
+        for (int k : {2, 3}) {
+            const auto* upper = nearestPeak(fast, third->hz * k, third->hz * k * 0.016);
+            if (upper && upper->snr >= 3.0 &&
+                upper->amplitude > fast.strongest * (lowerLadder ? 0.16 : (k == 2 ? 0.060 : 0.040))) return false;
+        }
+        double hz = (first->hz + second->hz * 0.5 + f) / 3.0;
+        return publish(pf, hz, (first->coherence + second->coherence + third->coherence) / 3.0);
+    };
+    if (!inspect(fast)) inspect(hop.peaks);
+}
+
 void MonoEngine::suppressOvertones(HopEvidence& hop) {
     if (hop.chromaticMode && (!hmm_.isVoiced() || hmm_.activeHz_ >= 740.0)) {
         double fastPureHiHz = 0.0;

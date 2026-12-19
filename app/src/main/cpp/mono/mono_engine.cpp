@@ -3,6 +3,9 @@
 namespace model110::detail {
 
 void MonoEngine::clearMonoTrackState() noexcept {
+    recoveredBank_.reset();
+    recoveredSequence_ = 0;
+    recoveredHz_ = recoveredTarget_ = 0.0;
     prevLineHz_ = 0.0;
     prevLineSnr_ = 0.0;
     lastSlowPreLockCents_ = 0.0;
@@ -411,7 +414,10 @@ Frame MonoEngine::finishMonoFrame(Frame& result,
         verifyTreble(hop);
         reconcileResonance(hop, nsdf);
     }
-    return selectAndPublish(hop, result, hmmEnvRms);
+    const double establishedHz = hmm_.isVoiced() && hmm_.voicedHops_ >= 24 ? hmm_.activeHz_ : 0.0;
+    Frame published = selectAndPublish(hop, result, hmmEnvRms);
+    recoverPartialSeries(published, hop, nsdf, establishedHz);
+    return published;
 }
 
 }  // namespace model110::detail
