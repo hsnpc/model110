@@ -175,6 +175,9 @@
       msgConfirmResetCustoms: 'Reset custom presets back to the 2 default starters?',
       btnConfirmResetExec: 'Reset Now',
       btnSaveCustom: 'Save',
+      changelog013_1: 'MONO follows new notes more reliably over ringing strings and tines',
+      changelog013_2: 'Reduced false bass readings and jumps to higher partials during decay',
+      changelog013_3: 'Faster tuning response when several partials move together',
       changelog012_1: 'MONO picks up quick note changes more reliably while the previous note rings',
       changelog012_2: 'Reduced jumps to high overtones on instruments such as the kalimba',
       changelog012_3: 'Improved octave recognition when the lower note is still audible',
@@ -590,6 +593,9 @@
       msgConfirmResetCustoms: '커스텀 목록을 초기 상태(기본 2종)로 되돌릴까요?',
       btnConfirmResetExec: '초기화 실행',
       btnSaveCustom: '저장',
+      changelog013_1: 'MONO에서 현이나 칼림바 음판의 잔향이 남아 있을 때 새 음 인식 개선',
+      changelog013_2: '실제보다 낮은 음을 표시하거나 감쇠 중 높은 부분음으로 튀는 현상 완화',
+      changelog013_3: '여러 배음의 높이가 함께 변할 때 조율 반응 속도 개선',
       changelog012_1: 'MONO에서 이전 음의 여운이 남아 있을 때도 빠른 음 전환을 더 정확하게 감지',
       changelog012_2: '칼림바 등에서 높은 부분음으로 잘못 전환되는 현상 완화',
       changelog012_3: '낮은 음이 계속 울리는 동안 새로 연주한 한 옥타브 위 음의 인식 개선',
@@ -2168,12 +2174,15 @@
 
   // Only a debug JNI poll during a local capture carries a traceSession.
   let pendingTrace = null;
+  // Only sampled for the first draw after an opt-in Debug poll.
+  let traceBandSource = 0, traceBandSpeed = 0;
   function observeTrace(f, stage) {
     try {
       const active = state.nativeSignalActive && !f.muted;
       window.Model110Trace.observe(f.traceSession, f.sequence, stage, performance.now(), active,
         active ? state.detectedFreq : 0, state.targetFreq, state.centDiff,
-        state.displayCent, state.proReadoutCent);
+        state.displayCent, state.proReadoutCent, active ? (state.lastTrackedNativeSeq || 0) : 0,
+        stage === 4 ? traceBandSource : 0, stage === 4 ? traceBandSpeed : 0);
     } catch (e) {} // A diagnostic failure must not interrupt tuning.
   }
 
@@ -2182,7 +2191,11 @@
     canvasDirty = true;
     if (typeof f.peakDbfs === 'number') state.nativePeakDbfs = f.peakDbfs;
     state.nativeClipped = Boolean(f.clipped);
-    if (f.traceSession) pendingTrace = f;
+    if (f.traceSession) {
+      pendingTrace = f;
+      traceBandSource = 0;
+      traceBandSpeed = 0;
+    }
     if (f.muted) {
       if (f.traceSession) observeTrace(f, 3);
       return;
@@ -5095,6 +5108,11 @@
           state.nativeBandAlpha[k] = 1.0;
         }
         const safeBarsPerSec = MAX_BARS_PER_SEC * Math.tanh(rawBarsPerSec / MAX_BARS_PER_SEC);
+        if (k === 0 && pendingTrace && useNativePartials && !isNativeIdle) {
+          // 1 = tracked 1f, 2 = main pitch fallback, 0 = no band update.
+          traceBandSource = (state.nativeHarmonics[0] && state.nativeHarmonics[0].status === 'tracked') ? 1 : 2;
+          traceBandSpeed = safeBarsPerSec;
+        }
         const angVelRadPerSec = safeBarsPerSec * ((Math.PI * 2) / segCount);
         state.phases[k] = (state.phases[k] + angVelRadPerSec * dt) % (Math.PI * 2);
         const pxVelPerSec = safeBarsPerSec * PRO_LAMBDA_PX[k];

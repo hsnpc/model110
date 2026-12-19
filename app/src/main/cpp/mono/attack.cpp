@@ -2,6 +2,33 @@
 
 namespace model110::detail {
 
+namespace {
+
+// A sparse but genuine bass may lack 1f entirely. Require at least
+// two fading harmonics and two resolved lines outside that series.
+// Independent low support or a persistent upper family vetoes the split.
+template <class Amplitude>
+bool isolatedUpperLine(const PeakFrame& pf, const Peak& lead, double level,
+                       double low, double bin, const Amplitude& amplitude) noexcept {
+    int unrelated = 0, fading = 0;
+    double lastLine = 0.0;
+    for (const auto& l : pf.peaks) {
+        if (l.amplitude < level * 0.045 || l.snr < 3.0 ||
+            l.sharpness < 0.42 || std::abs(l.hz - lead.hz) < 2.0 * bin) continue;
+        if (l.hz < low * 3.25 || l.hz > lead.hz * 1.05) return false;
+        const double now = amplitude(l.hz);
+        if (now > lead.amplitude * 0.28) return false;
+        if (now > 0.30 * l.amplitude || l.hz - lastLine < 2.0 * pf.bin) continue;
+        lastLine = l.hz;
+        const double order = l.hz / low;
+        if (std::abs(order - std::round(order)) >= 0.16) ++unrelated;
+        else if (l.amplitude >= level * 0.20) ++fading;
+    }
+    return unrelated >= 2 && fading >= 2;
+}
+
+}  // namespace
+
 void MonoEngine::checkSparseAttack(HopEvidence& hop) noexcept {
     auto& a = attack_;
     if (!hop.chromaticMode || ctx_.config_.inputProfile != InputProfile::mic ||
@@ -29,6 +56,29 @@ void MonoEngine::checkSparseAttack(HopEvidence& hop) noexcept {
     const double active = gap ? hmm_.releaseAnchorHz_ : hmm_.activeHz_;
     const bool flash = active > 1450.0 && hmm_.prevNoteHops_ >= 55u;
     const double old = flash ? hmm_.prevNoteHz_ : active;
+
+    // A second strike can refresh both a sparse root and its inharmonic
+    // mode after the original handoff has expired. Require the same pair
+    // and a resolved rise in each line before offering the root again.
+    if (a.root > 0.0 && a.upper > 0.0 && !a.remaining && hmm_.isVoiced() &&
+        std::abs(cents(a.root, hmm_.activeHz_)) < 40.0 &&
+        hop.liveOctaveUpHz <= 0.0 && hop.shortLadderHz <= 0.0 && a.count == a.recent.size()) {
+        const auto* root = nearestPeak(fast, a.root, a.root * 0.016);
+        const auto* mode = nearestPeak(fast, a.upper, a.upper * 0.010);
+        if (root && mode && root->snr >= 4.0 && root->coherence >= 0.65 &&
+            root->amplitude >= std::max(fast.strongest * 0.50, hop.baseGate * 3.0) &&
+            mode->snr >= 4.0 && mode->amplitude >= root->amplitude * 0.05 &&
+            mode->amplitude <= root->amplitude * 0.50 &&
+            std::max(amplitude(2 * a.root), amplitude(3 * a.root)) < root->amplitude * 0.12) {
+            for (std::size_t age = 1; age <= a.recent.size(); ++age) {
+                if (previous(a.root, age) < root->amplitude * 0.30 &&
+                    previous(a.upper, age) < mode->amplitude * 0.35) {
+                    a.remaining = 6;
+                    break;
+                }
+            }
+        }
+    }
 
     // Two separately struck, neighboring pitches can look like a pair of
     // consecutive high orders of an absent bass. Use only
@@ -153,6 +203,137 @@ void MonoEngine::checkSparseAttack(HopEvidence& hop) noexcept {
         }
     }
 
+    // A decaying cluster can leave the tracker unvoiced or latched to
+    // a common divisor. Check for a new line relative to the observed
+    // tails, even if the previous winner no longer explains any of them.
+    const bool sparse = !fresh && hop.liveOctaveUpHz <= 0.0 && hop.shortLadderHz <= 0.0;
+    if (sparse && a.count == a.recent.size() && fast.bgNoiseRatio < 0.14 && fast.rawHiFlatness < 0.80) {
+        for (const auto& p : fast.peaks) {
+            const double f = p.hz, v = p.amplitude;
+            if (f < 195.0 || f > 1145.0 || v < fast.strongest * 0.68 || v < 5.0 * hop.baseGate ||
+                p.snr < 12.0 || p.coherence < 0.85 || p.sharpness < 0.45 ||
+                previous(f, 1) < v * 0.30 || std::max(previous(f, 3), previous(f, 4)) > v * 0.16 ||
+                std::max(amplitude(2*f), amplitude(3*f)) > v * 0.08 ||
+                (old > 0.0 && std::abs(cents(old, f)) < 75.0)) continue;
+
+            // A step down can make a new second partial the leading line.
+            // Check the half-frequency in both windows. The root and
+            // the previous note may be unresolved in the short window.
+            const auto* half = nearestPeak(hop.peaks, 0.5 * f, 0.010 * f);
+            if (amplitude(0.5 * f) > 0.32 * v ||
+                (half && half->amplitude > 0.04 * v && old > 0.0 &&
+                 std::abs(cents(0.5 * f, old)) < 250.0)) continue;
+
+            // The same line must be emerging in the slower window.
+            // A settled line in both banks can be a beating partial.
+            const auto* emerging = nearestPeak(hop.peaks, f, std::max(hop.peaks.bin * 2.1, f * 0.011));
+            if (!emerging || emerging->amplitude < v * 0.035 || emerging->amplitude > v * 0.72) continue;
+
+            // Require two resolved neighbors. At least one must also
+            // have been ringing in both short windows before this rise.
+            bool anchor = false, conflict = false;
+            int others = 0;
+            double lastLine = 0.0;
+            for (const auto& l : hop.peaks.peaks) {
+                if (l.amplitude < 0.14 * v || l.snr < 3.0 || l.sharpness < 0.45 ||
+                    std::abs(l.hz - f) < 1.8 * fast.bin) continue;
+                if (l.hz < 190.0 || CausalPitchHmm::isIntegerHarmonicOrSub(l.hz, f)) {
+                    conflict = true;
+                    break;
+                }
+                if (l.hz > 1145.0 || l.coherence < 0.70 || l.hz - lastLine < 1.35 * fast.bin) continue;
+                lastLine = l.hz;
+                ++others;
+                const double tail = std::min(previous(l.hz, 3), previous(l.hz, 4));
+                if (anchor || tail < 0.35 * v || l.amplitude < v * 0.40) continue;
+                const double now = amplitude(l.hz);
+                if (now >= v * 0.25 && now <= tail * 1.18 &&
+                    std::max(amplitude(2*l.hz), amplitude(3*l.hz)) < tail * 0.10)
+                    anchor = true;
+            }
+            if (!conflict && anchor && others >= 2) {
+                // A partial of a fading note can split and rise in the
+                // short window. Protect a still-resolved harmonic family
+                // with low orders outside the proposed new line.
+                if (old > 0.0) {
+                    int count = 0;
+                    bool lowOrder = false;
+                    for (int k = 1; k <= 8; ++k) {
+                        const double hz = k * old;
+                        if (std::abs(hz - f) < 1.8 * fast.bin) continue;
+                        const auto* line = nearestPeak(hop.peaks, hz, std::min(0.3 * old, 0.016 * hz));
+                        if (!line || line->amplitude < 0.30 * v || line->snr < 4.0 ||
+                            line->coherence < 0.70) continue;
+                        lowOrder |= k <= 3;
+                        ++count;
+                    }
+                    if (lowOrder && count >= 3) continue;
+                }
+                fresh = &p;
+                break;
+            }
+        }
+    }
+    const bool restart = sparse && fresh && gap;
+
+    // An attack may precede the start of the short history. Only
+    // reconsider an early bass if its apparent series is disintegrating
+    // and there is independent evidence of other ringing pitches.
+    bool isolated = false;
+    if (sparse && !fresh && a.count >= 2 && fast.bgNoiseRatio < 0.12 &&
+        old < 180.0 && hmm_.voicedHops_ < 12) {
+        const Peak* lead = nullptr;
+        for (const auto& q : fast.peaks) {
+            if (q.hz <= 1145.0 && q.amplitude >= 0.88 * fast.strongest && q.snr >= 8.0 &&
+                q.sharpness >= 0.75 && q.coherence >= 0.80 &&
+                (!lead || q.amplitude > lead->amplitude)) lead = &q;
+        }
+        if (lead && previous(lead->hz, 1) >= lead->amplitude * 0.60 &&
+            previous(lead->hz, 2) >= lead->amplitude * 0.60) {
+            const double f = lead->hz;
+            const auto& pf = hop.peaks;
+            const auto* ref = nearestPeak(pf, f, std::max(pf.bin, f * 0.012));
+            if (ref && ref->amplitude >= lead->amplitude * 0.77 && ref->snr >= 15.0 &&
+                ref->sharpness >= 0.70 && ref->coherence >= 0.75) {
+                for (auto& c : hop.stateObs) {
+                    if (!c.valid || c.hz < 30.0 || c.hz >= 180.0 || f < 4.5 * c.hz ||
+                        (old > 0.0 && std::abs(cents(c.hz, old)) > 45.0) ||
+                        !CausalPitchHmm::isUpperIntegerOvertone(f, c.hz)) continue;
+                    if (isolatedUpperLine(pf, *lead, ref->amplitude, c.hz, fast.bin, amplitude)) {
+                        c = {};
+                        isolated = true;
+                        fresh = lead;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Recheck a measured sparse note one hop at a time while lower
+    // neighbors still compete. Stop on a new attack or loss of the peak.
+    if (sparse && !fresh && !a.remaining && a.root > 0.0 && a.upper <= 0.0 &&
+        hmm_.isVoiced() && hmm_.voicedHops_ < 20 && std::abs(cents(hmm_.activeHz_, a.root)) < 40.0) {
+        const auto* leader = nearestPeak(fast, a.root, 0.017 * a.root);
+        if (leader && leader->amplitude >= fast.strongest * 0.74 && leader->snr >= 7.0 &&
+            leader->coherence > 0.80 && leader->sharpness >= 0.64 &&
+            previous(a.root, 1) >= leader->amplitude * 0.57 &&
+            previous(a.root, 2) >= leader->amplitude * 0.57) {
+            int others = 0;
+            double lastLine = 0.0;
+            for (const auto& l : hop.peaks.peaks) {
+                if (l.hz <= 0.42 * a.root || l.hz >= 0.93 * a.root ||
+                    l.amplitude < 0.14 * leader->amplitude || l.snr < 3.0 ||
+                    l.sharpness < 0.45 || l.coherence < 0.7 || l.hz - lastLine < 1.35 * fast.bin) continue;
+                lastLine = l.hz;
+                if (!CausalPitchHmm::isUpperIntegerOvertone(a.root, l.hz) && ++others >= 2) {
+                    a.remaining = 1;
+                    break;
+                }
+            }
+        }
+    }
+
     // Retain the strongest resolved lines in descending level order.
     for (std::size_t i = a.recent.size() - 1; i > 0; --i) a.recent[i] = a.recent[i - 1];
     auto& lines = a.recent.front();
@@ -174,7 +355,7 @@ void MonoEngine::checkSparseAttack(HopEvidence& hop) noexcept {
         a.upper = upper;
         a.remaining = 6;
     }
-    // One new observation per hop, for at most six hops per rise. Keep
+    // Offer one new observation per hop for six hops per rise. Keep
     // the measured frequency and select its own spectrum for phase tracking.
     if (!a.remaining) return;
     const auto* pk = nearestPeak(fast, a.root, a.root * 0.020);
@@ -196,6 +377,19 @@ void MonoEngine::checkSparseAttack(HopEvidence& hop) noexcept {
         c = {true, idx, str, pk->hz, target, 3.5, 0.88, 0.82};
         hop.fromShortTreble[idx] = true;
         hop.fromSubBass[idx] = false;
+    }
+    // A verified independent rise can interrupt the post-release
+    // guard. The harmonic handoff applies only to the competing bass.
+    if (restart) {
+        hop.onsetActive = true;
+        c.score = std::max(c.score, 4.0);
+    }
+    if (isolated) {
+        const double refHz = hmm_.isVoiced() ? hmm_.activeHz_ : hmm_.releaseAnchorHz_;
+        if (refHz > 0.0 && refHz < 180.0 && CausalPitchHmm::isUpperIntegerOvertone(pk->hz, refHz)) {
+            hop.liveOctaveUpHz = pk->hz;
+            if (hmm_.isVoiced()) hop.stateObs[hmm_.activeState_] = {};
+        }
     }
     if (idx != hmm_.activeState_ && hmm_.isVoiced() && std::abs(cents(hmm_.activeHz_, a.root)) > 75.0) {
         legatoTargetHz_ = pk->hz;

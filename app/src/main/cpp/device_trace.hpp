@@ -13,6 +13,7 @@ void batchGain(float gain) noexcept;
 void frame(const Frame& f, bool published, std::size_t queued, std::uint64_t dropped) noexcept;
 int poll(const Frame& f) noexcept;
 void web(int session, std::uint64_t sequence, int stage, double jsMs, bool visible,
-         double hz, double targetHz, double cents, double displayCents, double readoutCents) noexcept;
+         double hz, double targetHz, double cents, double displayCents, double readoutCents,
+         std::uint64_t acceptedSequence = 0, int bandSource = 0, double bandSpeed = 0.0) noexcept;
 
 }  // namespace model110::device_trace

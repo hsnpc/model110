@@ -102,7 +102,7 @@ bool MonoEngine::confirmPartialMotion(const SwipeCandidate& cand, const PeakFram
                                      double baseGate, double target, bool onsetActive) noexcept {
     // This path can only accelerate an already selected continuing note.
     // It neither nominates pitch candidates nor bridges a missing observation.
-    if (noteTrackHops_ < 14 || onsetActive || semitoneOverlapHops_ != 0 ||
+    if (noteTrackHops_ < 14 || semitoneOverlapHops_ != 0 ||
         cand.hz < 68.0 || cand.hz > 880.0 || cand.clarity < 0.82 ||
         cand.snrProm < 0.60 || peaks.spectralRms < baseGate * 2.0 ||
         peaks.bin > cand.hz * 0.12 || target <= 0.0) {
@@ -131,6 +131,12 @@ bool MonoEngine::confirmPartialMotion(const SwipeCandidate& cand, const PeakFram
     }
     motionHead_ = (motionHead_ + 1) % motionSpan;
     motionCount_ = std::min<unsigned>(motionCount_ + 1, motionSpan);
+    if (onsetActive) {
+        // The separate crest check may use these measurements. The normal
+        // directional follower must still re-arm after any onset.
+        motionFollowHops_ = 0;
+        return false;
+    }
     if (motionCount_ < motionSpan) return false;
     const auto& first = motionHistory_[motionHead_];
     const auto& middle = motionHistory_[(motionHead_ + 2) % motionSpan];
@@ -194,7 +200,7 @@ void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand
     // the input to the next detection hop. Only this published measurement may
     // use newer, independently corroborated pitch motion. No new voiced frame
     // can be created here, even when an earlier motion was verified.
-    if (!sameNoteTrack || onsetActive || semitoneOverlapHops_ != 0 ||
+    if (!sameNoteTrack || semitoneOverlapHops_ != 0 ||
         (motionOutputSequence_ && ctx_.sequence_ != motionOutputSequence_ + 1)) {
         resetPartialMotion();
         return;
@@ -207,10 +213,26 @@ void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand
         return;
     }
     const double dt = static_cast<double>(input_.hop_) / input_.rate_;
+    const double delta = cents(cand.hz, base);
     const bool eligible = noteTrackHops_ >= 18 && cand.hz >= 68.0 && cand.hz <= 880.0 &&
                           cand.clarity >= 0.82 && cand.snrProm >= 0.52 &&
                           peaks.spectralRms >= baseGate * 2.0 &&
-                          std::abs(cents(cand.hz, base)) < 155.0;
+                          std::abs(delta) < 155.0;
+    // A close two-source beat can briefly agree across several carriers.
+    // Only rescue an established automatic MIC track with a large lag in
+    // both absolute and musical units. Smaller turns keep their damping.
+    const bool automaticMic = ctx_.config_.inputProfile == InputProfile::mic &&
+                              ctx_.config_.stringCount == 0 && ctx_.config_.lockedTargetHz <= 0.0;
+    const bool checkLag = automaticMic && eligible && std::abs(cand.hz - base) >= 2.0 &&
+                          std::abs(delta) >= 12.0 && std::abs(delta) < 100.0 &&
+                          cand.clarity >= 0.86 && cand.snrProm >= 0.78 &&
+                          peaks.spectralRms >= baseGate * 6.0 && !lockIn_.hasPartialSurge();
+    // An envelope rise can span many hops of a peg turn. Keep the measured
+    // peaks for corroboration while the attack clamp holds the estimate.
+    if (onsetActive && (!automaticMic || (!checkLag && motionOutputHz_ <= 0.0))) {
+        resetPartialMotion();
+        return;
+    }
     const bool spectralMotion = confirmPartialMotion(cand, peaks, baseGate,
                                                      filtTargetHz_, onsetActive);
     double phaseMin = 1e9, phaseMax = -1e9, phaseSum = 0.0;
@@ -239,7 +261,6 @@ void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand
     const bool phaseAgreement = phaseCount >= 2 && phaseMax - phaseMin <= 4.5;
     const bool multiplePartials = spectralCount >= 3;
     const double raw = cents(cand.hz, filtTargetHz_);
-    const double delta = cents(cand.hz, base);
     const double direction = delta >= 0.0 ? 1.0 : -1.0;
     bool directional = false;
     if (eligible && phaseAgreement && multiplePartials && pitchHistCount_ >= pitchHist_.size()) {
@@ -264,12 +285,47 @@ void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand
         const double outputTravel = std::abs(cents(base, first.baseHz));
         stalled = travel >= 4.0 && outputTravel <= std::max(1.1, travel * 0.24);
     }
+    // Compare recent FFT observations against the independent phase slopes.
+    // Require three consecutive observations ahead of the filtered pitch
+    // in the same direction. Only phase slopes at independent envelope
+    // crests can vote, so a common null cannot authorize catch-up.
+    bool lagConfirmed = false;
+    std::array<bool, LockInStrobeBank::kTrackHarmonics> supported{};
+    if (checkLag && motionCount_ >= 3 && multiplePartials) {
+        unsigned votes = 0;
+        int divisor = 0;
+        for (std::size_t i = 0; i < supported.size(); ++i) {
+            if (lockIn_.trackConfidence(i) < 0.62 || lockIn_.trackCnr(i) < 4.0 ||
+                !lockIn_.trackOnSlewCrest(i) || lockIn_.trackHz(i) <= 0.0) continue;
+            const double k = static_cast<double>(i + 1);
+            const double correction = fletcher_.stretchAtOrder(i);
+            const double pll = cents(lockIn_.trackHz(i), cand.hz * k) - correction;
+            if (std::abs(pll) > 8.0 || direction * (pll + delta) < 7.0) continue;
+            double low = 1e99, high = 0.0;
+            for (unsigned j = 1; j <= 3; ++j) {
+                const auto& h = motionHistory_[(motionHead_ + motionSpan - j) % motionSpan];
+                if (h.partialHz[i] <= 0.0 || std::abs(cents(h.hz, cand.hz)) > 12.0 ||
+                    direction * cents(h.hz, h.baseHz) < 8.0 ||
+                    direction * (h.hz - h.baseHz) < 1.5) break;
+                const double residual = cents(h.partialHz[i], h.hz * k) - correction;
+                if (std::abs(residual) > 8.0 || (j == 1 && std::abs(residual - pll) > 5.0)) break;
+                low = std::min(low, h.amplitude[i]);
+                high = std::max(high, h.amplitude[i]);
+                if (j == 3 && low > 0.45 * high && low > peaks.strongest * 0.07) {
+                    supported[i] = true;
+                    ++votes;
+                    divisor = std::gcd(divisor, static_cast<int>(i + 1));
+                }
+            }
+        }
+        lagConfirmed = divisor == 1 && (votes >= 3 || (supported[0] && supported[1]));
+    }
     // Only persistent physical partial motion may start a correction.
     // A momentary PLL agreement can occur during unequal-source beating.
-    const bool confirmed = eligible &&
+    const bool confirmed = lagConfirmed || (!onsetActive && eligible &&
         (!starting || (stalled && std::abs(delta) >= 9.0)) &&
-        (spectralMotion || (!starting && directional && std::abs(delta) >= 2.8));
-    const bool continuing = !starting && eligible && multiplePartials && phaseAgreement &&
+        (spectralMotion || (!starting && directional && std::abs(delta) >= 2.8)));
+    const bool continuing = !starting && !onsetActive && eligible && multiplePartials && phaseAgreement &&
                             std::abs(cents(cand.hz, motionOutputHz_)) <= 16.0;
     if (!starting && eligible && !confirmed &&
         std::abs(delta) <= 3.0) {
@@ -284,7 +340,22 @@ void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand
         motionOutputHz_ *= std::exp2(std::clamp(error * 0.65, -28.0, 28.0) / 1200.0);
         motionOutputAge_ = 14;
     } else if (!starting) {
-        if (cand.clarity < 0.65 || cand.hz < 68.0 || cand.hz > 880.0 ||
+        // A brief fall in broadband clarity during a re-pluck does not
+        // invalidate a pitch already measured on two distinct carriers.
+        bool sameCarrier = false;
+        if (onsetActive && cand.clarity < 0.65 &&
+            std::abs(cents(cand.hz, motionOutputHz_)) < 8.0) {
+            unsigned matched = 0;
+            for (std::size_t i = 0; i < 4; ++i) {
+                if (lockIn_.trackConfidence(i) >= 0.58 && lockIn_.trackHz(i) > 0.0 &&
+                    std::abs(cents(lockIn_.trackHz(i), cand.hz * (i + 1.0)) -
+                             fletcher_.stretchAtOrder(i)) < 7.0) ++matched;
+            }
+            sameCarrier = matched >= 2;
+        }
+        if ((cand.clarity < 0.65 && !sameCarrier) ||
+            (onsetActive && std::abs(cents(cand.hz, motionOutputHz_)) >= 36.0) ||
+            cand.hz < 68.0 || cand.hz > 880.0 ||
             std::abs(cents(cand.hz, motionOutputHz_)) > 85.0 ||
             std::abs(cents(cand.hz, base)) > 155.0) {
             motionOutputHz_ = 0.0;
@@ -352,8 +423,9 @@ void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand
             }
             partialStable = hi > 0.0 && lo >= hi * 0.55;
         }
-        if ((confirmed || continuing) && phaseAgreement && phaseValid[i] &&
-            (lockIn_.trackAtCrest(i) || partialStable)) {
+        const bool measuredPhase = (confirmed || continuing) && phaseAgreement && phaseValid[i] &&
+                                   (lockIn_.trackAtCrest(i) || partialStable);
+        if ((lagConfirmed && supported[i]) || measuredPhase) {
             const double proposed = lockIn_.trackHz(i);
             const double deviation = cents(proposed, harmonicGuide);
             if (std::abs(deviation) <= 10.0)

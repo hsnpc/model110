@@ -112,6 +112,123 @@ bool MonoEngine::hasIndependentLowerNote(const PeakFrame& pf, double f0, const P
     return false;
 }
 
+namespace {
+
+// A dominant partial of a real bass can carry almost all the energy.
+// Recover an upper series only if the waveform period, measured root
+// and several distinct partials agree, with no coherent lower family.
+const Peak* dividedSeries(const HopEvidence& hop, const NsdfResult& nsdf, double low,
+                          bool continuing) noexcept {
+    if (!hop.subBassPeaks || !nsdf.valid || nsdf.clarity < (continuing ? 0.84 : 0.86) ||
+        std::abs(cents(nsdf.hz, low * 3.0)) > 28.0) return nullptr;
+    const auto& mid = hop.peaks;
+    const auto& slow = *hop.subBassPeaks;
+    const auto* root = nearestPeak(mid, nsdf.hz, nsdf.hz * 0.009);
+    if (!root || root->snr < 7.0 || root->coherence < 0.55 ||
+        root->amplitude < std::max(0.65 * mid.strongest, 4.0 * hop.baseGate)) return nullptr;
+    const auto* prior = nearestPeak(slow, root->hz, root->hz * 0.010);
+    const auto* recent = hop.shortTreblePeaks
+        ? nearestPeak(*hop.shortTreblePeaks, root->hz, root->hz * 0.012) : nullptr;
+    const bool early = recent && recent->snr >= 7.0 && recent->coherence > 0.68 &&
+                       recent->amplitude >= 0.48 * hop.shortTreblePeaks->strongest;
+    const auto* slowSecond = prior ? nearestPeak(slow, 2.0 * prior->hz, prior->hz * 0.016) : nullptr;
+    const bool pair = slowSecond && slowSecond->snr >= 5.0 && slowSecond->amplitude >= 0.25 * slow.strongest;
+    if (!early && (!prior || prior->amplitude < slow.strongest * 0.24 ||
+        (prior->snr < 4.0 && !(pair && root->snr > 12.0 && nsdf.clarity >= 0.90))))
+        return nullptr;
+
+    const double f = root->hz / 3.0;
+    const auto supported = [&](const PeakFrame& bank, double hz, double threshold) {
+        const auto* p = nearestPeak(bank, hz, std::max(0.42 * bank.bin, hz * 0.010));
+        return p && p->snr >= 3.0 && p->sharpness >= 0.32 &&
+               p->amplitude > threshold * bank.strongest;
+    };
+    // Off-grid resonances in one short window do not by themselves
+    // support a bass. Retain quiet nonshared modes in the longer window.
+    for (int k : {1, 2, 4, 5, 7, 8, 10, 11}) {
+        const double floor = (k == 1) ? 0.055 : 0.10;
+        if (supported(slow, f * k, floor) || supported(mid, f * k, floor * 2.0) ||
+            (supported(mid, f * k, floor * 0.65) && supported(slow, f * k, floor * 0.50)))
+            return nullptr;
+    }
+    int count = 0;
+    for (int k = 2; k <= 5; ++k) {
+        const double threshold = continuing ? 0.040 : 0.10;
+        if (supported(mid, root->hz * k, threshold) ||
+            (prior && supported(slow, prior->hz * k, threshold))) ++count;
+        else if (k == 2 && !early) return nullptr;
+    }
+    // On quiet tails the slow bank retains a clean octave pair. Permit
+    // it only on an uninterrupted recovery with a strong waveform period.
+    if (continuing && pair && prior && prior->coherence >= 0.70 && count > 0 &&
+        nsdf.clarity > 0.94 && root->snr > 16.0) return root;
+    return count >= (continuing ? 2 : 3) ? root : nullptr;
+}
+
+// The adaptive floor can erase a decaying root before its upper
+// partials. Use a Goertzel recurrence to measure the raw Hann-windowed
+// response at one frequency. The main lobe and its flanks are checked
+// only after the two upper modes and the contested output agree.
+double ringAmplitude(const FrontEnd& input, double hz) noexcept {
+    constexpr auto n = middleSize;
+    if (input.end_ < n) return 0.0;
+    const double c = 2.0 * std::cos(tau * hz / input.rate_);
+    const double cw = 2.0 * std::cos(tau / n);
+    double v0 = 0.0, v1 = 0.0, w0 = 1.0, w1 = cw * 0.5;
+    for (std::size_t j = 0; j < n; ++j) {
+        const double x = input.ring_[(input.end_ - n + j) & (ringSize - 1)];
+        const double v = (1.0 - w0) * x + c * v0 - v1;
+        v1 = v0;
+        v0 = v;
+        const double w = cw * w0 - w1;
+        w1 = w0;
+        w0 = w;
+    }
+    return 2.0 * std::sqrt(std::max(0.0, v0*v0 + v1*v1 - c*v0*v1)) / n;
+}
+
+double fadingSeries(const FrontEnd& input, const HopEvidence& hop, const NsdfResult& nsdf,
+                    double high, bool continuing) noexcept {
+    if (!hop.shortTreblePeaks) return 0.0;
+    const auto& mid = hop.peaks;
+    const auto& fast = *hop.shortTreblePeaks;
+    const auto* fourth = nearestPeak(mid, high, high * 0.018);
+    if (!fourth || fourth->snr < (continuing ? 2.5 : 4.0) ||
+        fourth->amplitude < std::max(0.20 * mid.strongest, 3.0 * hop.baseGate)) return 0.0;
+    const double line = fourth->hz;
+    const auto* third = nearestPeak(mid, 0.75 * line, 0.006 * line);
+    if (!third || third->snr < (continuing ? 1.2 : 3.0) ||
+        third->coherence < (continuing ? 0.50 : 0.70) ||
+        third->amplitude < fourth->amplitude * 0.22) return 0.0;
+    const double spread = cents(line * 0.75, third->hz);
+    if (spread < (continuing ? -3.0 : 1.0) || spread > 10.0) return 0.0;
+    // A separate rising upper attack or its own partials defeat this repair.
+    const auto* attack = nearestPeak(fast, line, 0.012 * line);
+    if (attack && attack->amplitude > fourth->amplitude * 1.45) return 0.0;
+    for (int k : {2, 3}) {
+        for (const auto* bank : {&mid, &fast}) {
+            const auto* upper = nearestPeak(*bank, k * line, k * line * 0.012);
+            if (upper && upper->snr > 3.0 && upper->amplitude > fourth->amplitude * 0.06)
+                return 0.0;
+        }
+    }
+    // Fit f_k/k = f_1 * exp2(b * (k*k-1) / 1200) to the two modes.
+    // The third is stretched by 8b, the fourth by 15b. A noisy
+    // difference between modes must not extrapolate an arbitrary root.
+    const double stretch = std::clamp(spread, 0.0, 6.0) / (15.0 - 8.0);
+    const double f = third->hz / 3.0 * std::exp2(-8.0 * stretch / 1200.0);
+    const double level = ringAmplitude(input, f);
+    if (level < std::max(hop.baseGate, fourth->amplitude * (continuing ? 0.08 : 0.18))) return 0.0;
+    const bool periodic = nsdf.valid && nsdf.clarity >= 0.72 && std::abs(cents(nsdf.hz, f)) < 18.0;
+    const double spacing = 2.0 * input.rate_ / middleSize;
+    const double side = std::max(ringAmplitude(input, f - spacing),
+                                 ringAmplitude(input, f + spacing));
+    if (level < side * (continuing ? 0.35 : (periodic ? 0.60 : 1.20))) return 0.0;
+    return f;
+}
+
+}  // namespace
+
 // A short, bright pluck can put most of its energy into 3f while the
 // lower candidates fall through the acquisition gates. Check the actual
 // decision, so a successful lower track (including its beat handling)
@@ -120,7 +237,7 @@ bool MonoEngine::hasIndependentLowerNote(const PeakFrame& pf, double f0, const P
 void MonoEngine::recoverPartialSeries(Frame& frame, const HopEvidence& hop,
                                       const NsdfResult& nsdf, double establishedHz) {
     if (!hop.chromaticMode || hop.liveOctaveUpHz > 0.0 ||
-        hop.inAttackBlank || ctx_.config_.inputProfile != InputProfile::mic) return;
+        ctx_.config_.inputProfile != InputProfile::mic) return;
     const bool missing = frame.mono.detection != Detection::tracked;
     const auto publish = [&](const PeakFrame& pf, double hz, double quality) {
         const bool continuing = recoveredSequence_ > 0 && ctx_.sequence_ == recoveredSequence_ + 1 &&
@@ -166,6 +283,27 @@ void MonoEngine::recoverPartialSeries(Frame& frame, const HopEvidence& hop,
         }
         return true;
     };
+
+    if (hop.inAttackBlank) {
+        // The tracker repeats its pre-impact pitch during a blank. When
+        // that pitch had just been repaired, only carry the correction
+        // if a measured root and octave still support it in the slow
+        // bank and the present waveform period agrees. Never fill a gap.
+        if (missing || frame.mono.hz < 53.0 || frame.mono.hz > lowWindowHz ||
+            !hop.subBassPeaks || !recoveredSequence_ || recoveredSequence_ + 1 != ctx_.sequence_ ||
+            std::abs(cents(recoveredHz_, 3.0 * frame.mono.hz)) > 28.0 ||
+            !nsdf.valid || nsdf.clarity < 0.72 || std::abs(cents(nsdf.hz, recoveredHz_)) > 18.0)
+            return;
+        const auto& slow = *hop.subBassPeaks;
+        const auto* root = nearestPeak(slow, recoveredHz_, recoveredHz_ * 0.012);
+        const auto* octave = root ? nearestPeak(slow, root->hz * 2.0, root->hz * 0.018) : nullptr;
+        if (root && root->amplitude >= slow.strongest * 0.6 && root->snr > 5.0 &&
+            octave && octave->snr >= 6.0 && octave->amplitude > slow.strongest * 0.16 &&
+            bassLine(slow, frame.mono.hz) < slow.strongest * 0.065 &&
+            bassLine(slow, 2.0 * frame.mono.hz) < slow.strongest * 0.08)
+            publish(slow, root->hz, root->coherence);
+        return;
+    }
 
     // A sub-bass decision can also be a false divisor of a mature note.
     // Require the same fundamental in both windows and a full upper ladder.
@@ -218,8 +356,23 @@ void MonoEngine::recoverPartialSeries(Frame& frame, const HopEvidence& hop,
         publish(mid, first->hz, first->coherence);
         return;
     }
+
+    if (!missing && frame.mono.hz >= 53.0 && frame.mono.hz <= lowWindowHz && nsdf.hz > 0.0) {
+        const bool continuing = recoveredSequence_ && ctx_.sequence_ == recoveredSequence_ + 1 &&
+                                std::abs(cents(recoveredHz_, nsdf.hz)) < 35.0;
+        if (const auto* upper = dividedSeries(hop, nsdf, frame.mono.hz, continuing)) {
+            if (publish(hop.peaks, upper->hz, upper->coherence)) return;
+        }
+    }
     const double lower = corroboratedRoot(hop, missing ? 0.0 : frame.mono.hz);
     if (lower > 0.0 && publish(hop.peaks, lower, 0.78)) return;
+
+    if (!missing && frame.mono.hz >= 560.0 && frame.mono.hz <= 1650.0) {
+        const bool continuing = recoveredSequence_ && ctx_.sequence_ == recoveredSequence_ + 1 &&
+                                std::abs(cents(recoveredHz_ * 4.0, frame.mono.hz)) < 55.0;
+        const double decay = fadingSeries(input_, hop, nsdf, frame.mono.hz, continuing);
+        if (decay > 0.0 && publish(hop.peaks, decay, 0.78)) return;
+    }
 
     if (!hop.shortTreblePeaks || (!missing && (frame.mono.hz < 750.0 || frame.mono.hz > 1500.0))) return;
     const auto& fast = *hop.shortTreblePeaks;

@@ -67,7 +67,8 @@ public class MainActivity extends Activity {
     private static native void nativeTriggerUiSound(int kind);
     private static native String nativeTraceCommand(int command);
     private static native void nativeTraceWeb(int session, long sequence, int stage, double jsMs,
-            boolean visible, double hz, double targetHz, double cents, double display, double readout);
+            boolean visible, double hz, double targetHz, double cents, double display, double readout,
+            long acceptedSequence, int bandSource, double bandSpeed);
 
     // Only the local dumpsys command can start or export an in-memory trace.
     @Override
@@ -87,10 +88,11 @@ public class MainActivity extends Activity {
     public static final class TraceBridge {
         @JavascriptInterface
         public void observe(int session, double sequence, int stage, double jsMs, boolean visible,
-                            double hz, double targetHz, double cents, double display, double readout) {
+                            double hz, double targetHz, double cents, double display, double readout,
+                            double acceptedSequence, int bandSource, double bandSpeed) {
             if (BuildConfig.DEBUG) {
                 nativeTraceWeb(session, (long) sequence, stage, jsMs, visible, hz, targetHz, cents,
-                        display, readout);
+                        display, readout, (long) acceptedSequence, bandSource, bandSpeed);
             }
         }
     }

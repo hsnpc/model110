@@ -23,6 +23,9 @@ struct Event {
     double hz = 0, target = 0, cents = 0, clarity = 0;
     double partial[4]{}, confidence[4]{};
     double jsMs = 0, display = 0, readout = 0;
+    std::uint64_t acceptedSequence = 0;
+    int bandSource = 0;
+    double bandSpeed = 0;
 };
 
 // The control command owns allocation and formatting. No audio callback uses this lock.
@@ -70,7 +73,7 @@ std::string control(Command command) {
     const std::size_t first = total > capacity ? total - capacity : 0;
     out << "MODEL110 total=" << total << " overwritten=" << first << '\n'
         << "stage,us,seq,input,center,queued,dropped,device,rate,gain,peak_db,rms_db,status,"
-           "hz,target,cents,clarity,h1,c1,h2,c2,h3,c3,h4,c4,js_ms,display_c,readout_c\n"
+           "hz,target,cents,clarity,h1,c1,h2,c2,h3,c3,h4,c4,js_ms,display_c,readout_c,accepted_seq,band1_source,band1_bps\n"
         << std::setprecision(10);
     for (std::size_t i = first; i < total; ++i) {
         const Event& e = snapshot[i % capacity];
@@ -79,7 +82,8 @@ std::string control(Command command) {
             << e.gain << ',' << e.peakDb << ',' << e.rmsDb << ',' << e.status << ',' << e.hz
             << ',' << e.target << ',' << e.cents << ',' << e.clarity;
         for (int h = 0; h < 4; ++h) out << ',' << e.partial[h] << ',' << e.confidence[h];
-        out << ',' << e.jsMs << ',' << e.display << ',' << e.readout << '\n';
+        out << ',' << e.jsMs << ',' << e.display << ',' << e.readout
+            << ',' << e.acceptedSequence << ',' << e.bandSource << ',' << e.bandSpeed << '\n';
     }
     out << "MODEL110 end\n";
     return out.str();
@@ -132,7 +136,8 @@ int poll(const Frame& f) noexcept {
 }
 
 void web(int token, std::uint64_t sequence, int stage, double jsMs, bool visible,
-         double hz, double targetHz, double cents, double displayCents, double readoutCents) noexcept {
+         double hz, double targetHz, double cents, double displayCents, double readoutCents,
+         std::uint64_t acceptedSequence, int bandSource, double bandSpeed) noexcept {
     if (stage < 0 || stage > 4 || !token || token != session.load()) return;
     Event e;
     e.kind = "AMDBR"[stage];  // accepted, missing, debounce, muted, rendered
@@ -144,6 +149,11 @@ void web(int token, std::uint64_t sequence, int stage, double jsMs, bool visible
     e.cents = cents;
     e.display = displayCents;
     e.readout = readoutCents;
+    e.acceptedSequence = acceptedSequence;
+    if (stage == 4) {
+        e.bandSource = bandSource;
+        e.bandSpeed = bandSpeed;
+    }
     append(token, e);
 }
 

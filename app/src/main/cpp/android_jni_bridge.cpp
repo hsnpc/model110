@@ -801,9 +801,11 @@ Java_com_model110_tuner_MainActivity_nativeTraceCommand(JNIEnv* env, jclass, jin
 JNIEXPORT void JNICALL
 Java_com_model110_tuner_MainActivity_nativeTraceWeb(JNIEnv*, jclass, jint session, jlong sequence,
         jint stage, jdouble jsMs, jboolean visible, jdouble hz, jdouble targetHz, jdouble cents,
-        jdouble displayCents, jdouble readoutCents) {
+        jdouble displayCents, jdouble readoutCents, jlong acceptedSequence,
+        jint bandSource, jdouble bandSpeed) {
     model110::device_trace::web(session, sequence, stage, jsMs, visible == JNI_TRUE, hz,
-                                targetHz, cents, displayCents, readoutCents);
+                                targetHz, cents, displayCents, readoutCents,
+                                acceptedSequence, bandSource, bandSpeed);
 }
 #endif
 
