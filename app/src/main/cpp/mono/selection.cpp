@@ -404,6 +404,8 @@ Frame MonoEngine::selectAndPublish(HopEvidence& hop, Frame& result, double hmmEn
     lastClarity_ = result.clarity;
     lastMatchedString_ = resolvedStr;
     lastHarmonics_ = result.harmonics;
+    followContinuingOutput(result, win, *hop.activeMonoPeaks, hop.baseGate,
+                           sameNoteTrack, hop.onsetActive);
     return result;
 }
 

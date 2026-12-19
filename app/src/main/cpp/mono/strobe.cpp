@@ -88,6 +88,285 @@ MonoEngine::SustainPhase MonoEngine::sustainPhase(double target) const noexcept 
     return result;
 }
 
+void MonoEngine::resetPartialMotion() noexcept {
+    motionCount_ = motionHead_ = motionFollowHops_ = 0;
+    motionVerifiedHz_ = 0.0;
+    motionDirection_ = 0;
+    motionOutputHz_ = motionOutputTargetHz_ = 0.0;
+    motionOutputAge_ = 0;
+    motionOutputSequence_ = 0;
+    motionPhaseOffset_ = 0.0;
+}
+
+bool MonoEngine::confirmPartialMotion(const SwipeCandidate& cand, const PeakFrame& peaks,
+                                     double baseGate, double target, bool onsetActive) noexcept {
+    // This path can only accelerate an already selected continuing note.
+    // It neither nominates pitch candidates nor bridges a missing observation.
+    if (noteTrackHops_ < 14 || onsetActive || semitoneOverlapHops_ != 0 ||
+        cand.hz < 68.0 || cand.hz > 880.0 || cand.clarity < 0.82 ||
+        cand.snrProm < 0.60 || peaks.spectralRms < baseGate * 2.0 ||
+        peaks.bin > cand.hz * 0.12 || target <= 0.0) {
+        motionCount_ = motionHead_ = motionFollowHops_ = 0;
+        return false;
+    }
+    const auto prev = (motionHead_ + motionSpan - 1) % motionSpan;
+    if (motionCount_ && (peaks.bin != motionHistory_[prev].bin ||
+                         std::abs(cents(cand.hz, motionHistory_[prev].hz)) > 22.0)) {
+        motionCount_ = motionHead_ = motionFollowHops_ = 0;
+    }
+    auto& now = motionHistory_[motionHead_];
+    now = {};
+    now.hz = cand.hz;
+    now.baseHz = lastMonoHz_;
+    now.bin = peaks.bin;
+    for (std::size_t i = 0; i < now.partialHz.size(); ++i) {
+        const double k = static_cast<double>(i + 1);
+        const double expected = cand.hz * k;
+        if (expected >= input_.rate_ * 0.43) break;
+        const auto* p = nearestStiffPeak(peaks, expected, k);
+        if (!p || p->snr < 4.0 || p->sharpness < 0.48 || p->coherence < 0.53 ||
+            p->amplitude < std::max(baseGate * 0.12, peaks.strongest * 0.03)) continue;
+        now.partialHz[i] = p->hz;
+        now.amplitude[i] = p->amplitude;
+    }
+    motionHead_ = (motionHead_ + 1) % motionSpan;
+    motionCount_ = std::min<unsigned>(motionCount_ + 1, motionSpan);
+    if (motionCount_ < motionSpan) return false;
+    const auto& first = motionHistory_[motionHead_];
+    const auto& middle = motionHistory_[(motionHead_ + 2) % motionSpan];
+    const double displacement = cents(now.hz, first.hz);
+    const int direction = displacement > 0.0 ? 1 : -1;
+    const double span = std::abs(displacement);
+    const double firstLeg = direction * cents(middle.hz, first.hz);
+    const double lastLeg = direction * cents(now.hz, middle.hz);
+    const double lag = cents(now.hz, lastMonoHz_);
+    // Multiple persistent partials must move with the pitch candidate. A low
+    // envelope alone, a strong isolated harmonic, or a single phase reversal
+    // cannot open the loop. Relative motion cancels fixed partial stretching.
+    unsigned agreeing = 0, still = 0;
+    int orderGcd = 0;
+    for (std::size_t i = 0; i < now.partialHz.size(); ++i) {
+        bool complete = true;
+        double minAmp = 1e99, maxAmp = 0.0;
+        for (const auto& frame : motionHistory_) {
+            if (frame.partialHz[i] <= 0.0) { complete = false; break; }
+            minAmp = std::min(minAmp, frame.amplitude[i]);
+            maxAmp = std::max(maxAmp, frame.amplitude[i]);
+        }
+        if (!complete || minAmp < maxAmp * 0.36) continue;
+        const double d1 = direction * cents(middle.partialHz[i], first.partialHz[i]);
+        const double d2 = direction * cents(now.partialHz[i], middle.partialHz[i]);
+        const double d = d1 + d2;
+        if (std::abs(d) < 1.4) ++still;
+        if (d1 < 0.7 || d2 < 0.7 || std::abs(d - span) > std::max(2.6, span * 0.30) ||
+            std::abs(d1 - firstLeg) > std::max(2.0, span * 0.26) ||
+            std::abs(d2 - lastLeg) > std::max(2.0, span * 0.26)) continue;
+        ++agreeing;
+        orderGcd = std::gcd(orderGcd, static_cast<int>(i + 1));
+    }
+    const bool motion = span >= 4.0 && firstLeg >= 1.1 && lastLeg >= 1.1 &&
+                        agreeing >= 3 && orderGcd == 1 && agreeing > still &&
+                        direction * lag >= 3.5;
+    if (motion) {
+        motionFollowHops_ = 10;
+        motionVerifiedHz_ = now.hz;
+        motionDirection_ = direction;
+        return true;
+    }
+    // After the verified movement slows, permit convergence only at the new
+    // frequency with sustained tonal evidence. Never carry an open loop
+    // across a reversal, an onset, a source change, or a common trough.
+    if (motionFollowHops_ > 0) {
+        --motionFollowHops_;
+        const double fromVerified = cents(now.hz, motionVerifiedHz_);
+        if (std::abs(fromVerified) <= 5.5 && motionDirection_ * lag >= 1.2 &&
+            still >= 3 && motionDirection_ * fromVerified >= -1.5) return true;
+        if (motionDirection_ * lag < 0.0 || std::abs(fromVerified) > 10.0 ||
+            motionDirection_ * fromVerified < -2.0) motionFollowHops_ = 0;
+    }
+    return false;
+}
+
+void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand,
+                                       const PeakFrame& peaks, double baseGate,
+                                       bool sameNoteTrack, bool onsetActive) noexcept {
+    // The original note selection, release, Kalman and harmonic history remain
+    // the input to the next detection hop. Only this published measurement may
+    // use newer, independently corroborated pitch motion. No new voiced frame
+    // can be created here, even when an earlier motion was verified.
+    if (!sameNoteTrack || onsetActive || semitoneOverlapHops_ != 0 ||
+        (motionOutputSequence_ && ctx_.sequence_ != motionOutputSequence_ + 1)) {
+        resetPartialMotion();
+        return;
+    }
+    motionOutputSequence_ = ctx_.sequence_;
+    const double base = frame.mono.hz;
+    const double target = frame.mono.targetHz;
+    if (base <= 0.0 || target <= 0.0) {
+        resetPartialMotion();
+        return;
+    }
+    const double dt = static_cast<double>(input_.hop_) / input_.rate_;
+    const bool eligible = noteTrackHops_ >= 18 && cand.hz >= 68.0 && cand.hz <= 880.0 &&
+                          cand.clarity >= 0.82 && cand.snrProm >= 0.52 &&
+                          peaks.spectralRms >= baseGate * 2.0 &&
+                          std::abs(cents(cand.hz, base)) < 155.0;
+    const bool spectralMotion = confirmPartialMotion(cand, peaks, baseGate,
+                                                     filtTargetHz_, onsetActive);
+    double phaseMin = 1e9, phaseMax = -1e9, phaseSum = 0.0;
+    unsigned phaseCount = 0, spectralCount = 0;
+    std::array<bool, LockInStrobeBank::kTrackHarmonics> phaseValid{};
+    if (eligible) {
+        for (std::size_t i = 0; i < 12; ++i) {
+            const double k = static_cast<double>(i + 1);
+            const auto* p = nearestStiffPeak(peaks, cand.hz * k, k);
+            if (p && p->snr >= 3.1 && p->sharpness >= 0.37 && p->coherence >= 0.45 &&
+                p->amplitude >= std::max(baseGate * 0.10, peaks.strongest * 0.025)) ++spectralCount;
+        }
+        for (std::size_t i = 0; i < phaseValid.size(); ++i) {
+            if (lockIn_.trackConfidence(i) < 0.52 || lockIn_.trackCnr(i) < 2.8 ||
+                lockIn_.trackHz(i) <= 0.0) continue;
+            const double q = cents(lockIn_.trackHz(i), cand.hz * static_cast<double>(i + 1)) -
+                             fletcher_.stretchAtOrder(i);
+            if (std::abs(q) > 8.0) continue;
+            phaseMin = std::min(phaseMin, q);
+            phaseMax = std::max(phaseMax, q);
+            phaseSum += q;
+            ++phaseCount;
+            phaseValid[i] = true;
+        }
+    }
+    const bool phaseAgreement = phaseCount >= 2 && phaseMax - phaseMin <= 4.5;
+    const bool multiplePartials = spectralCount >= 3;
+    const double raw = cents(cand.hz, filtTargetHz_);
+    const double delta = cents(cand.hz, base);
+    const double direction = delta >= 0.0 ? 1.0 : -1.0;
+    bool directional = false;
+    if (eligible && phaseAgreement && multiplePartials && pitchHistCount_ >= pitchHist_.size()) {
+        const double oldest = pitchHist_[pitchHistHead_];
+        double prev = oldest, reverse = 0.0;
+        for (std::size_t i = 1; i < pitchHist_.size(); ++i) {
+            const double next = pitchHist_[(pitchHistHead_ + i) % pitchHist_.size()];
+            reverse += std::max(0.0, direction * (prev - next));
+            prev = next;
+        }
+        const double travel = direction * (raw - oldest);
+        directional = travel >= 4.5 && reverse <= travel * 0.12 + 0.35 &&
+                      std::abs(raw - prev) <= 18.0;
+    }
+    const bool starting = motionOutputHz_ <= 0.0;
+    // Only rescue a genuinely stalled output. Ordinary motion that the
+    // existing loop already follows keeps its original damping and phase path.
+    bool stalled = false;
+    if (motionCount_ >= motionSpan && motionHistory_[motionHead_].baseHz > 0.0) {
+        const auto& first = motionHistory_[motionHead_];
+        const double travel = std::abs(cents(cand.hz, first.hz));
+        const double outputTravel = std::abs(cents(base, first.baseHz));
+        stalled = travel >= 4.0 && outputTravel <= std::max(1.1, travel * 0.24);
+    }
+    // Only persistent physical partial motion may start a correction.
+    // A momentary PLL agreement can occur during unequal-source beating.
+    const bool confirmed = eligible &&
+        (!starting || (stalled && std::abs(delta) >= 9.0)) &&
+        (spectralMotion || (!starting && directional && std::abs(delta) >= 2.8));
+    const bool continuing = !starting && eligible && multiplePartials && phaseAgreement &&
+                            std::abs(cents(cand.hz, motionOutputHz_)) <= 16.0;
+    if (!starting && eligible && !confirmed &&
+        std::abs(delta) <= 3.0) {
+        // The original estimate has caught the movement (including reversals).
+        motionOutputHz_ = 0.0;
+        motionOutputAge_ = 0;
+    } else if (confirmed || continuing) {
+        const double offset = phaseAgreement ? std::clamp(phaseSum / phaseCount, -4.0, 4.0) * 0.35 : 0.0;
+        const double measured = cand.hz * std::exp2(offset / 1200.0);
+        if (starting) motionOutputHz_ = base;
+        const double error = cents(measured, motionOutputHz_);
+        motionOutputHz_ *= std::exp2(std::clamp(error * 0.65, -28.0, 28.0) / 1200.0);
+        motionOutputAge_ = 14;
+    } else if (!starting) {
+        if (cand.clarity < 0.65 || cand.hz < 68.0 || cand.hz > 880.0 ||
+            std::abs(cents(cand.hz, motionOutputHz_)) > 85.0 ||
+            std::abs(cents(cand.hz, base)) > 155.0) {
+            motionOutputHz_ = 0.0;
+            motionOutputAge_ = 0;
+        } else if (motionOutputAge_ > 0) {
+            --motionOutputAge_;
+            // A short evidence gap can be an envelope minimum. Hold the last
+            // supported value rather than trusting a solitary phase reversal.
+        } else {
+            motionOutputHz_ *= std::exp2(std::clamp(cents(base, motionOutputHz_) * 0.40, -12.0, 12.0) / 1200.0);
+        }
+    }
+    if (motionOutputHz_ > 0.0 && std::abs(cents(motionOutputHz_, base)) < 1.1) {
+        motionOutputHz_ = 0.0;
+        motionOutputAge_ = 0;
+    }
+    double newTarget = target;
+    int newString = frame.matchedString;
+    if (motionOutputHz_ > 0.0) {
+        const bool chromatic = ctx_.config_.stringCount == 0 && ctx_.config_.lockedTargetHz <= 0.0;
+        if (chromatic && !insideChromaticRange(motionOutputHz_, ctx_.config_.referenceHz)) {
+            motionOutputHz_ = 0.0;
+        } else {
+            double previousOnGrid = 0.0;
+            int previousMatched = -1;
+            if (chromatic && motionOutputTargetHz_ > 0.0)
+                resolveMonoTarget(motionOutputTargetHz_, previousOnGrid, previousMatched);
+            if (previousOnGrid > 0.0 &&
+                std::abs(cents(motionOutputHz_, previousOnGrid)) <= chromaticMarginCents) {
+                newTarget = previousOnGrid;
+            } else if (!resolveMonoTarget(motionOutputHz_, newTarget, newString)) {
+                motionOutputHz_ = 0.0;
+                newTarget = target;
+                newString = frame.matchedString;
+            }
+            if (!chromatic && newString != frame.matchedString) {
+                motionOutputHz_ = 0.0;
+                newTarget = target;
+                newString = frame.matchedString;
+            }
+        }
+    }
+    if (motionOutputHz_ > 0.0) {
+        frame.mono = tracked(motionOutputHz_, newTarget);
+        frame.matchedString = newString;
+    }
+    motionOutputTargetHz_ = frame.mono.targetHz;
+    if (motionOutputHz_ <= 0.0 && motionPhaseOffset_ == 0.0) return;
+    motionPhaseOffset_ = std::remainder(motionPhaseOffset_ + tau * (target - frame.mono.targetHz) * dt, tau);
+    for (std::size_t i = 0; i < frame.harmonics.size(); ++i) {
+        auto& h = frame.harmonics[i];
+        const double order = static_cast<double>(i + 1);
+        h.targetHz = frame.mono.targetHz * order;
+        h.phaseRad = std::remainder(h.phaseRad + order * motionPhaseOffset_, tau);
+        if (h.detection != Detection::tracked || h.hz <= 0.0 || motionOutputHz_ <= 0.0) continue;
+        // A shared pitch movement does not validate a partial at its own beat
+        // minimum. Only an independently qualified carrier can follow faster.
+        const double harmonicGuide = motionOutputHz_ * order * std::exp2(fletcher_.stretchAtOrder(i) / 1200.0);
+        bool partialStable = false;
+        if (motionCount_ >= motionSpan) {
+            double lo = 1e99, hi = 0.0;
+            for (const auto& m : motionHistory_) {
+                lo = std::min(lo, m.amplitude[i]);
+                hi = std::max(hi, m.amplitude[i]);
+            }
+            partialStable = hi > 0.0 && lo >= hi * 0.55;
+        }
+        if ((confirmed || continuing) && phaseAgreement && phaseValid[i] &&
+            (lockIn_.trackAtCrest(i) || partialStable)) {
+            const double proposed = lockIn_.trackHz(i);
+            const double deviation = cents(proposed, harmonicGuide);
+            if (std::abs(deviation) <= 10.0)
+                h.hz = harmonicGuide * std::exp2(0.80 * deviation / 1200.0);
+        } else if (h.confidence < 0.48) {
+            // The existing unqualified-phase fallback uses the fundamental
+            // and estimated stretch. Use the corrected fundamental here too.
+            h.hz = harmonicGuide;
+        }
+        h.cents = cents(h.hz, h.targetHz);
+    }
+}
+
 double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
                                double prelimTarget,
                                const PeakFrame& activePeaks,

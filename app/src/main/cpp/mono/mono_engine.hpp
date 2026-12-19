@@ -132,6 +132,30 @@ private:
                                    bool sameNoteTrack,
                                    bool onsetActive) noexcept;
 
+    // Relative motion of persistent spectral partials. Absolute frequency
+    // history is independent of chromatic target changes and tuning reference.
+    struct PartialMotionFrame {
+        double hz = 0.0, bin = 0.0, baseHz = 0.0;
+        std::array<double, 12> partialHz{}, amplitude{};
+    };
+    static constexpr std::size_t motionSpan = 6;
+    std::array<PartialMotionFrame, motionSpan> motionHistory_{};
+    unsigned motionCount_ = 0, motionHead_ = 0, motionFollowHops_ = 0;
+    double motionVerifiedHz_ = 0.0;
+    int motionDirection_ = 0;
+    // Output-only pitch follower, kept out of acquisition and HMM history.
+    double motionOutputHz_ = 0.0, motionOutputTargetHz_ = 0.0;
+    unsigned motionOutputAge_ = 0;
+    std::uint64_t motionOutputSequence_ = 0;
+    double motionPhaseOffset_ = 0.0;
+    void resetPartialMotion() noexcept;
+    bool confirmPartialMotion(const SwipeCandidate& cand, const PeakFrame& peaks,
+                              double baseGate, double target, bool onsetActive) noexcept;
+
+    void followContinuingOutput(Frame& frame, const SwipeCandidate& cand,
+                                const PeakFrame& peaks, double baseGate,
+                                bool sameNoteTrack, bool onsetActive) noexcept;
+
     // Per-hop stages in execution order.
     Frame finishMonoFrame(Frame& result,
                           const NsdfResult& nsdf,

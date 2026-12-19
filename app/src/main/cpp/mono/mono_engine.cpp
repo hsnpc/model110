@@ -54,6 +54,7 @@ void MonoEngine::resetNoteLoopOnly() noexcept {
     slowPegVotes_ = 0;
     lastSlowPegDelta_ = 0.0;
     lastPegSlew01_ = 0.0;
+    resetPartialMotion();
     lowPersistHz_ = 0.0;
     pendingLowPersistHz_ = 0.0;
     pendingLowPersistScore_ = 0.0;
