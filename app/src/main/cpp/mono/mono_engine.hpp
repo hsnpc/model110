@@ -156,6 +156,20 @@ private:
                                 const PeakFrame& peaks, double baseGate,
                                 bool sameNoteTrack, bool onsetActive) noexcept;
 
+    // A frequency-indexed history survives target-boundary crossings. Keep
+    // only a few resolved lines, never views into a previous FFT buffer.
+    struct AttackHistory {
+        struct Line { double hz = 0.0, amp = 0.0; };
+        using Snapshot = std::array<Line, 8>;
+        std::array<Snapshot, 4> recent{};
+        std::uint64_t sequence = 0;
+        unsigned count = 0;
+        double root = 0.0, upper = 0.0;
+        unsigned remaining = 0;
+    };
+    AttackHistory attack_{};
+    void checkSparseAttack(HopEvidence& hop) noexcept;
+
     // Per-hop stages in execution order.
     Frame finishMonoFrame(Frame& result,
                           const NsdfResult& nsdf,

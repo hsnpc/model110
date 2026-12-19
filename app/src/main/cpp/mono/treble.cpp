@@ -430,6 +430,28 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
                             break;
                         }
                     }
+                    // An octave can overlap the old fundamental in the short-middle
+                    // band. Require a new, independently resolved pair before the
+                    // longer spectrum catches up. A swelling 2f alone cannot qualify.
+                    if (hmm_.voicedHops_ >= 7 && 2.0 * fBase >= shortMidMinHz &&
+                        2.0 * fBase <= shortMinHz && 4.0 * fBase <= hop.upperHz &&
+                        sh2f > std::max({hop.baseGate * 2.0, sh1f * 1.90, main2f * 3.0, refSh2f * 3.0}) &&
+                        sh1f <= 0.80 * main1f && sh3f < 0.06 * sh2f) {
+                        const auto& sh = *hop.shortTreblePeaks;
+                        const auto* p = nearestPeak(sh, 2.0 * fBase, fBase * 0.035);
+                        if (p && p->snr >= 10.0 && p->coherence >= 0.80 && p->sharpness >= 0.65 &&
+                            p->amplitude >= sh.strongest * 0.85) {
+                            const auto* q = nearestPeak(sh, p->hz * 2.0, p->hz * 0.018);
+                            // A quiet partner can remain coherent through the initial surge.
+                            // Require a clean, sustained primary before accepting its weaker pair.
+                            const bool sustained = p->snr >= 30.0 && p->coherence >= 0.88 &&
+                                prevOctSh2f_[2] > 0.40 * sh2f && q && q->coherence >= 0.70 && q->sharpness >= 0.80;
+                            if (q && q->snr >= (sustained ? 2.60 : 3.80) && q->coherence >= 0.60 && q->sharpness >= 0.58 &&
+                                q->amplitude >= std::max(0.007 * p->amplitude, hop.peaks.cleanAmpNearHz(q->hz) * 2.0)) {
+                                hop.liveOctaveUpHz = p->hz;
+                            }
+                        }
+                    }
                     prevOctSh1f_[0] = prevOctSh1f_[1];
                     prevOctSh1f_[1] = prevOctSh1f_[2];
                     prevOctSh1f_[2] = sh1f;
@@ -449,6 +471,21 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
                 if (pk && pk->snr >= 6.0 && pk->coherence >= 0.55 && pk->sharpness >= 0.54 &&
                     pk->amplitude >= std::max(hop.baseGate * 0.80, sh.cleanAmpNearHz(hmm_.activeHz_) * 0.50)) {
                     hop.liveOctaveUpHz = pk->hz;
+                }
+            }
+            // Keep verifying the new octave while the older, slower spectrum
+            // still includes the lower note. Yield immediately to a re-pluck.
+            if (hmm_.isVoiced() && hmm_.prevNoteHops_ >= 36 && legatoSwitchHops_ == 0 &&
+                hmm_.activeHz_ >= shortMidMinHz && hmm_.activeHz_ <= shortMinHz &&
+                std::abs(cents(hmm_.activeHz_, 2.0 * hmm_.prevNoteHz_)) <= 25.0) {
+                const auto& sh = *hop.shortTreblePeaks;
+                const auto* p = nearestPeak(sh, hmm_.activeHz_, hmm_.activeHz_ * 0.008);
+                const double old = sh.cleanAmpNearHz(hmm_.prevNoteHz_);
+                if (p && p->snr >= 8.0 && p->coherence >= 0.72 && p->sharpness >= 0.60 &&
+                    p->amplitude > std::max({hop.baseGate, old * 0.20, sh.strongest * 0.25}) &&
+                    old < hop.peaks.cleanAmpNearHz(hmm_.prevNoteHz_) * 1.50 &&
+                    sh.cleanAmpNearHz(3.0 * hmm_.prevNoteHz_) < 0.06 * p->amplitude) {
+                    hop.liveOctaveUpHz = p->hz;
                 }
             }
             if (upwardOctaveHops_ > 0 && upwardOctaveTargetHz_ > 0.0) {
@@ -686,6 +723,8 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
                 }
                 bool isHarmOfLowerMid = false;
                 for (int divK = 2; divK <= 6; ++divK) {
+                    if (divK == 2 && hop.liveOctaveUpHz > 0.0 &&
+                        std::abs(cents(shHz, hop.liveOctaveUpHz)) <= 25.0) continue;
                     const double fSub = shHz / static_cast<double>(divK);
                     if (fSub < 125.0) continue;
                     const auto* pSubMd = nearestPeak(hop.peaks, fSub, std::max(hop.peaks.bin * 1.25, fSub * 0.018));

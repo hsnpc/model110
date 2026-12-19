@@ -3,6 +3,7 @@
 namespace model110::detail {
 
 void MonoEngine::clearMonoTrackState() noexcept {
+    attack_ = {};
     recoveredBank_.reset();
     recoveredSequence_ = 0;
     recoveredHz_ = recoveredTarget_ = 0.0;

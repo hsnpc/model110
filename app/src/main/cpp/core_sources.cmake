@@ -6,6 +6,7 @@ set(TUNER_CORE_SOURCES
     dsp/partials.cpp
     dsp/spectrum.cpp
     mono/bass.cpp
+    mono/attack.cpp
     mono/candidates.cpp
     mono/legato.cpp
     mono/lock_in.cpp

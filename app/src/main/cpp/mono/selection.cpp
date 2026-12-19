@@ -156,6 +156,7 @@ Frame MonoEngine::selectAndPublish(HopEvidence& hop, Frame& result, double hmmEn
     }
 
     checkSeriesTransitions(hop, hmmEnvRms, effAttackBlank);
+    checkSparseAttack(hop);
 
     // Execute verified all-register causal legato handoff once target candidate passes post-Hop2 gates:
     int verifiedLegatoState = 0;
