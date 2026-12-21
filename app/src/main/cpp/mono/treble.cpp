@@ -35,6 +35,101 @@ static bool coherentStrike(const FrontEnd& input, double hz) noexcept {
     return a > 0.07 * length * e[0] && b > 0.07 * length * e[1] && dot > 0.65 * std::sqrt(a * b);
 }
 
+// A local change in the top register can be resolved before the longer
+// spectrum settles. Reject a weak partial, a decaying line or an octave.
+static const Peak* strongestRisingLine(const PeakFrame& sh, const PeakFrame& main,
+                                       double prior, double upper, double gate) noexcept {
+    if (sh.bgNoiseRatio > 0.40 || sh.rawHiFlatness > 0.68) return nullptr;
+    const auto band = sh.bandCleanRms(1800.0, upper);
+    const Peak* best = nullptr;
+    for (const auto& p : sh.peaks) {
+        if (p.hz < 2050.0 || p.hz > upper || p.snr < 7.0 || p.coherence < 0.52 ||
+            p.amplitude < std::max(2.0 * gate, 0.70 * band) ||
+            (best && best->amplitude >= p.amplitude)) continue;
+        const double interval = std::abs(cents(p.hz, prior));
+        if (interval < 68.0 || interval > 700.0 ||
+            p.amplitude < main.cleanAmpNearHz(p.hz) * 1.55 ||
+            p.amplitude < sh.cleanAmpNearHz(prior) * 1.20) continue;
+        best = &p;
+    }
+    if (!best) return nullptr;
+    for (const auto& p : sh.peaks) {
+        if (p.hz > best->hz * 0.54) break;
+        // A tine's strongest radiating upper mode need not be an
+        // integer multiple of the lower note that excited it.
+        if (p.hz >= 150.0 && p.hz < 880.0 && p.snr >= 5.0 && p.coherence >= 0.60) {
+            // Two strong neighbouring tines can broaden the lower peak.
+            // Trust its phase and prominence even when the shape is broad.
+            const bool stable = p.snr >= 10.0 && p.coherence >= 0.80;
+            if ((p.sharpness >= 0.50 || p.snr >= 10.0) &&
+                p.amplitude > (stable ? 1.50 : 2.0) * best->amplitude) return nullptr;
+        }
+        if (p.snr >= 3.5 && p.coherence >= 0.55 && p.sharpness >= 0.46 &&
+            p.amplitude >= best->amplitude * 0.22 &&
+            CausalPitchHmm::isUpperIntegerOvertone(best->hz, p.hz)) {
+            // A recurring impact resonance can sit close to one third of a
+            // new note. Require a much cleaner upper line and no independent
+            // evidence for an even partial of the apparent lower series.
+            if (p.hz < 880.0 || p.hz > 1145.0 ||
+                std::abs(cents(best->hz, 3.0 * p.hz)) > 45.0 ||
+                best->snr < p.snr * 5.0 || best->amplitude < 0.50 * p.amplitude ||
+                p.sharpness > 0.80 || p.coherence >= 0.90) return nullptr;
+            for (int k : {2, 4}) {
+                const auto* even = nearestPeak(sh, k * p.hz, 0.02 * k * p.hz);
+                if (even && even->snr >= 3.0 && even->amplitude > 0.08 * p.amplitude)
+                    return nullptr;
+            }
+        }
+    }
+    return best;
+}
+
+// Keep a briefly dominant line separate from the main tracker. Changing
+// that track would also change the adaptive floor long after the strike.
+const Peak* MonoEngine::trebleHandoff(const HopEvidence& hop, double publishedHz) const noexcept {
+    if (!hop.shortTreblePeaks || hop.shortLadderHz > 0.0 || recentTrebleHoldHops_ == 0 ||
+        (publishedHz > 0.0 && publishedHz < 1950.0 &&
+         (publishedHz < 880.0 || publishedHz > 1145.0))) return nullptr;
+    const auto& sh = *hop.shortTreblePeaks;
+    const bool continuing = recoveredSequence_ > 0 && recoveredSequence_ + 1 == ctx_.sequence_ &&
+                            recoveredHz_ >= 2000.0;
+    const bool apparentThird = publishedHz >= 880.0 && publishedHz <= 1145.0;
+    // Use only the first few hops after a register change. A much older
+    // note must not turn a later independent lower note into a partial.
+    double prior = hmm_.isVoiced() ? hmm_.activeHz_ : 0.0;
+    if (continuing) prior = recoveredHz_;
+    else if (apparentThird && hmm_.prevNoteHops_ >= 64u) prior = hmm_.prevNoteHz_;
+    else if (prior <= 0.0 && hmm_.releaseAnchorHops_ >= 54u) prior = hmm_.releaseAnchorHz_;
+    if (prior < 1800.0) return nullptr;
+    if (apparentThird) {
+        // Never infer the upper pitch by multiplying a low measurement.
+        // Require a measured line in the same register as the prior note
+        // and rule out a stable root or even harmonics of a lower series.
+        const auto* hi = nearestPeak(sh, 3.0 * publishedHz, 0.075 * publishedHz);
+        if (!hi || hi->snr < 9.0 || hi->amplitude < sh.strongest * 0.28 ||
+            std::abs(cents(hi->hz, prior)) > 360.0) return nullptr;
+        const auto* root = nearestPeak(sh, publishedHz, 0.02 * publishedHz);
+        const double limit = 0.12 * (root ? root->amplitude : hi->amplitude);
+        if ((root && root->snr > hi->snr * 0.25) ||
+            sh.cleanAmpNearHz(2.0 * publishedHz) > limit ||
+            sh.cleanAmpNearHz(4.0 * publishedHz) > limit) return nullptr;
+    }
+    const auto* p = strongestRisingLine(sh, hop.peaks, prior, hop.upperHz, hop.baseGate);
+    if (p && (!apparentThird || std::abs(cents(p->hz, 3.0 * publishedHz)) < 42.0) &&
+        !isSuppressedLegatoFundamental(p->hz) && coherentStrike(input_, p->hz))
+        return p;
+    if (!continuing) return nullptr;
+    // Renewal requires a new observation. Never extrapolate across a gap.
+    p = nearestPeak(sh, prior, prior * 0.011);
+    if (!p || p->hz > hop.upperHz ||
+        (apparentThird && std::abs(cents(p->hz, 3.0 * publishedHz)) > 42.0) ||
+        p->snr < 4.0 || p->coherence < 0.58 ||
+        p->amplitude < 1.5 * hop.baseGate ||
+        p->amplitude < 0.52 * sh.bandCleanRms(1800.0, hop.upperHz) ||
+        p->amplitude < sh.strongest * 0.30) return nullptr;
+    return p;
+}
+
 double MonoEngine::confirmTrebleLine(const PeakFrame& pf,
                          const PeakFrame& mainPf,
                          double upperHz,
@@ -575,13 +670,11 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
             // noise below it. Check the isolated upper band in both windows.
             // The phase test spans two non-overlapping blocks, independently
             // of the overlapping FFTs. Keep normal impulse and HMM checks.
-            // Strong retains its normal entry path. A marginal early lock
-            // there can suppress the following louder part of the attack.
             // Leave dominant lines to the normal acquisition path. Require
             // an impact at least five times louder and reject a plausible
             // lower root before offering a new observation. Early support
-            // stays below both entry thresholds and cannot change state.
-            if (hop.chromaticMode && !hop.strongMode && hop.shortLadderHz <= 0.0 &&
+            // is limited to a matching peak below the entry threshold.
+            if (hop.chromaticMode && hop.shortLadderHz <= 0.0 &&
                 ctx_.config_.inputProfile == InputProfile::mic &&
                 ((!active && hop.onsetActive) ||
                  (active && hmm_.activeHz_ >= topMinHz && hmm_.voicedHops_ <= 3)) &&
@@ -606,6 +699,11 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
                     if (active) {
                         if (idx != hmm_.activeState_ || std::abs(cents(p.hz, hmm_.activeHz_)) > 16.0) continue;
                     } else {
+                        // Strong only accepts a buried, concentrated line.
+                        // A bright attack is left to normal acquisition.
+                        if (hop.strongMode && (hop.peaks.musicalRms < 8.0 * shHiBand ||
+                            p.amplitude > shHiBand * 0.60 ||
+                            p.amplitude < topBand * (p.sharpness < 0.46 ? 1.0 : 0.90))) continue;
                         if (p.coherence < 0.46 || !coherentStrike(input_, p.hz) ||
                             (hmm_.releaseAnchorHops_ && hmm_.releaseAnchorHz_ < 2300.0 &&
                              CausalPitchHmm::isUpperIntegerOvertone(p.hz, hmm_.releaseAnchorHz_))) continue;
@@ -632,8 +730,9 @@ void MonoEngine::mergeShortWindow(HopEvidence& hop, const PeakFrame* bootShort) 
                         if (overtone) continue;
                         hop.confirmedLineHz = p.hz;
                     }
+                    const double support = hop.strongMode ? 1.68 : 1.35;
                     shortObs[static_cast<std::size_t>(idx)] = SwipeCandidate{
-                        true, idx, str, p.hz, target, active ? 1.35 : 2.30, 0.76, p.snr / (p.snr + 14.0)};
+                        true, idx, str, p.hz, target, active ? support : 2.30, 0.76, p.snr / (p.snr + 14.0)};
                     break;
                 }
             }

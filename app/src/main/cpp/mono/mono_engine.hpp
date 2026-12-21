@@ -187,6 +187,7 @@ private:
     void mergeSubBass(HopEvidence& hop);
     void updatePersistence(HopEvidence& hop);
     void suppressOvertones(HopEvidence& hop);
+    const Peak* trebleHandoff(const HopEvidence& hop, double publishedHz) const noexcept;
     void recoverPartialSeries(Frame& frame, const HopEvidence& hop, const NsdfResult& nsdf, double establishedHz);
     void reconcileResonance(HopEvidence& hop, const NsdfResult& nsdf);
     void verifyTreble(HopEvidence& hop);
@@ -252,7 +253,7 @@ private:
     NsdfDetector subNsdf_{2048};
     LockInStrobeBank lockIn_{};
 
-    // Only advanced on independently supported third-partial recoveries.
+    // Separate phase bank for output corrections. Never feeds the pitch tracker.
     LockInStrobeBank recoveredBank_{};
     std::uint64_t recoveredSequence_ = 0;
     double recoveredHz_ = 0.0, recoveredTarget_ = 0.0;

@@ -5,7 +5,7 @@
 /.idea/
 /build/
 /app/build/
+/app/release/
 /app/.cxx/
 /captures/
 .externalNativeBuild/
-/app/release/

@@ -114,6 +114,48 @@ bool MonoEngine::hasIndependentLowerNote(const PeakFrame& pf, double f0, const P
 
 namespace {
 
+// In a single-source amplitude swell the phase of 2f follows twice
+// the phase of 1f. Compare the relative phase before and after the
+// rise. A fresh octave can coincide in frequency but start a new cycle.
+bool phaseLinkedOctave(const FrontEnd& input, double hz) noexcept {
+    // Separate Hann tapers reject the dominant 2f when measuring 1f.
+    constexpr auto n = shortSize / 2;
+    if (input.end_ < 4 * n) return false;
+    const double c = std::cos(tau * hz / input.rate_);
+    const double s = std::sin(tau * hz / input.rate_);
+    const double cw = 2.0 * std::cos(tau / n);
+    struct Phase { double x, y, rootPower, upperPower; };
+    const auto measure = [&](std::uint64_t start) {
+        double w0 = 1.0, w1 = cw * 0.5, re = 1.0, im = 0.0;
+        double x = 0.0, y = 0.0, a = 0.0, b = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double v = (1.0 - w0) * input.ring_[(start + i) & (ringSize - 1)];
+            x += v * re;
+            y += v * im;
+            a += v * (re * re - im * im);
+            b += v * (2.0 * re * im);
+            const double next = re * c - im * s;
+            im = im * c + re * s;
+            re = next;
+            const double w = cw * w0 - w1;
+            w1 = w0;
+            w0 = w;
+        }
+        // z2 times the complex conjugate of z1 squared.
+        const double u = x * x - y * y, v = 2 * x * y;
+        return Phase{a * u + b * v, b * u - a * v, x * x + y * y, a * a + b * b};
+    };
+    const auto then = measure(input.end_ - 4 * n);
+    const auto now = measure(input.end_ - n);
+    // An absent pre-existing partial has no reliable reference phase.
+    if (then.rootPower <= 0.0 || then.upperPower < 0.0004 * then.rootPower ||
+        now.rootPower < 0.78 * then.rootPower) return false;
+    const double dot = now.x * then.x + now.y * then.y;
+    const double cross = now.x * then.y - now.y * then.x;
+    // A positive projection within eight degrees preserves relative phase.
+    return std::abs(cross) < 0.14 * dot;
+}
+
 // A dominant partial of a real bass can carry almost all the energy.
 // Recover an upper series only if the waveform period, measured root
 // and several distinct partials agree, with no coherent lower family.
@@ -239,7 +281,7 @@ void MonoEngine::recoverPartialSeries(Frame& frame, const HopEvidence& hop,
     if (!hop.chromaticMode || hop.liveOctaveUpHz > 0.0 ||
         ctx_.config_.inputProfile != InputProfile::mic) return;
     const bool missing = frame.mono.detection != Detection::tracked;
-    const auto publish = [&](const PeakFrame& pf, double hz, double quality) {
+    const auto publish = [&](const PeakFrame& pf, double hz, double quality, bool coherentAttack = false) {
         const bool continuing = recoveredSequence_ > 0 && ctx_.sequence_ == recoveredSequence_ + 1 &&
                                 std::abs(cents(recoveredHz_, hz)) < 55.0;
         int str = -1;
@@ -263,9 +305,9 @@ void MonoEngine::recoverPartialSeries(Frame& frame, const HopEvidence& hop,
         recoveredSequence_ = ctx_.sequence_;
         recoveredHz_ = hz;
         recoveredTarget_ = target;
-        // A previously silent output needs consecutive observations. A
-        // lone collision must not light the display or prolong a stale hold.
-        if (missing && !continuing) return true;
+        // A new line needs two independent observations. A verified
+        // high strike already passed both disjoint sample blocks.
+        if (missing && !continuing && !coherentAttack) return true;
         frame.mono = tracked(hz, target);
         frame.matchedString = str;
         frame.clarity = std::clamp(quality, 0.0, 0.90);
@@ -283,6 +325,14 @@ void MonoEngine::recoverPartialSeries(Frame& frame, const HopEvidence& hop,
         }
         return true;
     };
+
+    const double publishedHz = missing ? 0.0 : frame.mono.hz;
+    if (const auto* line = trebleHandoff(hop, publishedHz)) {
+        // Preserve the normal tracking filter when the two estimates agree.
+        if (missing || std::abs(cents(line->hz, publishedHz)) > 55.0) {
+            if (publish(*hop.shortTreblePeaks, line->hz, line->coherence, true)) return;
+        }
+    }
 
     if (hop.inAttackBlank) {
         // The tracker repeats its pre-impact pitch during a blank. When
@@ -390,6 +440,22 @@ void MonoEngine::recoverPartialSeries(Frame& frame, const HopEvidence& hop,
                 root->amplitude < 0.18 * slow.strongest || !upper) return false;
             const double now = fast.cleanAmpNearHz(upper->hz);
             if (now > upper->amplitude * 1.80) return false;
+            // A new octave may already be present in both windows by
+            // the time the tracker changes notes. Look for a coherent
+            // upper series that has separated from the old comb while
+            // the old root decays. A growing 2f alone is insufficient.
+            if (order == 2 && upper->amplitude >= 0.65 * hop.peaks.strongest &&
+                std::abs(cents(upper->hz, 2.0 * root->hz)) > 10.0 &&
+                fast.cleanAmpNearHz(root->hz) < 0.85 * root->amplitude) {
+                const auto resolved = [&](int k) {
+                    const double expected = k * upper->hz;
+                    const auto* p = nearestPeak(fast, expected, expected * 0.004);
+                    return p && p->snr >= 4.0 && p->coherence >= 0.72 &&
+                        p->amplitude >= fast.strongest * (k == 1 ? 0.65 : 0.035) &&
+                        std::abs(cents(p->hz, 2.0 * k * root->hz)) > 8.0;
+                };
+                if (resolved(1) && resolved(2) && resolved(3)) return false;
+            }
             if (!continuing) {
                 int seen = 0;
                 for (std::size_t i = 1; i < attack_.recent.size(); ++i) {
@@ -503,6 +569,49 @@ void MonoEngine::recoverPartialSeries(Frame& frame, const HopEvidence& hop,
 }
 
 void MonoEngine::suppressOvertones(HopEvidence& hop) {
+    // A swell of 2f can erase the 1f score even when both 1f and 3f
+    // stay phase-coherent. Keep the measured root eligible while the
+    // two independent odd lines persist in both analysis windows.
+    if (hop.chromaticMode && hmm_.isVoiced() && hmm_.voicedHops_ >= 6 &&
+        hop.liveOctaveUpHz <= 0.0 && hop.shortTreblePeaks && !legatoSwitchHops_) {
+        auto& current = hop.stateObs[static_cast<std::size_t>(hmm_.activeState_)];
+        if (!current.valid) {
+            for (const auto& upper : hop.stateObs) {
+                // Leave one bin of tolerance for refinement across a band edge.
+                if (!upper.valid || upper.hz < weakStartLineHz - hop.peaks.bin ||
+                    upper.hz > 1150.0 + hop.peaks.bin ||
+                    std::abs(cents(upper.hz, 2.0 * hmm_.activeHz_)) > 5.0) continue;
+                const auto& fast = *hop.shortTreblePeaks;
+                const auto* root = nearestPeak(hop.peaks, hmm_.activeHz_, hmm_.activeHz_ * 0.004);
+                if (!root || root->snr < 6.0 || root->coherence < 0.78 ||
+                    root->amplitude < std::max(2.0 * hop.baseGate, 0.12 * hop.peaks.strongest)) continue;
+                const auto* second = nearestPeak(fast, 2.0 * root->hz, 0.003 * root->hz);
+                if (!second || second->coherence < 0.68 ||
+                    second->amplitude < 0.6 * fast.strongest) continue;
+                const auto* recent = nearestPeak(fast, root->hz, root->hz * 0.004);
+                if (!recent || recent->snr < 6.0 || recent->coherence < 0.75 ||
+                    recent->amplitude < root->amplitude * 0.70) continue;
+                const auto supportsRoot = [&](const PeakFrame& bank) {
+                    const auto* third = nearestPeak(bank, 3.0 * root->hz, root->hz * 0.009);
+                    return third && third->snr >= 3.0 && third->coherence >= 0.70 &&
+                           third->amplitude >= root->amplitude * 0.025 &&
+                           bank.cleanAmpNearHz(2 * second->hz) < 0.005 * bank.strongest &&
+                           bank.cleanAmpNearHz(3 * second->hz) < 0.005 * bank.strongest;
+                };
+                if (!supportsRoot(hop.peaks) || !supportsRoot(fast) ||
+                    !phaseLinkedOctave(input_, root->hz)) continue;
+                double target = 0.0;
+                int str = -1;
+                if (!resolveMonoTarget(root->hz, target, str) ||
+                    resolveHmmStateIndex(root->hz, str) != hmm_.activeState_) continue;
+                // Give the two interpretations equal score. Keep the
+                // existing tracker continuity prior and the measured 1f.
+                current = {true, hmm_.activeState_, str, root->hz, target, upper.score,
+                           std::min(root->coherence, recent->coherence), root->snr / (root->snr + 14.0)};
+                break;
+            }
+        }
+    }
     if (hop.chromaticMode && (!hmm_.isVoiced() || hmm_.activeHz_ >= 740.0)) {
         double fastPureHiHz = 0.0;
         double fastPureHiAmp = 0.0;
