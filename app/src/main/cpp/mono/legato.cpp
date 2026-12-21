@@ -74,7 +74,7 @@ void MonoEngine::analyseMidrange(HopEvidence& hop, const NsdfResult& nsdf) {
                                                          ctx_.config_.noiseSuppression, ctx_.config_.inputProfile, hop.baseGate));
     }
     const PeakFrame& fastMidPf = hop.nimbleMidLegPeaks.has_value() ? *hop.nimbleMidLegPeaks : hop.peaks;
-    if (hop.trackBassOverlap) rememberBassSource(hop.peaks);
+    if (hop.chromaticMode && hop.lowerHz < 68.0) rememberBassSource(hop.peaks);
 
     if (!hmm_.isVoiced()) {
         legatoSwitchHops_ = 0;

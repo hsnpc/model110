@@ -269,6 +269,34 @@ double fadingSeries(const FrontEnd& input, const HopEvidence& hop, const NsdfRes
     return f;
 }
 
+// Check a short, dominant resonance independently of the long window.
+// Its higher modes may be inharmonic. Veto lower harmonic spacing and
+// defer to an existing same-register candidate.
+static const Peak* isolatedResonance(const HopEvidence& hop, const NsdfResult& nsdf) noexcept {
+    const auto& sh = *hop.shortTreblePeaks;
+    const auto it = std::max_element(sh.peaks.begin(), sh.peaks.end(),
+        [](const Peak& a, const Peak& b) { return a.amplitude < b.amplitude; });
+    if (it == sh.peaks.end() || it->hz < 220.0 || it->hz > 1150.0 ||
+        it->snr < 9.0 || it->sharpness < 0.65 || it->coherence < 0.82 ||
+        sh.bgNoiseRatio > 0.14 || it->amplitude < sh.rawSpectralRms ||
+        it->amplitude < 3.0 * hop.baseGate) return nullptr;
+    const double f = it->hz, a = it->amplitude;
+    if (nsdf.valid && nsdf.clarity >= 0.55 && nsdf.hz < f * 0.76 &&
+        CausalPitchHmm::isUpperIntegerOvertone(f, nsdf.hz)) return nullptr;
+    if (sh.bandCleanRms(38.0, f * 0.80) > a * 0.13 ||
+        sh.bandCleanRms(1.20 * f, hop.upperHz) > a * 0.62) return nullptr;
+    for (const auto& c : hop.stateObs)
+        if (c.valid && c.hz < f * 1.15 && c.score >= 1.3) return nullptr;
+    for (const auto& p : sh.peaks) {
+        if (p.snr < 3.0 || p.amplitude < a * 0.018) continue;
+        if (p.hz < f * 0.84 && CausalPitchHmm::isUpperIntegerOvertone(f, p.hz))
+            return nullptr;
+        if (p.hz > 1.18 * f && p.hz < 2.65 * f &&
+            std::abs(p.hz / f - 2.0) > 0.09) return nullptr;
+    }
+    return &*it;
+}
+
 }  // namespace
 
 // A short, bright pluck can put most of its energy into 3f while the
@@ -332,6 +360,15 @@ void MonoEngine::recoverPartialSeries(Frame& frame, const HopEvidence& hop,
         if (missing || std::abs(cents(line->hz, publishedHz)) > 55.0) {
             if (publish(*hop.shortTreblePeaks, line->hz, line->coherence, true)) return;
         }
+    }
+
+    // Use only measured energy during acquisition. The repair phase bank
+    // requires a second observation to start publishing into a blank.
+    if (hop.shortTreblePeaks && !hop.inAttackBlank && establishedHz <= 0.0 &&
+        !legatoSwitchHops_ && missing && !hmm_.isVoiced() && recentTrebleHoldHops_ == 0 &&
+        ctx_.liveSignalHops_ <= 20u) {
+        const auto* root = isolatedResonance(hop, nsdf);
+        if (root && publish(*hop.shortTreblePeaks, root->hz, root->coherence)) return;
     }
 
     if (hop.inAttackBlank) {

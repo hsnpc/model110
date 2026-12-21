@@ -123,10 +123,16 @@ const Peak* MonoEngine::trebleHandoff(const HopEvidence& hop, double publishedHz
     p = nearestPeak(sh, prior, prior * 0.011);
     if (!p || p->hz > hop.upperHz ||
         (apparentThird && std::abs(cents(p->hz, 3.0 * publishedHz)) > 42.0) ||
-        p->snr < 4.0 || p->coherence < 0.58 ||
+        p->snr < 4.0 || p->coherence < 0.46 ||
         p->amplitude < 1.5 * hop.baseGate ||
         p->amplitude < 0.52 * sh.bandCleanRms(1800.0, hop.upperHz) ||
-        p->amplitude < sh.strongest * 0.30) return nullptr;
+        p->amplitude < sh.strongest * 0.20) return nullptr;
+    // A trough can reduce the short-window coherence or the relative
+    // amplitude. Renew only if two disjoint waveform measurements still
+    // agree and the line remains close to the previous observation.
+    if ((p->coherence < 0.58 || p->amplitude < sh.strongest * 0.30) &&
+        (p->snr < 6.0 || std::abs(cents(p->hz, prior)) > 12.0 ||
+         !coherentStrike(input_, p->hz))) return nullptr;
     return p;
 }
 

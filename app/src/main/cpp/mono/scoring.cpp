@@ -977,12 +977,26 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
         // Physical Resonator & Open-Air Radiation Checks on MIC:
         if (isMic) {
             if (ctx_.weakWakeHops_ > 0 && !hmm_.isVoiced() && !resonantLine && !periodicAttack) {
-                // A narrow upper line may decay before two overtones are measurable.
+                // Quiet attacks after digital silence may fill only part of
+                // the FFT. Check an observed harmonic series or a concentrated
+                // upper line before discarding a broad first observation.
+                const bool resolved = ctx_.weakWakeHops_ <= 10u && line && line->snr >= 4.5 &&
+                    line->coherence >= 0.50 && line->amplitude >= baseGate * 0.55 &&
+                    peaks.bgNoiseRatio < 0.28;
                 if (refinedHz <= weakStartLineHz) {
-                    if (tonalHarmCnt < 3 || upperHarmCnt < 2 || lagClarity < 0.54 ||
-                        meanSharpness < 0.52 || cleanPurity < 0.68 || peaks.bgNoiseRatio > 0.30) continue;
+                    // A single overtone can dominate a bowed attack. Wait
+                    // for the full series when the root is much weaker.
+                    const bool periodicRoot = resolved && refinedHz >= 135.0 && p0Sharp >= 0.46 &&
+                        (upperHarmCnt >= 2 || line->amplitude >= 0.60 * effStrongest) &&
+                        nsdf.valid && std::abs(cents(nsdf.hz, refinedHz)) <= 36.0 &&
+                        lagClarity >= 0.70 && cleanPurity >= 0.46 && meanSharpness >= 0.36 &&
+                        upperHarmCnt >= 1 && tonalHarmCnt >= 2 && hasUnitHarmonicGcd(fit.evidence);
+                    if (!periodicRoot && (tonalHarmCnt < 3 || upperHarmCnt < 2 || lagClarity < 0.54 ||
+                        meanSharpness < 0.52 || cleanPurity < 0.68 || peaks.bgNoiseRatio > 0.30)) continue;
                 } else if (p0Sharp < 0.66 || peaks.bgNoiseRatio > 0.30) {
-                    continue;
+                    if (!resolved || (refinedHz < 1800.0 && nsdf.valid && nsdf.clarity > 0.55 &&
+                        nsdf.hz < 0.75 * refinedHz) || p0Sharp < 0.48 || line->amplitude < effStrongest * 0.50 ||
+                        rawPurity < 0.38) continue;
                 }
             }
             if (tonalHarmCnt == 0 && !isActiveContinuation && !resonantLine && !periodicAttack) continue;
@@ -1249,7 +1263,19 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
                                                          lagClarity >= 0.91 && rawPurity >= 0.74 &&
                                                          cleanPurity >= 0.80 && fit.snrScore >= 11.5 &&
                                                          peaks.spectralRms >= baseGate * 4.2);
-                            if (!sineCalibrator) continue;
+                            // Some plucked bass notes have only one resolved
+                            // overtone. Check the actual octave spacing, both
+                            // phases and the time-domain period independently.
+                            const auto* second = fit.peaks[1];
+                            const bool sparseOctave = refinedHz >= 52.0 && !decayingFromUpperNote &&
+                                !mainsLocked5060 && ctx_.liveSignalHops_ <= 18u && prevHz <= 0.0 &&
+                                line && second && line->amplitude >= 4.0 * baseGate && lagClarity >= 0.84 &&
+                                rawPurity >= 0.62 && line->amplitude >= effStrongest * 0.60 &&
+                                line->snr >= 6.0 && line->sharpness >= 0.54 && line->coherence >= 0.72 &&
+                                second->snr >= 4.0 && second->coherence >= 0.65 &&
+                                second->amplitude >= line->amplitude * 0.045 &&
+                                std::abs(cents(second->hz, line->hz * 2.0)) <= 24.0;
+                            if (!sineCalibrator && !sparseOctave) continue;
                         }
                     }
                 } else if (lowUpperHarmCnt == 0 && maxConsecutiveRun < 2 && radiatedAbove112Cnt == 0 &&

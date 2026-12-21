@@ -53,6 +53,12 @@ bool MonoEngine::splitBassPair(const PeakFrame& pf, double f, int freshIndex) no
         const double a9 = bassLine(pf, 9.0 * f);
         const double a8 = bassLine(pf, 8.0 * f);
         const double a10 = bassLine(pf, 10.0 * f);
+        // A pickup exposes sparse true bass roots which can share
+        // these partials. Require a new dominant upper fifth while
+        // the incumbent fades, with its own resolved third harmonic.
+        if (ctx_.config_.inputProfile == InputProfile::pickup &&
+            (idx != 0 || a3 < 1.25 * a2 || a3 < 0.75 * src.level[idx] ||
+             a9 < 0.08 * a3)) continue;
         const double upper = std::max({a2, a3, a4, a8, a9, a10});
         if (upper <= 0.0 || std::max(a2, a4) < upper * 0.025 ||
             std::max(a3, a9) < upper * 0.025) continue;
@@ -183,7 +189,7 @@ void MonoEngine::mergeSubBass(HopEvidence& hop) {
                 continue;
             }
             // Do this before the EP recovery path can erase a real upper.
-            if (hop.trackBassOverlap && splitBassPair(hop.peaks, sc.hz)) continue;
+            if (hop.chromaticMode && hop.lowerHz < 68.0 && splitBassPair(hop.peaks, sc.hz)) continue;
             // Suppress <55 Hz E0/F0/F#0 keybed/stand thud remnants in the 682ms sub-bass window right after high treble pings,
             // while passing intentional high-clarity bass strikes (e.g. F6 -> A0 / B0 with full ladder)!
             if (hop.chromaticMode && recentTrebleHoldHops_ > 0 && sc.hz < 55.0 &&

@@ -209,7 +209,7 @@ void MonoEngine::mergeLongWindow(HopEvidence& hop, Frame& result, const NsdfResu
 
     // Reject only the unsupported common divisor, not its actual upper
     // notes. The main and decimated windows can each nominate it.
-    if (hop.trackBassOverlap) {
+    if (hop.chromaticMode && hop.lowerHz < 68.0) {
         for (auto& c : hop.stateObs) {
             if (c.valid && splitBassPair(hop.peaks, c.hz)) c = SwipeCandidate{};
         }

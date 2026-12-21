@@ -46,6 +46,19 @@ void MonoEngine::updatePersistence(HopEvidence& hop) {
                 const double ratio3 = 3.0 * c.hz / line;
                 if (std::abs(ratio2 - std::round(ratio2)) < 0.042 ||
                     (c.hz < line && std::abs(ratio3 - std::round(ratio3)) < 0.042)) {
+                    // A tone at a multiple of 25 or 30 Hz repeats at the
+                    // mains lag too. Verify a full cycle of the candidate
+                    // itself and reject measurable supply-frequency energy.
+                    // Near twice the mains frequency require 2f and 3f.
+                    if (c.hz >= 90.0) {
+                        const double root = hop.peaks.cleanAmpNearHz(c.hz);
+                        const bool supported = c.hz >= 2.4 * line ||
+                            (hop.peaks.cleanAmpNearHz(c.hz * 2.0) >= 0.10 * root &&
+                             hop.peaks.cleanAmpNearHz(c.hz * 3.0) >= 0.06 * root);
+                        if (supported && root >= 0.60 * hop.peaks.strongest &&
+                            hop.peaks.cleanAmpNearHz(line) < 0.10 * root &&
+                            repeatingLineWave(2.0 * c.hz)) continue;
+                    }
                     c = {};
                 }
             }
