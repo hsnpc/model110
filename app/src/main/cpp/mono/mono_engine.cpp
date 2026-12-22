@@ -41,6 +41,7 @@ void MonoEngine::clearMonoTrackState() noexcept {
 }
 
 void MonoEngine::resetNoteLoopOnly() noexcept {
+    turn_ = {};
     lastMonoHz_ = 0.0;
     lastTargetHz_ = 0.0;
     lastClarity_ = 0.0;
@@ -421,6 +422,12 @@ Frame MonoEngine::finishMonoFrame(Frame& result,
     Frame published = selectAndPublish(hop, result, hmmEnvRms);
     recoverPartialSeries(published, hop, nsdf, establishedHz);
     measureDecay(published, hop);
+    // History, recovery and all four phase tracks keep their own observations.
+    if (published.mono.detection == Detection::tracked && hop.turnCandidateHz > 0.0 &&
+        published.mono.targetHz == lastTargetHz_ &&
+        (published.mono.hz == lastMonoHz_ || published.mono.hz == motionOutputHz_) &&
+        hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic)
+        refineTurn(published.mono, hop);
     return published;
 }
 

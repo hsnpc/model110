@@ -159,6 +159,175 @@ double settledCarrier(const FrontEnd& in, double base, double gate, double delta
 
 }  // namespace
 
+// A new direction can outrun both the re-pluck limiter and the velocity
+// accumulated on the previous leg. Verify a sustained physical displacement
+// in the PCM history before using a newer observation for this frame alone.
+void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
+    const auto n = input_.hop_;
+    const auto end = input_.end_;
+    const bool continuing = turn_.end + n == end && turn_.target == pitch.targetHz;
+    // The slower multi-partial follower may take over after the correction.
+    // Finish a handoff only if it still trails the newly measured plateau.
+    if (motionOutputHz_ > 0.0 && !continuing) return;
+    if (!continuing && !hop.turnSupported) return;
+    const double guide = hop.turnCandidateHz;
+    const double lag = cents(guide, pitch.hz);
+    if (noteTrackHops_ < 6 || semitoneOverlapHops_ || hop.semitoneSwitchOnset ||
+        hop.inAttackBlank || hop.confirmedTrebleRestrike ||
+        postDipHz_ > 0.0 ||
+        end < 16 * n || 16 * n > ringSize || guide * n < 3.0 * input_.rate_ ||
+        guide > input_.rate_ * 0.39)
+        return;
+
+    const double gate = hop.baseGate;
+    // During handoff the HMM can trail the new line. Center the phase
+    // measurement on the last confirmed frequency, never on a stale winner.
+    if (continuing) {
+        const double distance = std::abs(cents(guide, turn_.hz));
+        const double gap = cents(turn_.hz, pitch.hz);
+        const bool weak = !hop.turnSupported || distance > 5.0;
+        if (distance <= 18.0 && std::abs(gap) >= 0.9 && std::abs(gap) <= 48.0 &&
+            (!weak || turn_.bridges < 2)) {
+            const auto live = localSlope(input_, end, turn_.hz);
+            const bool steady = live.level >= std::max(gate, 0.65 * turn_.level) &&
+                                live.level <= 1.45 * turn_.level;
+            // A continuing carrier can drift after the first plateau.
+            // Avoid dropping back to a stale output on a modest inflection.
+            // Require agreement and stable amplitude for this larger step.
+            const bool drifting = hop.turnSupported && distance < 10.0 &&
+                std::abs(gap) > 8.0 && live.level >= 0.85 * turn_.level &&
+                live.level <= 1.15 * turn_.level &&
+                std::abs(cents(guide, turn_.hz) - live.offset) < 12.0;
+            double limit = 1.8, spread = weak ? 0.9 : 2.0;
+            if (drifting) {
+                limit = 10.0;
+                spread = 3.5;
+            } else if (steady) {
+                limit = weak ? 3.0 : 4.0;
+                spread = 2.5;
+            }
+            // A flux spike alone can re-arm the onset timer on a steady
+            // partial stack. A fresh loud attack already tripped the blank.
+            // Continue through flux only if power and upper phases agree.
+            if (hop.hardPluckOnset) {
+                if (weak || distance > 2.0 || !steady || live.spread > 0.8 ||
+                    std::abs(live.offset) > 1.6 ||
+                    live.level < 0.90 * turn_.level || live.level > 1.10 * turn_.level) return;
+                double energy[2]{};
+                for (unsigned j = 0; j < 2; ++j) {
+                    for (unsigned i = 0; i < n; ++i) {
+                        const double x = input_.ring_[(end - (j + 1) * n + i) & (ringSize - 1)];
+                        energy[j] += x * x;
+                    }
+                }
+                if (energy[0] < 0.85 * energy[1] || energy[0] > 1.15 * energy[1]) return;
+                unsigned confirmed = 0;
+                for (unsigned k = 2; k <= 5 && turn_.hz * k < input_.rate_ * 0.41; ++k) {
+                    const auto partial = localSlope(input_, end, turn_.hz * k);
+                    if (partial.level * partial.level * n > 0.02 * energy[0] &&
+                        partial.spread < 1.0 && std::abs(partial.offset - live.offset) < 1.5)
+                        ++confirmed;
+                }
+                if (confirmed < 2) return;
+            }
+            if (live.level >= std::max(gate, 0.45 * turn_.level) &&
+                live.spread < spread &&
+                std::abs(live.offset) < limit && (gap + live.offset) * gap > 0.0) {
+                const double shift = std::clamp(0.65 * live.offset, -4.0, 4.0);
+                const double next = turn_.hz * std::exp2(shift / 1200.0);
+                if (std::abs(cents(next, pitch.targetHz)) <= chromaticMarginCents &&
+                    insideChromaticRange(next, ctx_.config_.referenceHz)) {
+                    pitch = tracked(next, pitch.targetHz);
+                    turn_ = {end, next, pitch.targetHz, live.level, weak ? turn_.bridges + 1 : 0u};
+                    return;
+                }
+            }
+        }
+    }
+
+    if (hop.hardPluckOnset || !hop.turnSupported || motionOutputHz_ > 0.0 ||
+        std::abs(lag) < 3.0 || std::abs(lag) > 38.0) return;
+    const auto now = localSlope(input_, end, guide);
+    if (now.level < 2.0 * gate || now.spread > 1.25 || std::abs(now.offset) > 2.5) return;
+    const auto recent = localSlope(input_, end - n, guide);
+    if (recent.level < gate || recent.spread > 1.6 ||
+        std::abs(now.offset - recent.offset) > 1.4) return;
+    const double plateau = 0.5 * (now.offset + recent.offset);
+    const double correction = lag + plateau;
+    if (correction * lag <= 0.0 || std::abs(correction) < 4.0 ||
+        std::abs(correction) > 36.0) return;
+
+    // Follow the latest leg, even if the previous leg went the other way.
+    // A single phase jump, a vibrato extremum or a cancellation must not
+    // count as a run of movement. Compare slopes, never absolute phase.
+    const double sign = correction > 0.0 ? 1.0 : -1.0;
+    double last = plateau, travel = 0.0, back = 0.0;
+    // Re-center the oscillator at each earlier estimate. A fixed guide
+    // loses a fast, high carrier outside its narrow demodulation band.
+    double weakest = std::min(now.level, recent.level);
+    double strongest = std::max(now.level, recent.level);
+    unsigned steps = 0, depth = 1;
+    for (unsigned j = 3; j <= 13; j += 2) {
+        const double center = guide * std::exp2(last / 1200.0);
+        auto prev = localSlope(input_, end - j * n, center);
+        prev.offset += last;
+        if (prev.level < gate || prev.spread > 4.5) break;
+        const double advance = sign * (last - prev.offset);
+        if (advance > 16.0) break;
+        back += std::max(0.0, -advance);
+        if (back > 1.4) break;
+        if (advance >= 1.35) ++steps;
+        weakest = std::min(weakest, prev.level);
+        strongest = std::max(strongest, prev.level);
+        travel = sign * (plateau - prev.offset);
+        last = prev.offset;
+        depth = j;
+    }
+    if (steps < 3 || depth < 9 || travel < 10.0 || travel < 0.75 * std::abs(correction) ||
+        weakest < 0.46 * strongest) return;
+
+    double low = 1e99, high = 0.0;
+    for (unsigned j = 0; j < depth + 3; ++j) {
+        double power = 0.0;
+        for (unsigned i = 0; i < n; ++i) {
+            const double x = input_.ring_[(end - (j + 1) * n + i) & (ringSize - 1)];
+            power += x * x;
+        }
+        low = std::min(low, power);
+        high = std::max(high, power);
+    }
+    if (low < std::max(0.10 * high, n * gate * gate) ||
+        now.level * now.level * n < 0.008 * high) return;
+    // Check relative motion of equal orders on both sides of the ramp.
+    // Strong isolated tones have no dependable upper order in this band.
+    const double oldGuide = guide * std::exp2(last / 1200.0);
+    unsigned agree = 0, disagree = 0;
+    for (unsigned k = 2; k <= 5 && guide * k < input_.rate_ * 0.41; ++k) {
+        const auto after = localSlope(input_, end, guide * k);
+        if (after.level * after.level * n < 0.01 * high || after.spread > 1.4) continue;
+        if (oldGuide * k >= input_.rate_ * 0.41) continue;
+        const auto before = localSlope(input_, end - depth * n, oldGuide * k);
+        if (before.level * before.level * n < 0.01 * high || before.spread > 4.5) continue;
+        if (std::abs(sign * (after.offset - before.offset - last) - travel) < 3.0) ++agree;
+        else ++disagree;
+    }
+    const bool single = strongest * strongest * n > high &&
+                        std::abs(plateau) < 1.6 && travel >= 12.0 &&
+                        weakest > 0.50 * strongest;
+    if (disagree > agree || (!agree && !single)) return;
+    // An isolated line with rising amplitude can be the crest of a
+    // vibrato cycle. Require stable power without harmonic confirmation.
+    if (!agree && (weakest < 0.60 * strongest || now.level > 1.12 * recent.level)) return;
+    if (steps < 4 && (std::abs(correction) < 5.0 || travel < 16.0 ||
+                      (agree < 2 && !(single && now.spread < 0.35)))) return;
+    const double corrected = guide * std::exp2(plateau / 1200.0);
+    if (std::abs(cents(corrected, pitch.targetHz)) <= 50.0 &&
+        insideChromaticRange(corrected, ctx_.config_.referenceHz)) {
+        pitch = tracked(corrected, pitch.targetHz);
+        turn_ = {end, corrected, pitch.targetHz, now.level};
+    }
+}
+
 bool MonoEngine::trebleCarrier(double guide, double gate, double& hz) const noexcept {
     const std::size_t n = input_.hop_ / 2;
     if (n < 32 || input_.end_ < 6 * n) return false;

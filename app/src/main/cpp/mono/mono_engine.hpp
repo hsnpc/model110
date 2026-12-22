@@ -122,6 +122,13 @@ private:
                                  double legatoTargetHz = 0.0) const;
 
     // strobe.cpp
+    // Short-lived evidence for consecutive published observations only.
+    struct TurnObservation {
+        std::uint64_t end = 0;
+        double hz = 0.0, target = 0.0, level = 0.0;
+        unsigned bridges = 0;
+    } turn_{};
+    void refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept;
     bool trebleCarrier(double guide, double gate, double& hz) const noexcept;
     SustainPhase sustainPhase(double target) const noexcept;
     double stepQuadraturePitchLoop(const SwipeCandidate& cand,
