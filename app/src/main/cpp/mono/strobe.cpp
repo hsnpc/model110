@@ -46,7 +46,7 @@ LocalSlope localSlope(const FrontEnd& input, std::uint64_t end, double guide) no
 // Look back at most 13 hops (~310 ms). This is a corroboration path for
 // automatic MIC output. It never writes the tracker, capture or pitch state.
 double recoverTurn(const FrontEnd& input, double base, double gate,
-                   std::array<double, harmonicCount>& carrierHz) noexcept {
+                   std::array<double, harmonicCount>& carrierHz, double& priorOffset) noexcept {
     constexpr std::size_t depth = 13;
     const auto n = input.hop_;
     // Three cycles per hop keep adjacent harmonics outside the main lobe.
@@ -76,7 +76,7 @@ double recoverTurn(const FrontEnd& input, double base, double gate,
     bool clearFundamental = false;
     std::array<double, harmonicCount> measured{};
     unsigned agree = 0;
-    double sum = 0.0;
+    double sum = 0.0, priorSum = 0.0;
     for (unsigned order = 1; order <= 5 && order * base < input.rate_ * 0.41; ++order) {
         const double guide = base * order;
         const auto after = localSlope(input, input.end_, guide);
@@ -92,6 +92,7 @@ double recoverTurn(const FrontEnd& input, double base, double gate,
         if (order <= measured.size())
             measured[order - 1] = guide * std::exp2(after.offset / 1200.0);
         sum += after.offset;
+        priorSum += before.offset;
         ++agree;
         if (order == 1 && before.spread < 0.48 && after.spread < 0.48 &&
             after.level * after.level * n >= 1.68 * energy[1] &&
@@ -101,8 +102,59 @@ double recoverTurn(const FrontEnd& input, double base, double gate,
         }
     }
     if ((!clearFundamental && agree < 2) || std::abs(sum / agree) < 2.6) return 0.0;
+    priorOffset = priorSum / agree;
     carrierHz = measured;
     return base * std::exp2(sum / (1200.0 * agree));
+}
+
+// A plateau needs fresh phase evidence on both sides of a movement.
+// Compare equal orders so a fixed amount of stretch cancels out.
+double settledCarrier(const FrontEnd& in, double base, double gate, double delta) noexcept {
+    const auto n = in.hop_;
+    if (base * n < 3.0 * in.rate_ || in.end_ < 10 * n || base >= in.rate_ * 0.39)
+        return 0.0;
+    const auto root = localSlope(in, in.end_, base);
+    if (root.level < gate || root.spread > 0.6 || root.offset * delta <= 0.0 ||
+        std::abs(root.offset - delta) > 8.0 || std::abs(root.offset) < 0.90) return 0.0;
+    // Reject a turning point of vibrato. The immediately preceding slope
+    // must already be on the same plateau as the latest estimate.
+    const auto recent = localSlope(in, in.end_ - n, base);
+    if (recent.spread > 0.85 || std::abs(recent.offset - root.offset) > 0.65 ||
+        recent.level < gate) return 0.0;
+    const auto early = localSlope(in, in.end_ - 7 * n, base);
+    const double move = root.offset - early.offset;
+    if (early.spread > 4.0 || move * root.offset <= 0.0 || std::abs(move) < 3.5 ||
+        std::abs(move) > 38.0 || early.level < gate) return 0.0;
+
+    double low = 1e99, high = 0.0, latest = 0.0;
+    for (unsigned j = 0; j < 10; ++j) {
+        double sum = 0.0;
+        for (unsigned i = 0; i < n; ++i) {
+            const double x = in.ring_[(in.end_ - (j + 1) * n + i) & (ringSize - 1)];
+            sum += x * x;
+        }
+        if (j == 0) latest = sum;
+        low = std::min(low, sum);
+        high = std::max(high, sum);
+    }
+    if (latest < 0.42 * high || low < 0.045 * high || low < n * gate * gate) return 0.0;
+    if (std::min(root.level, early.level) < 0.15 * std::sqrt(high / n)) return 0.0;
+    unsigned agree = 0, other = 0;
+    for (unsigned k = 2; k <= 5 && k * base < in.rate_ * 0.42; ++k) {
+        const double guide = base * k;
+        const auto after = localSlope(in, in.end_, guide);
+        if (after.level * after.level * n < high * 0.01 || after.spread > 1.1) continue;
+        const auto before = localSlope(in, in.end_ - 7 * n, guide);
+        if (before.level * before.level * n < high * 0.01 || before.spread > 4.0) continue;
+        const double travel = after.offset - before.offset;
+        if (travel * move > 0.0 && std::abs(travel - move) <= std::min(3.0, 0.5 * std::abs(move))) ++agree;
+        else ++other;
+    }
+    const bool isolated = root.level * root.level * n > 1.15 * high &&
+                          early.level * early.level * n > 1.15 * high &&
+                          root.spread < 0.3 && early.spread < 1.25;
+    const bool supported = (agree > 0 && agree >= other) || (other == 0 && isolated);
+    return supported ? root.offset : 0.0;
 }
 
 }  // namespace
@@ -338,9 +390,10 @@ void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand
     // A fresh pair of consistent post-dip observations
     // may catch up the displayed pitch only, with a short expiry.
     std::array<double, harmonicCount> carrierHz{};
+    double priorOffset = 0.0;
     if (automaticMic && noteTrackHops_ >= 14 && motionOutputHz_ <= 0.0 && cand.clarity >= 0.65 &&
         std::abs(delta) < 30.0) {
-        const double recovered = recoverTurn(input_, base, baseGate, carrierHz);
+        const double recovered = recoverTurn(input_, base, baseGate, carrierHz, priorOffset);
         if (recovered > 0.0) {
             if (postDipHz_ > 0.0 && std::abs(cents(recovered, postDipHz_)) < 1.4) {
                 postDipHz_ = std::sqrt(recovered * postDipHz_);
@@ -362,9 +415,19 @@ void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand
     }
     if (postDipAge_ && std::abs(cents(postDipHz_, base)) < 25.0 &&
         insideChromaticRange(postDipHz_, ctx_.config_.referenceHz)) {
+        // Accept the full proposal before tapering it. A correction outside
+        // this target must never enter solely through the final half step.
+        // If the filter already lagged before the dip, that offset is
+        // not part of the new turn. Use the observed change between
+        // matching carriers until the spectral estimate catches up.
+        const double jump = cents(postDipHz_, base);
+        const bool disputed = std::abs(cents(postDipHz_, cand.hz)) > 4.0;
+        const bool lagging = priorOffset * jump > 0.0 && std::abs(priorOffset) > 2.0;
+        const double step = disputed && lagging ? jump - priorOffset : jump;
         const double factor = std::min(1.0, postDipAge_ / 2.0);
-        const double corrected = base * std::exp2(factor * cents(postDipHz_, base) / 1200.0);
-        if (std::abs(cents(corrected, target)) <= chromaticMarginCents) {
+        const double corrected = base * std::exp2(factor * step / 1200.0);
+        if (std::abs(cents(postDipHz_, target)) <= chromaticMarginCents &&
+            std::abs(cents(corrected, target)) <= chromaticMarginCents) {
             frame.mono = tracked(corrected, target);
             // Keep the existing phase reference and independent ring levels.
             // Refresh a ring only with evidence from that specific order.
@@ -799,6 +862,23 @@ double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
         slowPegVotes_ = 0u;
         lastSlowPegDelta_ = 0.0;
     }
+    // Re-open the existing tracker only on an independently measured
+    // continuing voice. Never convert a missing observation into a pitch.
+    double landing = 0.0;
+    if (isMic && sameNoteTrack && !commonNull &&
+        noteTrackHops_ >= 11 && semitoneOverlapHops_ == 0 &&
+        ctx_.config_.stringCount == 0 && ctx_.config_.lockedTargetHz <= 0.0 &&
+        cand.clarity > 0.72 && cand.snrProm > 0.35 && spectralRms >= baseGate * 1.3) {
+        const double base = prelimTarget * std::exp2(monoKalman_.x / 1200.0);
+        const double delta = cents(cand.hz, base);
+        if (std::abs(delta) > 0.4 && std::abs(delta) < 26.0) {
+            const double shift = settledCarrier(input_, base, baseGate, delta);
+            if (std::abs(shift) < 25.0 && std::abs(shift) >= 1.2) {
+                landing = shift;
+                pegCatchupHops_ = std::max(pegCatchupHops_, 3u);
+            }
+        }
+    }
     const bool pegActiveOrCatchingUp = (semitoneOverlapHops_ == 0) && ((pllPegSlew >= 0.35) || (pegCatchupHops_ > 0));
 
     double detCents = cents(rawHz, prelimTarget);
@@ -956,6 +1036,7 @@ double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
         : baseFcMin;
     const double betaSpeed = isMic ? 0.165 : 0.185;
 
+    if (landing != 0.0) fusedCents = monoKalman_.x + landing;
     const double prevKalX = monoKalman_.x;
     double outCents = monoKalman_.step(fusedCents, kalmanCarrierAmp, gammaSnr, dt,
                                        ctx_.config_.inputProfile, fcMin, betaSpeed, verifiedPegFollow01);

@@ -297,6 +297,98 @@ static const Peak* isolatedResonance(const HopEvidence& hop, const NsdfResult& n
     return &*it;
 }
 
+// Verify a putative lower family with raw, non-overlapping measurements.
+// The stationary floor can erase a sustained 1f from the long spectrum,
+// so an absent spectral candidate is not by itself a veto.
+struct Carrier {
+    double level = 0.0, re = 0.0, im = 0.0;
+};
+
+Carrier windowedLine(const FrontEnd& in, double hz, unsigned age) noexcept {
+    const auto n = 3 * in.hop_;
+    const auto start = in.end_ - n * (age + 1);
+    const double c = std::cos(tau * hz / in.rate_), s = std::sin(tau * hz / in.rate_);
+    const double w = 2.0 * std::cos(tau / n);
+    double re = 1.0, im = 0.0, x = 0.0, y = 0.0, h = 1.0, last = 0.5 * w;
+    for (std::size_t j = 0; j < n; ++j) {
+        const double v = in.ring_[(start + j) & (ringSize - 1)] * (1.0 - h);
+        x += re * v;
+        y += im * v;
+        const double a = re * c + im * s;
+        im = im * c - re * s;
+        re = a;
+        const double next = w * h - last;
+        last = h;
+        h = next;
+    }
+    return {2.0 * std::hypot(x, y) / n, x, y};
+}
+
+double measuredLower(const FrontEnd& in, const HopEvidence& hop, const NsdfResult& nsdf,
+                     double upper, double prior, double rms) noexcept {
+    if (!hop.shortTreblePeaks || in.end_ < 9 * in.hop_ || hop.confirmedTrebleRestrike ||
+        hop.semitoneSwitchOnset || rms <= hop.baseGate || upper < 200.0) return 0.0;
+    const auto& sh = *hop.shortTreblePeaks;
+    const double step = in.rate_ / (3.0 * in.hop_);
+    for (int order : {2, 3}) {
+        const double f = upper / order;
+        if (f < 6.0 * step) break;
+        const bool known = prior > 0.0 && std::abs(cents(f, prior)) < 18.0;
+        const bool period = nsdf.valid && nsdf.clarity >= 0.82 && std::abs(cents(f, nsdf.hz)) < 15.0;
+        if (order == 2 && (!known || !period || nsdf.clarity < 0.94)) continue;
+        const auto* first = nearestPeak(sh, f, std::min(0.020 * f, 0.6 * step));
+        if (!first || first->amplitude < rms * (known ? 0.06 : 0.12)) continue;
+        const auto root = windowedLine(in, f, 0);
+        const auto old = windowedLine(in, f, 1);
+        const auto prev = windowedLine(in, f, 2);
+        if (root.level < rms * (known ? 0.08 : 0.23) || old.level < rms * 0.10 ||
+            prev.level < rms * 0.10) continue;
+        // After a new attack the earlier root may still be ringing.
+        // Require it to remain dominant on both sides of the rise.
+        if (hop.onsetActive && (root.level < rms || old.level < rms)) continue;
+        const auto upperNow = windowedLine(in, upper, 0);
+        const auto upperOld = windowedLine(in, upper, 1);
+        const auto upperPast = windowedLine(in, upper, 2);
+        if (upperNow.level < 0.025 * rms || upperOld.level < 0.025 * rms ||
+            upperNow.level > 2.0 * std::max(upperPast.level, upperOld.level) ||
+            std::hypot(root.level, upperNow.level) > 1.12 * std::max(std::hypot(old.level, upperOld.level),
+                                                                    std::hypot(prev.level, upperPast.level))) continue;
+        const double pair = (order == 2 ? 3 : 2) * f;
+        if (pair >= in.rate_ * 0.43) continue;
+        const double sibling = windowedLine(in, pair, 0).level;
+        const double oldSibling = windowedLine(in, pair, 1).level;
+        // A new high note can bring an independent octave pair.
+        const bool audible = upper * 2.0 < in.rate_ * 0.43;
+        const double doubleLevel = audible ? windowedLine(in, upper * 2.0, 0).level : 0.0;
+        if (order == 2) {
+            if (sibling < rms * 0.018 || oldSibling < rms * 0.018 || !audible ||
+                doubleLevel > 0.075 * upperNow.level) continue;
+            const auto* line = nearestPeak(hop.peaks, f, 0.007 * f);
+            if (line && line->snr >= 8.0 && line->amplitude >= 0.28 * rms &&
+                std::abs(cents(line->hz, nsdf.hz)) < 9.0) return line->hz;
+        } else {
+            if (doubleLevel > 0.10 * upperNow.level &&
+                windowedLine(in, upper * 2.0, 2).level < 0.06 * upperPast.level) continue;
+            const bool strongRoot = root.level >= 1.05 * rms && old.level > 1.00 * rms &&
+                                    upperNow.level < 0.50 * root.level && upperOld.level < 0.55 * old.level;
+            if ((sibling < rms * 0.075 || oldSibling < rms * 0.075) && !strongRoot) continue;
+            if (!period && !known && !strongRoot) continue;
+            if (!audible && !period && !known) continue;
+        }
+        const auto shift = [&](const Carrier& a, const Carrier& b) {
+            const double phase = std::atan2(a.im * b.re - a.re * b.im, a.re * b.re + a.im * b.im);
+            return step * std::remainder(phase / tau - f / step, 1.0);
+        };
+        const double latest = shift(root, old);
+        const double previous = shift(old, prev);
+        if (std::abs(cents(f + latest, f + previous)) < 6.0 &&
+            std::abs(cents(f + latest, f)) < 12.0 &&
+            std::abs(cents(f + latest, first->hz)) < 14.0)
+            return f + 0.5 * (latest + previous);
+    }
+    return 0.0;
+}
+
 }  // namespace
 
 // A short, bright pluck can put most of its energy into 3f while the
@@ -355,6 +447,12 @@ void MonoEngine::recoverPartialSeries(Frame& frame, const HopEvidence& hop,
     };
 
     const double publishedHz = missing ? 0.0 : frame.mono.hz;
+    if (!missing && !hop.inAttackBlank && !legatoSwitchHops_ && hmm_.voicedHops_ >= 3) {
+        const double prior = hmm_.prevNoteHops_ > 0 ? hmm_.prevNoteHz_ : 0.0;
+        const double measured = measuredLower(input_, hop, nsdf, publishedHz, prior, frame.rms);
+        if (measured > 0.0 && publish(*hop.shortTreblePeaks, measured, 0.80)) return;
+    }
+
     if (const auto* line = trebleHandoff(hop, publishedHz)) {
         // Preserve the normal tracking filter when the two estimates agree.
         if (missing || std::abs(cents(line->hz, publishedHz)) > 55.0) {

@@ -46,6 +46,56 @@ Line measureLine(const FrontEnd& in, double hz, double minimum) noexcept {
     return {f, amp};
 }
 
+// A stable line can itself be the loudest harmonic of a dying note.
+// Compare its level with an unshared lower family in separate time windows.
+double lineLevel(const FrontEnd& input, double hz, unsigned offset) noexcept {
+    const auto n = 3 * input.hop_;
+    const auto end = input.end_ - offset * n;
+    const double c = 2.0 * std::cos(tau * hz / input.rate_);
+    const double w = 2.0 * std::cos(tau / n);
+    double a = 0.0, b = 0.0, h = 1.0, last = 0.5 * w;
+    for (std::size_t j = 0; j < n; ++j) {
+        const double x = input.ring_[(end - n + j) & (ringSize - 1)];
+        const double u = x * (1.0 - h) + c * a - b;
+        b = a;
+        a = u;
+        const double next = w * h - last;
+        last = h;
+        h = next;
+    }
+    return 2.0 * std::sqrt(std::max(0.0, a*a + b*b - c*a*b)) / n;
+}
+
+bool competingSeries(const FrontEnd& input, double hz) noexcept {
+    // Enough cycles to resolve the lower carrier from the candidate line.
+    if (input.end_ < input.hop_ * 9 || hz < 10.0 * input.rate_ / input.hop_ / 3.0)
+        return false;
+    const double level = lineLevel(input, hz, 0);
+    const double old = lineLevel(input, hz, 2);
+    if (level <= 0.0 || old < 0.8 * level) return false;
+    for (int order : {2, 3}) {
+        const double low = hz / order;
+        const double other = (order == 2 ? 3 : 2) * low;
+        if (other >= input.rate_ * 0.44 || low < 5.0 * input.rate_ / (3.0 * input.hop_)) continue;
+        const double root = lineLevel(input, low, 0);
+        const double sibling = lineLevel(input, other, 0);
+        if (std::max(root, sibling) < 0.03 * level) continue;
+        const double priorRoot = lineLevel(input, low, 2);
+        const double priorSibling = lineLevel(input, other, 2);
+        // A third-subharmonic claim needs a stronger root. At that frequency the
+        // same window contains fewer cycles and can pick up residual low lines.
+        const double rootFloor = order == 3 ? 0.10 : 0.065;
+        if (root > rootFloor * level && sibling > 0.065 * level &&
+            priorRoot > 0.05 * old && priorSibling > 0.025 * old) return true;
+        // A bowed string can lose almost all of 1f before the last odd
+        // partial fades. Check a longer history for its earlier strength.
+        if (order == 2 && root < 0.02 * level && sibling > 0.03 * level && priorSibling > 0.03 * old &&
+            input.end_ >= 18 * input.hop_ && lineLevel(input, other, 5) > 0.08 * lineLevel(input, hz, 5))
+            return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 void MonoEngine::measureDecay(Frame& frame, const HopEvidence& hop) noexcept {
@@ -104,7 +154,7 @@ void MonoEngine::measureDecay(Frame& frame, const HopEvidence& hop) noexcept {
                 power += p.amplitude * p.amplitude;
             }
         }
-        if (power < frame.rms * frame.rms * 1.58) return false;
+        if (power < frame.rms * frame.rms * 1.58 || competingSeries(input_, root.hz)) return false;
         int str = -1;
         double target = 0.0;
         if (!resolveMonoTarget(root.hz, target, str)) return false;
