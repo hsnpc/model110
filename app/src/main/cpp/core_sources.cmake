@@ -1,0 +1,31 @@
+set(TUNER_CORE_SOURCES
+    analysis.cpp
+    config.cpp
+    dsp/front_end.cpp
+    dsp/kalman.cpp
+    dsp/partials.cpp
+    dsp/spectrum.cpp
+    mono/bass.cpp
+    mono/attack.cpp
+    mono/candidates.cpp
+    mono/decay.cpp
+    mono/legato.cpp
+    mono/lock_in.cpp
+    mono/mono_engine.cpp
+    mono/octave_decision.cpp
+    mono/overlap.cpp
+    mono/periodicity.cpp
+    mono/persistence.cpp
+    mono/scoring.cpp
+    mono/selection.cpp
+    mono/stiffness.cpp
+    mono/strobe.cpp
+    mono/tracker.cpp
+    mono/transitions.cpp
+    mono/treble.cpp
+    mono/treble_guard.cpp
+    mono/treble_sidecar.cpp
+    poly/string_tracker.cpp
+    realtime_tuner.cpp
+    tuner.cpp
+)
