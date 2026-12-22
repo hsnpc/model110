@@ -8,6 +8,7 @@ set(TUNER_CORE_SOURCES
     mono/bass.cpp
     mono/attack.cpp
     mono/candidates.cpp
+    mono/decay.cpp
     mono/legato.cpp
     mono/lock_in.cpp
     mono/mono_engine.cpp

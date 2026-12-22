@@ -253,10 +253,23 @@ private:
     NsdfDetector subNsdf_{2048};
     LockInStrobeBank lockIn_{};
 
+    // Last consistent published line. Independent of the note selector.
+    struct DecayTrack {
+        double hz = 0.0, peak = 0.0, reference = 0.0;
+        unsigned locked = 0, recovered = 0;
+        bool overtone = false;
+        std::array<double, harmonicCount> phase{};
+    } decay_{};
+    void measureDecay(Frame& frame, const HopEvidence& hop) noexcept;
+
     // Separate phase bank for output corrections. Never feeds the pitch tracker.
     LockInStrobeBank recoveredBank_{};
     std::uint64_t recoveredSequence_ = 0;
     double recoveredHz_ = 0.0, recoveredTarget_ = 0.0;
+
+    // Two independently observed sides of an envelope dip, for output only.
+    double postDipHz_ = 0.0;
+    unsigned postDipAge_ = 0;
 };
 
 }  // namespace model110::detail

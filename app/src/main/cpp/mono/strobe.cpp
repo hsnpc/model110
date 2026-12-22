@@ -2,6 +2,111 @@
 
 namespace model110::detail {
 
+namespace {
+
+// Estimate slopes separately on each side of a common amplitude minimum.
+// No phase difference across the minimum enters either fit.
+struct LocalSlope {
+    double offset, level, spread;
+};
+
+LocalSlope localSlope(const FrontEnd& input, std::uint64_t end, double guide) noexcept {
+    const std::size_t n = input.hop_;
+    const double w = tau * guide / input.rate_;
+    const double c = std::cos(w), s = std::sin(w);
+    const double cw = std::cos(tau / (2 * n)), sw = std::sin(tau / (2 * n));
+    double re = 1.0, im = 0.0, wr = 1.0, wi = 0.0;
+    // Three 2-hop Hann windows at half-hop spacing.
+    std::array<double, 3> x{}, y{};
+    const auto start = end - 3 * n;
+    for (std::size_t i = 0; i < 3 * n; ++i) {
+        const double a = input.ring_[(start + i) & (ringSize - 1)];
+        const double xr = a * re, yi = -a * im;
+        if (i < 2 * n) { x[0] += xr * (1 - wr); y[0] += yi * (1 - wr); }
+        if (i >= n / 2 && i < 2 * n + n / 2) {
+            x[1] += xr * (1 - wi);
+            y[1] += yi * (1 - wi);
+        }
+        if (i >= n) { x[2] += xr * (1 + wr); y[2] += yi * (1 + wr); }
+        const double old = re, oldW = wr;
+        re = c * re - s * im;
+        im = s * old + c * im;
+        wr = cw * wr - sw * wi;
+        wi = sw * oldW + cw * wi;
+    }
+    const auto slope = [&](unsigned i) {
+        const double step = std::atan2(y[i + 1] * x[i] - x[i + 1] * y[i],
+                                       y[i + 1] * y[i] + x[i + 1] * x[i]);
+        return cents(guide + step * input.rate_ * 2.0 / (tau * n), guide);
+    };
+    const double f = slope(0), g = slope(1);
+    return {0.5 * (f + g), std::hypot(x[1], y[1]) / n, std::abs(f - g)};
+}
+
+// Look back at most 13 hops (~310 ms). This is a corroboration path for
+// automatic MIC output. It never writes the tracker, capture or pitch state.
+double recoverTurn(const FrontEnd& input, double base, double gate,
+                   std::array<double, harmonicCount>& carrierHz) noexcept {
+    constexpr std::size_t depth = 13;
+    const auto n = input.hop_;
+    // Three cycles per hop keep adjacent harmonics outside the main lobe.
+    // Also bound the unambiguous phase step for the shortest windows.
+    if (input.end_ < n * depth || n * depth > ringSize ||
+        base < 3.0 * input.rate_ / n || base > input.rate_ * 0.40)
+        return 0.0;
+    std::array<double, depth> energy{};
+    for (unsigned j = 0; j < depth; ++j) {
+        const auto pos = input.end_ - n * (j + 1);
+        for (unsigned k = 0; k < n; ++k) {
+            const double a = input.ring_[(pos + k) & (ringSize - 1)];
+            energy[j] += a * a;
+        }
+    }
+    // Require a common power minimum at least 14 dB below both
+    // measurement windows. A dying envelope alone cannot trigger this.
+    const auto quietest = std::min_element(energy.begin(), energy.begin() + 9);
+    const auto dip = static_cast<unsigned>(quietest - energy.begin());
+    if (dip < 3 || energy[0] < n * gate * gate || energy[0] < 0.30 * energy[2]) return 0.0;
+    const auto prior = dip + 3;
+    if (energy[dip] > 0.035 * std::min(energy[1], energy[prior]) ||
+        energy[0] > 10 * energy[prior] || energy[0] < 0.03 * energy[prior]) return 0.0;
+    // The two windows never overlap, even at the nearest eligible dip.
+    // Normally ask for agreement of distinct partials. A dominant sine
+    // must give much tighter phase-slope estimates over both windows.
+    bool clearFundamental = false;
+    std::array<double, harmonicCount> measured{};
+    unsigned agree = 0;
+    double sum = 0.0;
+    for (unsigned order = 1; order <= 5 && order * base < input.rate_ * 0.41; ++order) {
+        const double guide = base * order;
+        const auto after = localSlope(input, input.end_, guide);
+        const auto before = localSlope(input, input.end_ - n * (prior - 1), guide);
+        if (after.level < gate * 0.25 || before.level < gate * 0.25 ||
+            after.level * after.level * n < 0.005 * energy[1] ||
+            before.level * before.level * n < 0.005 * energy[prior]) continue;
+        if (std::abs(before.offset) > 3.5 || std::abs(after.offset) > 23.0 ||
+            before.spread > 1.0 || after.spread > 1.0) return 0.0;
+        if (agree && std::abs(after.offset - sum / agree) > 1.8) return 0.0;
+        if ((after.offset - before.offset) * after.offset <= 0.0 ||
+            std::abs(after.offset - before.offset) < 2.5) return 0.0;
+        if (order <= measured.size())
+            measured[order - 1] = guide * std::exp2(after.offset / 1200.0);
+        sum += after.offset;
+        ++agree;
+        if (order == 1 && before.spread < 0.48 && after.spread < 0.48 &&
+            after.level * after.level * n >= 1.68 * energy[1] &&
+            before.level * before.level * n >= 1.68 * energy[prior]) {
+            clearFundamental = true;
+            break;
+        }
+    }
+    if ((!clearFundamental && agree < 2) || std::abs(sum / agree) < 2.6) return 0.0;
+    carrierHz = measured;
+    return base * std::exp2(sum / (1200.0 * agree));
+}
+
+}  // namespace
+
 bool MonoEngine::trebleCarrier(double guide, double gate, double& hz) const noexcept {
     const std::size_t n = input_.hop_ / 2;
     if (n < 32 || input_.end_ < 6 * n) return false;
@@ -96,6 +201,8 @@ void MonoEngine::resetPartialMotion() noexcept {
     motionOutputAge_ = 0;
     motionOutputSequence_ = 0;
     motionPhaseOffset_ = 0.0;
+    postDipHz_ = 0.0;
+    postDipAge_ = 0;
 }
 
 bool MonoEngine::confirmPartialMotion(const SwipeCandidate& cand, const PeakFrame& peaks,
@@ -227,6 +334,55 @@ void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand
                           std::abs(delta) >= 12.0 && std::abs(delta) < 100.0 &&
                           cand.clarity >= 0.86 && cand.snrProm >= 0.78 &&
                           peaks.spectralRms >= baseGate * 6.0 && !lockIn_.hasPartialSurge();
+    // The quadrature loop is deliberately slow during a common null.
+    // A fresh pair of consistent post-dip observations
+    // may catch up the displayed pitch only, with a short expiry.
+    std::array<double, harmonicCount> carrierHz{};
+    if (automaticMic && noteTrackHops_ >= 14 && motionOutputHz_ <= 0.0 && cand.clarity >= 0.65 &&
+        std::abs(delta) < 30.0) {
+        const double recovered = recoverTurn(input_, base, baseGate, carrierHz);
+        if (recovered > 0.0) {
+            if (postDipHz_ > 0.0 && std::abs(cents(recovered, postDipHz_)) < 1.4) {
+                postDipHz_ = std::sqrt(recovered * postDipHz_);
+                postDipAge_ = 4;
+            } else {
+                postDipHz_ = recovered;
+                postDipAge_ = 0;
+            }
+        } else if (postDipAge_ > 1 && frame.rms >= baseGate &&
+                   std::abs(cents(postDipHz_, cand.hz)) < 18.0) {
+            --postDipAge_;
+        } else {
+            postDipHz_ = 0.0;
+            postDipAge_ = 0;
+        }
+    } else {
+        postDipHz_ = 0.0;
+        postDipAge_ = 0;
+    }
+    if (postDipAge_ && std::abs(cents(postDipHz_, base)) < 25.0 &&
+        insideChromaticRange(postDipHz_, ctx_.config_.referenceHz)) {
+        const double factor = std::min(1.0, postDipAge_ / 2.0);
+        const double corrected = base * std::exp2(factor * cents(postDipHz_, base) / 1200.0);
+        if (std::abs(cents(corrected, target)) <= chromaticMarginCents) {
+            frame.mono = tracked(corrected, target);
+            // Keep the existing phase reference and independent ring levels.
+            // Refresh a ring only with evidence from that specific order.
+            for (std::size_t i = 0; i < frame.harmonics.size(); ++i) {
+                auto& h = frame.harmonics[i];
+                if (carrierHz[i] <= 0.0 || h.detection != Detection::tracked ||
+                    h.targetHz <= 0.0 || h.hz <= 0.0) continue;
+                if (std::abs(cents(h.hz, carrierHz[i])) <= 24.0) {
+                    h.hz = carrierHz[i];
+                    h.cents = cents(h.hz, h.targetHz);
+                }
+            }
+        }
+    }
+    if (onsetActive && postDipHz_ > 0.0) {
+        motionCount_ = motionHead_ = motionFollowHops_ = 0;
+        return;
+    }
     // An envelope rise can span many hops of a peg turn. Keep the measured
     // peaks for corroboration while the attack clamp holds the estimate.
     if (onsetActive && (!automaticMic || (!checkLag && motionOutputHz_ <= 0.0))) {

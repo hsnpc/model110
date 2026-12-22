@@ -4,6 +4,7 @@ namespace model110::detail {
 
 void MonoEngine::clearMonoTrackState() noexcept {
     attack_ = {};
+    decay_ = {};
     recoveredBank_.reset();
     recoveredSequence_ = 0;
     recoveredHz_ = recoveredTarget_ = 0.0;
@@ -223,6 +224,7 @@ Frame MonoEngine::analyse(Frame& result, const PeakFrame& peaks, const Spectrum&
         }
     }
     if (settlingMic && ctx_.onsetActiveHops_ == 0) {
+        decay_ = {};
         if (&spectrum != &ctx_.long_ && input_.end_ >= longSize) {
             ctx_.long_.learnIdleFloor(input_.ring_, input_.end_, ctx_.config_.noiseSuppression);
         }
@@ -418,6 +420,7 @@ Frame MonoEngine::finishMonoFrame(Frame& result,
     const double establishedHz = hmm_.isVoiced() && hmm_.voicedHops_ >= 24 ? hmm_.activeHz_ : 0.0;
     Frame published = selectAndPublish(hop, result, hmmEnvRms);
     recoverPartialSeries(published, hop, nsdf, establishedHz);
+    measureDecay(published, hop);
     return published;
 }
 

@@ -631,9 +631,33 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
                                                      p0AmpFrac >= candBandStrongest * 0.35 &&
                                                      k4Amp >= p0AmpFrac * 0.08 && k2Amp > 0.0 &&
                                                      k4Amp >= k2Amp * 2.4);
-                    const int strongAdjCoprimePair = (hasUnitStep && strongCoprimeHits >= 1) ? 1 : 0;
+                    // Two weak lines beside the fourth partial can simulate a
+                    // lower comb during a window change. Preserve an established
+                    // carrier only if the time-domain period independently agrees.
+                    // A re-strike must keep the lower-root veto. Compare power
+                    // with a disjoint, earlier block in the same input ring.
+                    const auto fading = [&]() noexcept {
+                        const std::size_t n = input_.hop_;
+                        if (input_.end_ < 10 * n || 10 * n > ringSize) return false;
+                        double recentPower = 0.0, priorPower = 0.0;
+                        for (std::size_t j = 0; j < 3 * n; ++j) {
+                            const auto i = input_.end_ - 1 - j;
+                            const double a = input_.ring_[i & (ringSize - 1)];
+                            const double b = input_.ring_[(i - 7 * n) & (ringSize - 1)];
+                            recentPower += a * a;
+                            priorPower += b * b;
+                        }
+                        return recentPower < priorPower * 0.80;
+                    };
+                    const bool steadyFourth = divM == 4 && nonMultHits == 2 && isActiveContinuation &&
+                        upperHarmCnt >= 3 &&
+                        hmm_.voicedHops_ >= 6 && lockIn_.isActive() && lockIn_.maxConfidence() >= 0.80 &&
+                        !lockIn_.hasPartialSurge() && nsdf.valid && nsdf.clarity >= 0.90 &&
+                        std::abs(cents(nsdf.hz, refinedHz)) <= 15.0 &&
+                        std::abs(cents(prevHz, refinedHz)) <= 15.0 && fading();
+                    const bool strongAdjCoprimePair = hasUnitStep && strongCoprimeHits >= 1;
                     if ((nonMultHits >= 3 && coprimePrimeHits >= 1) ||
-                        (nonMultHits >= 2 && strongAdjCoprimePair >= 1) ||
+                        (nonMultHits >= 2 && strongAdjCoprimePair && !steadyFourth) ||
                         speakerCut234Triad) {
                         dominatedByUpperFundamental = true;
                         break;
