@@ -121,14 +121,24 @@ private:
                                  double liveOctaveUpHz = 0.0,
                                  double legatoTargetHz = 0.0) const;
 
-    // strobe.cpp
+    // settling.cpp
+    struct CycleObservation {
+        std::uint64_t end = 0;
+        double target = 0.0, live = 0.0, level = 0.0;
+        double center = 0.0, output = 0.0;
+        unsigned age = 0;
+    } cycle_{};
     // Short-lived evidence for consecutive published observations only.
     struct TurnObservation {
         std::uint64_t end = 0;
         double hz = 0.0, target = 0.0, level = 0.0;
         unsigned bridges = 0;
     } turn_{};
+    void balanceBass(Pitch& pitch, const HopEvidence& hop, double lag) const noexcept;
+    bool followCycle(Pitch& pitch, double guide, double gate, bool continuing) noexcept;
     void refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept;
+
+    // strobe.cpp
     bool trebleCarrier(double guide, double gate, double& hz) const noexcept;
     SustainPhase sustainPhase(double target) const noexcept;
     double stepQuadraturePitchLoop(const SwipeCandidate& cand,

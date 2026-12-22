@@ -28,4 +28,5 @@ set(TUNER_CORE_SOURCES
     poly/string_tracker.cpp
     realtime_tuner.cpp
     tuner.cpp
+    mono/settling.cpp
 )
