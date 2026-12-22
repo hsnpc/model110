@@ -7,16 +7,17 @@ namespace {
 // Estimate slopes separately on each side of a common amplitude minimum.
 // No phase difference across the minimum enters either fit.
 struct LocalSlope {
-    double offset, level, spread;
+    double offset, level, spread, change;  // Signed change between consecutive slopes.
 };
 
-LocalSlope localSlope(const FrontEnd& input, std::uint64_t end, double guide) noexcept {
-    const std::size_t n = input.hop_;
+LocalSlope localSlope(const FrontEnd& input, std::uint64_t end, double guide,
+                      std::size_t width = 0) noexcept {
+    const std::size_t n = width ? width : input.hop_;
     const double w = tau * guide / input.rate_;
     const double c = std::cos(w), s = std::sin(w);
     const double cw = std::cos(tau / (2 * n)), sw = std::sin(tau / (2 * n));
     double re = 1.0, im = 0.0, wr = 1.0, wi = 0.0;
-    // Three 2-hop Hann windows at half-hop spacing.
+    // Three Hann windows, each 2n wide, at n/2 spacing.
     std::array<double, 3> x{}, y{};
     const auto start = end - 3 * n;
     for (std::size_t i = 0; i < 3 * n; ++i) {
@@ -40,7 +41,109 @@ LocalSlope localSlope(const FrontEnd& input, std::uint64_t end, double guide) no
         return cents(guide + step * input.rate_ * 2.0 / (tau * n), guide);
     };
     const double f = slope(0), g = slope(1);
-    return {0.5 * (f + g), std::hypot(x[1], y[1]) / n, std::abs(f - g)};
+    return {0.5 * (f + g), std::hypot(x[1], y[1]) / n, std::abs(f - g), g - f};
+}
+
+// Distinguish a repeating turn from a single tuning adjustment. Walk the
+// recent carrier backwards, re-centering the phase fit on each observation.
+// Require two complete, opposing legs of similar size and stable energy.
+double oscillatingLine(const FrontEnd& input, double guide, double gate) noexcept {
+    const auto n = input.hop_;
+    if (guide * n < 5.0 * input.rate_ || 2.0 * guide > 0.39 * input.rate_ ||
+        input.end_ < 44 * n || 44 * n > ringSize) return 0.0;
+    const auto now = localSlope(input, input.end_, guide);
+    if (now.level < 3.0 * gate || std::abs(now.offset) > 14.0 || now.spread > 4.0)
+        return 0.0;
+    double last = now.offset;
+    double lo = last, hi = last;
+    double peak[3]{};
+    unsigned peakAge[3]{};
+    unsigned highAt = 0, lowAt = 0;
+    double recentTravel = 0.0;
+    unsigned count = 0;
+    int dir = 0;
+    for (unsigned j = 1; j <= 40; ++j) {
+        const double center = guide * std::exp2(last / 1200.0);
+        const auto old = localSlope(input, input.end_ - j * n, center);
+        if (old.level < 0.44 * now.level || old.level > 1.9 * now.level ||
+            old.spread > 4.75 || std::abs(old.offset) > 9.5) return 0.0;
+        if (j <= 2) recentTravel = std::max(recentTravel, std::abs(old.offset));
+        last += old.offset;
+        // Stop early on a settled pitch.
+        if (j == 5 && hi - lo < 1.0 && std::abs(last - now.offset) < 1.0) return 0.0;
+        if ((dir >= 0 && last < hi - 3.0) || (dir <= 0 && last > lo + 3.0)) {
+            const int next = dir != 0 ? -dir : (last < hi - 3.0 ? -1 : 1);
+            if (dir != 0) {
+                peakAge[count] = next < 0 ? highAt : lowAt;
+                peak[count++] = next < 0 ? hi : lo;
+            }
+            dir = next;
+            if (count == 3) break;
+            hi = lo = last;
+            highAt = lowAt = j;
+        }
+        if (last < lo) { lo = last; lowAt = j; }
+        if (last > hi) { hi = last; highAt = j; }
+    }
+    if (count < 3) return 0.0;
+    // At 42 observations/s, this is roughly 1.6 to 2.8 Hz. A single
+    // reversal, a faster modulation or a moving center is insufficient.
+    const unsigned first = peakAge[1] - peakAge[0], second = peakAge[2] - peakAge[1];
+    const double span = std::abs(peak[1] - peak[0]);
+    if (first < 5 || second < 5 || first > second + 4 || second > first + 4 ||
+        first + second < 15 || first + second > 26 || span < 14.0 || span > 48.0 ||
+        std::abs(peak[0] - peak[2]) > 7.0) return 0.0;
+    const double center = 0.5 * (peak[1] + peak[0]);
+
+    // The shorter, even-width fit is about 3/4 of a hop more recent.
+    // Require both the second harmonic and the signed slope to agree.
+    const double recent = guide * std::exp2(now.offset / 1200.0);
+    const auto half = 2 * ((n + 2) / 4);
+    const auto fresh = localSlope(input, input.end_, recent, half);
+    const auto upper = localSlope(input, input.end_, 2.0 * recent, half);
+    if (fresh.level < 0.8 * now.level || fresh.level > 1.2 * now.level ||
+        upper.level < std::max(2.0 * gate, 0.14 * fresh.level) ||
+        std::abs(upper.offset - fresh.offset) > 1.25 ||
+        std::abs(upper.change - fresh.change) > 0.6 || std::abs(fresh.offset) > 7.5 ||
+        std::abs(fresh.offset - 1.5 * now.change) > 2.2) return 0.0;
+    if (std::abs(now.offset + fresh.offset - center) > 0.70 * span) return 0.0;
+    for (unsigned k = 0; k < 3; ++k) {
+        const auto check = localSlope(input, input.end_ - peakAge[k] * n,
+                                      2.0 * guide * std::exp2(peak[k] / 1200.0));
+        if (check.level < 0.30 * upper.level || check.level > 2.0 * upper.level ||
+            std::abs(check.offset) > 3.0) return 0.0;
+    }
+    // Blend the observed line with the measured center of this cycle.
+    // No equal-tempered grid or stored pitch is used for this estimate.
+    // A completed cycle can stay in the window after the player stops.
+    // As both short phase slopes settle, follow the measured line fully.
+    const double speed = std::max(now.spread, 2.0 * fresh.spread);
+    const double fade = std::max(3.0 * speed, recentTravel);
+    const double weight = 0.60 + 0.40 * std::clamp(2.0 - fade, 0.0, 1.0);
+    const double shift = center + weight * (now.offset + fresh.offset - center);
+    return guide * std::exp2(shift / 1200.0);
+}
+
+// If the root drifts away from two clear upper orders during decay,
+// compare relative motion rather than forcing their pitches into tune.
+double handoffWeight(const FrontEnd& input, double hz, const LocalSlope& live,
+                     double gate) noexcept {
+    if (3 * hz >= 0.40 * input.rate_ || std::abs(live.offset) > 4.0) return 0.65;
+    const auto prev = localSlope(input, input.end_ - input.hop_, hz);
+    if (live.level > prev.level || live.level < 0.75 * prev.level) return 0.65;
+    const double sign = live.offset > 0 ? 1.0 : -1.0;
+    for (unsigned k = 2; k <= 3; ++k) {
+        const auto after = localSlope(input, input.end_, k * hz);
+        const auto before = localSlope(input, input.end_ - input.hop_, k * hz);
+        if (after.level < std::max(gate, 0.20 * live.level) ||
+            before.level < std::max(gate, 0.20 * prev.level) ||
+            before.spread > 1.0 || after.spread > 1.0 ||
+            std::abs(after.offset) > 8.0 ||
+            sign * (after.offset - live.offset) > -1.5 ||
+            sign * (after.offset - before.offset) > 0.15) return 0.65;
+    }
+    // Retain a slow response while the fundamental alone is drifting.
+    return 0.10;
 }
 
 // Look back at most 13 hops (~310 ms). This is a corroboration path for
@@ -166,10 +269,6 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
     const auto n = input_.hop_;
     const auto end = input_.end_;
     const bool continuing = turn_.end + n == end && turn_.target == pitch.targetHz;
-    // The slower multi-partial follower may take over after the correction.
-    // Finish a handoff only if it still trails the newly measured plateau.
-    if (motionOutputHz_ > 0.0 && !continuing) return;
-    if (!continuing && !hop.turnSupported) return;
     const double guide = hop.turnCandidateHz;
     const double lag = cents(guide, pitch.hz);
     if (noteTrackHops_ < 6 || semitoneOverlapHops_ || hop.semitoneSwitchOnset ||
@@ -180,6 +279,22 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
         return;
 
     const double gate = hop.baseGate;
+    // An independently verified cycle supersedes a stale plateau, even
+    // if the previous motion follower is still catching up.
+    if (!hop.hardPluckOnset && noteTrackHops_ >= 24 && std::abs(lag) <= 35.0) {
+        const double line = oscillatingLine(input_, guide, gate);
+        if (line > 0.0 && std::abs(cents(line, pitch.targetHz)) <= 50.0 &&
+            insideChromaticRange(line, ctx_.config_.referenceHz)) {
+            pitch = tracked(line, pitch.targetHz);
+            turn_ = {};
+            return;
+        }
+    }
+    // The slower multi-partial follower may take over after the correction.
+    // Finish a handoff only if it still trails the newly measured plateau.
+    if (motionOutputHz_ > 0.0 && !continuing) return;
+    if (!continuing && !hop.turnSupported) return;
+
     // During handoff the HMM can trail the new line. Center the phase
     // measurement on the last confirmed frequency, never on a stale winner.
     if (continuing) {
@@ -233,7 +348,9 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
             if (live.level >= std::max(gate, 0.45 * turn_.level) &&
                 live.spread < spread &&
                 std::abs(live.offset) < limit && (gap + live.offset) * gap > 0.0) {
-                const double shift = std::clamp(0.65 * live.offset, -4.0, 4.0);
+                const double weight = weak || hop.hardPluckOnset ? 0.65 :
+                    handoffWeight(input_, turn_.hz, live, gate);
+                const double shift = std::clamp(weight * live.offset, -4.0, 4.0);
                 const double next = turn_.hz * std::exp2(shift / 1200.0);
                 if (std::abs(cents(next, pitch.targetHz)) <= chromaticMarginCents &&
                     insideChromaticRange(next, ctx_.config_.referenceHz)) {
