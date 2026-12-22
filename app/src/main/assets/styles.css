@@ -3780,6 +3780,7 @@ input[type="range"].clean-slider::-moz-range-thumb {
 .m90-about-dlg {
   width: min(428px, calc(100% - 20px)) !important;
 }
+.m90-about-dlg[data-subview="privacy"],
 .m90-about-dlg[data-subview="history"] {
   /* Older WebViews keep the smaller About screen's initial top offset. */
   position: fixed;
@@ -3788,6 +3789,7 @@ input[type="range"].clean-slider::-moz-range-thumb {
   margin: auto;
   max-height: min(420px, 70vh, calc(100% - var(--safe-top) - var(--safe-bottom) - 20px));
 }
+.m90-about-dlg[data-subview="privacy"] .slim-dlg-body,
 .m90-about-dlg[data-subview="history"] .slim-dlg-body {
   touch-action: pan-y;
 }
@@ -3932,6 +3934,18 @@ input[type="range"].clean-slider::-moz-range-thumb {
   cursor: not-allowed;
 }
 
+#aboutPrivacyView p, #aboutPrivacyView li { -webkit-user-select: text; user-select: text; }
+#aboutPrivacyView {
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-wrap: break-word;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#aboutPrivacyView p, #aboutPrivacyView ol { margin: 0; }
+#aboutPrivacyView ol { padding-left: 1.6em; }
+#aboutPrivacyView li { margin-top: 0.65em; }
 #helpDialogBody, #lblPrivacyBody {
   word-break: keep-all;
 }

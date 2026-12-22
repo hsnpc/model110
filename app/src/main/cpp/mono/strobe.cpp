@@ -873,7 +873,12 @@ double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
         const double delta = cents(cand.hz, base);
         if (std::abs(delta) > 0.4 && std::abs(delta) < 26.0) {
             const double shift = settledCarrier(input_, base, baseGate, delta);
-            if (std::abs(shift) < 25.0 && std::abs(shift) >= 1.2) {
+            // At a vibrato extremum a short plateau can momentarily
+            // oppose the running trajectory. If so, let the ordinary
+            // tracker reverse first before accelerating a small step.
+            const bool againstMotion = monoKalman_.vel * shift < 0.0 &&
+                std::abs(monoKalman_.vel) * dt > 0.2 * std::abs(shift);
+            if (!againstMotion && std::abs(shift) < 25.0 && std::abs(shift) >= 1.2) {
                 landing = shift;
                 pegCatchupHops_ = std::max(pegCatchupHops_, 3u);
             }

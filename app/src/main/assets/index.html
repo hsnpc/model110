@@ -1433,7 +1433,7 @@
             <p id="aboutLeadDesc" class="m90-about-lead" data-i18n="aboutLeadDesc">An everyday and precision instrument tuner.</p>
             <p id="aboutSubDesc" class="m90-about-sub" data-i18n="aboutSubDesc">Tune quickly and easily on a clean, clear screen.</p>
           </div>
-          <span class="m90-version-pill font-mono-num">v0.0.18</span>
+          <span class="m90-version-pill font-mono-num">v0.1.0</span>
         </div>
         <div class="m90-about-divider"></div>
         <div class="m90-about-actions">
@@ -1454,159 +1454,22 @@
 
       <div id="aboutHistoryView" hidden>
         <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.18</span>
+          <span class="m90-changelog-ver font-mono-num">v0.1.0</span>
           <ul class="m90-changelog-list">
-            <li data-i18n="changelog018_1">MONO catches up faster when the pitch settles after a tuning adjustment</li>
-            <li data-i18n="changelog018_2">Reduced pitch jumps as the sound returns after a deep beat minimum</li>
-            <li data-i18n="changelog018_3">Improved tracking of fading notes when the second or third harmonic remains strong</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.17</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog017_1">MONO follows fading notes longer while the fundamental is still audible</li>
-            <li data-i18n="changelog017_2">Reduced dropouts when a steady low note resembles a harmonic of a lower pitch</li>
-            <li data-i18n="changelog017_3">Faster fine tuning response when the sound returns after a deep beat minimum</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.16</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog016_1">MONO picks up more quiet attacks and short notes on plucked strings and tuned percussion</li>
-            <li data-i18n="changelog016_2">Improved detection near power-line harmonics and tracking of fading high notes</li>
-            <li data-i18n="changelog016_3">Reduced false low notes when bass strings ring together through a pickup</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.15</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog015_1">MONO picks up fast changes between high notes more reliably</li>
-            <li data-i18n="changelog015_2">Strong noise suppression now detects more quiet notes at the top of the range</li>
-            <li data-i18n="changelog015_3">Reduced false octave jumps when a harmonic swells and improved tracking of new octave attacks</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.14</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog014_1">MONO recognizes wider pitch changes while the previous note rings</li>
-            <li data-i18n="changelog014_2">Reduced false bass readings from overlapping notes and jumps to bright overtones</li>
-            <li data-i18n="changelog014_3">Updated Android 16 support for screen edges, Back navigation and microphone handling</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.13</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog013_1">MONO follows new notes more reliably over ringing strings and tines</li>
-            <li data-i18n="changelog013_2">Reduced false bass readings and jumps to higher partials during decay</li>
-            <li data-i18n="changelog013_3">Faster tuning response when several partials move together</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.12</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog012_1">MONO picks up quick note changes more reliably while the previous note rings</li>
-            <li data-i18n="changelog012_2">Reduced jumps to high overtones on instruments such as the kalimba</li>
-            <li data-i18n="changelog012_3">Improved octave recognition when the lower note is still audible</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.11</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog011_1">MONO uses the spacing of a ringing string’s overtones to distinguish new high notes</li>
-            <li data-i18n="changelog011_2">Reduced jumps to the fourth or fifth harmonic during tuning</li>
-            <li data-i18n="changelog011_3">Standard mode checks for faint high notes masked by piano action noise</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.10</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog010_1">MONO keeps the original note more reliably when its third harmonic grows louder</li>
-            <li data-i18n="changelog010_2">Improved note recovery during tuning when the fundamental briefly weakens</li>
-            <li data-i18n="changelog010_3">Checks for a separate high note before favoring the lower pitch</li>
-            <li data-i18n="changelog010_4">Reduced false low readings on sustained bass notes with clear harmonics</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.9</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog009_1">MONO responds faster to sustained tuning movements when the pitch reading stalls</li>
-            <li data-i18n="changelog009_2">Improved tracking using consistent motion across several partials</li>
-            <li data-i18n="changelog009_3">Preserved the existing note detection and independent harmonic strobe safeguards</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.8</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog008_1">MONO detects short high notes more reliably, even with a sharp impact at the start</li>
-            <li data-i18n="changelog008_2">Reduced overtone errors on pitched percussion, plucked strings and ringing glass</li>
-            <li data-i18n="changelog008_3">Improved pitch tracking on bowed strings and bass notes with a weak fundamental</li>
-            <li data-i18n="changelog008_4">Improved upward octave changes when a lower note is still ringing</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.7</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog007_1">MONO tracks fine tuning adjustments faster with fewer dropouts</li>
-            <li data-i18n="changelog007_2">Improved MONO detection of short C7–C8 notes and resonant pitched percussion</li>
-            <li data-i18n="changelog007_3">Extended MONO detection at both ends of C0–C8 across the 390–490 Hz A4 range</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.6</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog006_1">Improved initial detection of soft high notes in MONO and fixed missed notes around 1,150–1,160 Hz</li>
-            <li data-i18n="changelog006_2">Stopped holding the previous note after MONO confirms a new high note</li>
-            <li data-i18n="changelog006_3">Aligned the input and reference signals in time for strobe phase calculations</li>
-            <li data-i18n="changelog006_4">Separated MONO and POLY processing into independent modules</li>
-            <li data-i18n="changelog006_5">Reduced the height of the version history window and enabled vertical scrolling</li>
-            <li data-i18n="changelog006_6">Fixed a tuning display error in older WebViews without rounded rectangle support</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.5</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog005_1">Added conditional 48 kHz split-band high-frequency harmonic sidecar (4.5-19.2 kHz 2f-4f verification & strobe sync with zero bass CPU overhead)</li>
-            <li data-i18n="changelog005_2">Enhanced top-octave sensitivity, key-knock rejection, and all-register legato & upward-octave transitions</li>
-            <li data-i18n="changelog005_3">Improved buzzing-string and short high-pluck detection while reducing multi-string octave and subharmonic jumps</li>
-            <li data-i18n="changelog005_4">Refined Standard and Strong noise suppression phase-consensus stability and balance, and more</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.4</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog004_1">Improved fine tuning responsiveness during late decay</li>
-            <li data-i18n="changelog004_2">Improved ultra-high-register pitch detection</li>
-            <li data-i18n="changelog004_3">Improved preset auto-snap range, semitone boundary display, and more</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.3</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog003_1">Improved tuning responsiveness during sustain and decay</li>
-            <li data-i18n="changelog003_2">Enhanced low-frequency sensitivity, accuracy, and harmonic strobe sync</li>
-            <li data-i18n="changelog003_3">Improved 50/60 Hz mains-hum rejection, chromatic CPU optimization, and more</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.2</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog002_1">Improved low-frequency tracking accuracy and ambient noise suppression</li>
-            <li data-i18n="changelog002_2">Optimized performance and UI responsiveness</li>
-            <li data-i18n="changelog002_3">Improved settings options and UI</li>
-          </ul>
-        </div>
-        <div class="m90-changelog-entry">
-          <span class="m90-changelog-ver font-mono-num">v0.0.1</span>
-          <ul class="m90-changelog-list">
-            <li data-i18n="changelog001_1">Initial working build</li>
-            <li data-i18n="changelog001_2">Optical strobe and polyphonic (POLY) tuning</li>
-            <li data-i18n="changelog001_3">Built-in mic and external USB / line input</li>
+            <li data-i18n="changelog0100_1">First closed test launched</li>
           </ul>
         </div>
       </div>
 
       <div id="aboutPrivacyView" hidden>
-        <p id="lblPrivacyBody" data-i18n="aboutPrivacyBody" style="margin:0; font-size:12.5px; line-height:1.56;">This app never collects, stores, or transmits any personal data or microphone audio, and contains zero ads or analytics SDKs.</p>
+        <p id="lblPrivacyBody" data-i18n="aboutPrivacyBody">Instrument Tuner 110 ("the App") does not collect, transmit, or share any personal or device data.</p>
+        <ol>
+          <li data-i18n="privacyCollection">Data Collection &amp; Sharing: None. The App collects no personal information and contains no third-party analytics or advertising SDKs.</li>
+          <li data-i18n="privacyMic">Microphone Access: Audio is processed entirely on your device for real-time pitch detection. No audio recordings are saved or transmitted.</li>
+          <li data-i18n="privacyStorage">Local Preferences: User settings and custom presets are stored locally (localStorage) and are removed when the App is uninstalled. Android system backups may retain these settings.</li>
+          <li data-i18n="privacyContact">Contact: https://github.com/hsnpc/model110/issues</li>
+          <li data-i18n="privacyDate">Effective Date: December 22, 2026</li>
+        </ol>
       </div>
     </div>
    </dialog>
