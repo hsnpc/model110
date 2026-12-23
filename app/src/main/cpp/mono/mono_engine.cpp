@@ -45,6 +45,7 @@ void MonoEngine::resetNoteLoopOnly() noexcept {
     turn_ = {};
     carrierRun_ = {};
     stackRun_ = {};
+    sparseRun_ = {};
     lastMonoHz_ = 0.0;
     lastTargetHz_ = 0.0;
     lastClarity_ = 0.0;

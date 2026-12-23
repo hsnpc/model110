@@ -142,6 +142,11 @@ private:
         std::uint64_t end = 0;
         double target = 0.0;
     } stackRun_{};
+    struct SparseRun {
+        std::uint64_t end = 0;
+        double target = 0.0, offset = 0.0;
+        unsigned age = 0;
+    } sparseRun_{};
     bool followPlateau(Pitch& pitch, double guide, double gate) noexcept;
     bool followCarrier(Pitch& pitch, double guide, double lag, double gate) noexcept;
     void balanceBass(Pitch& pitch, const HopEvidence& hop, double lag) const noexcept;

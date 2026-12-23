@@ -339,6 +339,9 @@ double stackBrake(const FrontEnd& input, const LockInStrobeBank& bank, double hz
         group * velocity >= 0.0 || std::abs(group) < 1.5) return 0.0;
     const auto root = localSlope(input, input.end_, hz);
     const double sign = std::copysign(1.0, group);
+    // Even a quiet fundamental can reveal that the upper group is
+    // moving independently. Avoid a one-hop kick against that line.
+    const double limit = root.level >= gate && sign * root.offset < -1.5 ? 0.9 : 3.0;
     double support = std::abs(group);
     unsigned repeated = 0;
     for (unsigned k = 2; k <= 4; ++k) {
@@ -353,7 +356,7 @@ double stackBrake(const FrontEnd& input, const LockInStrobeBank& bank, double hz
         if (prior.spread < 2.5 && sign * (prior.offset - correction) > 1.0)
             ++repeated;
     }
-    return repeated >= 2 ? sign * std::min(3.0, support) : 0.0;
+    return repeated >= 2 ? sign * std::min(limit, support) : 0.0;
 }
 
 // A very strong fundamental with sparse upper partials may outrun
@@ -393,6 +396,58 @@ double sparseMotion(const FrontEnd& input, const LockInStrobeBank& bank,
             live = true;
     }
     return confirmed >= 2 && live ? 0.4 * low : 0.0;
+}
+
+// A sparse upper stack may fade before the root finishes moving. Recover
+// the remaining distance only while the phase and both recent fits still
+// support the movement. Never carry the last correction as a measurement.
+double sparseResidual(const FrontEnd& input, const LockInStrobeBank& bank,
+                      double hz, double gate, double lag, double velocity,
+                      double previous, unsigned age) noexcept {
+    if (std::abs(lag) > 1.5 || lag * velocity <= 0.0 ||
+        bank.trackConfidence(0) < 0.85 || !bank.trackOnSlewCrest(0) ||
+        6 * hz >= 0.40 * input.rate_) return 0.0;
+    const double low = bank.trackCentsRelativeTo(0, hz);
+    if (std::abs(low) < 2.0 || std::abs(low) > 10.0 || low * lag <= 0.0) return 0.0;
+    const auto n = input.hop_;
+    const auto end = input.end_;
+    const auto root = localSlope(input, end, hz);
+    const double sign = std::copysign(1.0, low);
+    if (root.level < 15 * gate || root.spread > 3.5 || root.offset * low <= 0.0)
+        return 0.0;
+    const auto prev = localSlope(input, end - n, hz);
+    // If the short fit has started to turn, allow a single half-size
+    // exit while both the full window and lock still agree. A sign
+    // change, falling confidence or an interrupted run ends it outright.
+    const bool active = previous * low > 0.0 && age < 3;
+    if (active && age > 0 && root.level >= 0.75 * prev.level &&
+        root.level <= 1.20 * prev.level && prev.spread < 1.5 &&
+        prev.offset * low > 0.0 && std::abs(root.offset - low) < 2.0 &&
+        (age == 2 || root.spread > 1.5)) {
+        return sign * std::min({0.5 * std::abs(previous), 0.6 * std::abs(low),
+                                std::abs(root.offset)});
+    }
+    if (root.spread > 1.5 || root.level < 0.85 * prev.level || root.level > 1.22 * prev.level ||
+        prev.spread > 2.5 || prev.offset * low <= 0.0) return 0.0;
+    // A fading, near-stationary residual during deceleration. Require the
+    // next two partials to support the root.
+    if (previous == 0.0 && std::abs(root.offset) < 2.0 &&
+        std::abs(prev.offset) > std::abs(root.offset) && prev.spread < 1.0) {
+        double group;
+        if (!upperGroup(bank, hz, 0, 3, 0.0, 0.75, 2, 3.0, 6.0, group) || group * low <= 0.0)
+            return 0.0;
+        for (unsigned k = 2; k <= 3; ++k) {
+            const auto line = localSlope(input, end, k * hz);
+            if (line.level > 0.06 * root.level || line.level < 0.5 * gate) return 0.0;
+        }
+        return sign * 0.65 * std::min(std::abs(lag), std::abs(root.offset));
+    }
+    if (!active || age >= 2 || sign * root.offset < std::abs(low) || sign * root.offset > std::abs(low) + 3.5 ||
+        sign * prev.offset < std::abs(low) - 2.0 || sign * prev.offset > 11.0) return 0.0;
+    const auto fresh = localSlope(input, end, hz, 2 * ((n + 2) / 4));
+    if (fresh.spread > 2.5 || std::abs(fresh.offset - root.offset) > 2.0 ||
+        fresh.level < 0.80 * root.level || fresh.level > 1.2 * root.level) return 0.0;
+    return std::clamp(0.8 * low, -4.0, 4.0);
 }
 
 }  // namespace
@@ -634,8 +689,22 @@ bool MonoEngine::followCarrier(Pitch& pitch, double guide, double lag, double ga
         if (std::abs(lag) > 4.0) {
             const auto half = 2 * ((n + 2) / 4);
             const auto fresh = localSlope(input_, end, hz, half);
-            if (std::abs(fresh.offset - root.offset) < 0.75 &&
-                followPlateau(pitch, guide, gate)) return true;
+            if (std::abs(fresh.offset - root.offset) < 0.75) {
+                // A reversal or vibrato crest can look stationary on the
+                // fundamental alone. Confirm the stop on recent upper
+                // partials before replacing the bounded carrier estimate.
+                const auto secondFit = localSlope(input_, end, 2 * hz, half);
+                const auto thirdFit = localSlope(input_, end, 3 * hz, half);
+                // A stable root across both windows can tolerate one drifting overtone.
+                const bool steadyRoot = fresh.spread < 0.25 && root.spread < 0.25 &&
+                    std::abs(fresh.offset - root.offset) < 0.25;
+                const bool secondAgrees = std::abs(secondFit.offset - fresh.offset) < 1.0;
+                const bool thirdAgrees = std::abs(thirdFit.offset - fresh.offset) < 1.0;
+                if (secondFit.level > gate && thirdFit.level > gate &&
+                    ((secondAgrees && thirdAgrees) ||
+                     (steadyRoot && (secondAgrees || thirdAgrees))) &&
+                    followPlateau(pitch, guide, gate)) return true;
+            }
         }
         if (recent) {
             // The long phase window can still describe the previous leg.
@@ -696,10 +765,10 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
     }
     if (noteTrackHops_ < 6) return;
     // Partial conflicts and small reversals can affect the published
-    // reading by less than one cent without changing filter history.
-    const auto apply = [&](double adjustment) {
+    // reading without changing filter history. Keep the default below a cent.
+    const auto apply = [&](double adjustment, double limit = 0.9) {
         if (adjustment == 0.0) return false;
-        const double hz = pitch.hz * std::exp2(std::clamp(adjustment, -0.9, 0.9) / 1200.0);
+        const double hz = pitch.hz * std::exp2(std::clamp(adjustment, -limit, limit) / 1200.0);
         if (std::abs(cents(hz, pitch.targetHz)) > chromaticMarginCents ||
             !insideChromaticRange(hz, ctx_.config_.referenceHz)) return false;
         pitch = tracked(hz, pitch.targetHz);
@@ -743,8 +812,26 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
                 return;
             }
         }
-        if (!repluckClampHops_ && guide * n >= 5.0 * input_.rate_ &&
-            apply(sparseMotion(input_, lockIn_, pitch.hz, gate, lag, monoKalman_.vel))) return;
+        if (!repluckClampHops_ && guide * n >= 5.0 * input_.rate_) {
+            const double offset = sparseMotion(input_, lockIn_, pitch.hz, gate, lag, monoKalman_.vel);
+            if (apply(offset)) {
+                if (!hop.onsetActive)
+                    sparseRun_ = {end, pitch.targetHz, std::clamp(offset, -0.9, 0.9), 0};
+                return;
+            }
+        }
+    }
+    if (!continuing && motionOutputHz_ <= 0.0 && hop.turnSupported &&
+        !repluckClampHops_ && !hop.hardPluckOnset && !hop.onsetActive && noteTrackHops_ >= 20 &&
+        guide * n >= 5.0 * input_.rate_ && std::abs(monoKalman_.vel) > 3.0) {
+        const bool recent = sparseRun_.end + n == end && sparseRun_.target == pitch.targetHz;
+        const double offset = sparseResidual(input_, lockIn_, pitch.hz, gate, lag, monoKalman_.vel,
+                                             recent ? sparseRun_.offset : 0.0, sparseRun_.age);
+        if (apply(offset, 4.0)) {
+            if (recent && sparseRun_.age < 2 && std::abs(offset) >= std::abs(sparseRun_.offset) * 0.75)
+                sparseRun_ = {end, pitch.targetHz, offset, sparseRun_.age + 1};
+            return;
+        }
     }
     // The slower multi-partial follower may take over after the correction.
     // Finish a handoff only if it still trails the newly measured plateau.
