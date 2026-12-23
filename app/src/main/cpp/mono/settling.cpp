@@ -698,11 +698,20 @@ bool MonoEngine::followCarrier(Pitch& pitch, double guide, double lag, double ga
                 // A stable root across both windows can tolerate one drifting overtone.
                 const bool steadyRoot = fresh.spread < 0.25 && root.spread < 0.25 &&
                     std::abs(fresh.offset - root.offset) < 0.25;
-                const bool secondAgrees = std::abs(secondFit.offset - fresh.offset) < 1.0;
-                const bool thirdAgrees = std::abs(thirdFit.offset - fresh.offset) < 1.0;
+                const double secondGap = std::abs(secondFit.offset - fresh.offset);
+                const double thirdGap = std::abs(thirdFit.offset - fresh.offset);
+                const double near = std::min(secondGap, thirdGap);
+                const double far = std::max(secondGap, thirdGap);
+                // When a strong line is just outside the agreement band, use
+                // the joint error budget of the two upper slopes. Keep the
+                // full trajectory test and require a quiet root in both fits.
+                const bool coherentStop = !recent && near < 1.0 &&
+                    secondGap * secondGap + thirdGap * thirdGap < 2.0 &&
+                    std::max(root.spread, fresh.spread) < 0.6 &&
+                    std::max(secondFit.spread, thirdFit.spread) < 1.0 &&
+                    std::min(secondFit.level, thirdFit.level) > 3.0 * gate;
                 if (secondFit.level > gate && thirdFit.level > gate &&
-                    ((secondAgrees && thirdAgrees) ||
-                     (steadyRoot && (secondAgrees || thirdAgrees))) &&
+                    (far < 1.0 || (steadyRoot && near < 1.0) || coherentStop) &&
                     followPlateau(pitch, guide, gate)) return true;
             }
         }
@@ -716,13 +725,28 @@ bool MonoEngine::followCarrier(Pitch& pitch, double guide, double lag, double ga
                 const auto fresh = localSlope(input_, end, hz, half);
                 const auto third = localSlope(input_, end, 3 * hz, half);
                 if (third.level > 3.0 * gate && std::abs(fresh.offset - upper.offset) > 2.0 &&
-                    third.offset * std::copysign(1.0, lag) < 0.5 * std::abs(lag))
-                    return false;
+                    third.offset * std::copysign(1.0, lag) < 0.5 * std::abs(lag)) {
+                    // A dispersive second harmonic can reverse before the
+                    // carrier. Retire the run here, but release part of the
+                    // correction on this hop if the root and third still
+                    // independently support it. Never extrapolate the exit.
+                    const double gap = cents(carrierRun_.hz, hz);
+                    if (upper.spread < 2.0 || third.offset * lag <= 0.0 ||
+                        fresh.offset * lag <= 0.0 || fresh.spread > 2.0 ||
+                        root.spread > 1.0 || third.spread > 2.0 ||
+                        std::abs(fresh.offset - root.offset) > 1.5 ||
+                        std::abs(gap) > 4.0) return false;
+                    shift = std::copysign(std::min({0.70 * std::abs(gap),
+                        std::abs(root.offset), std::abs(fresh.offset), 1.8}), lag);
+                    level = 0.0;
+                }
             }
         }
-        const double bound = recent ? std::abs(cents(carrierRun_.hz, hz)) + 3.0 : 3.0;
-        const double residual = std::min(std::abs(lag), std::abs(low));
-        shift = std::copysign(std::min(bound, (recent ? 0.80 : 0.55) * residual), lag);
+        if (level > 0.0) {
+            const double bound = recent ? std::abs(cents(carrierRun_.hz, hz)) + 3.0 : 3.0;
+            const double residual = std::min(std::abs(lag), std::abs(low));
+            shift = std::copysign(std::min(bound, (recent ? 0.80 : 0.55) * residual), lag);
+        }
     }
     const double next = hz * std::exp2(shift / 1200.0);
     if (std::abs(cents(next, pitch.targetHz)) > chromaticMarginCents ||
@@ -780,6 +804,32 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
         if (pitch.hz == before && motionOutputHz_ <= 0.0 && !continuing)
             apply(bassDrift(lockIn_, hop, noteTrackHops_, before, lag, monoKalman_.vel,
                             fletcher_.alphaB));
+        // A weak fundamental can cross a beat trough while its upper
+        // partials remain clear. Accept only a small measured residual
+        // when two observation lengths confirm the direction of travel.
+        const double vel = monoKalman_.vel;
+        if (pitch.hz == before && pitch.targetHz * n < 3.0 * input_.rate_ &&
+            !continuing && motionOutputHz_ <= 0.0 && hop.turnSupported &&
+            hop.onsetActive && !hop.hardPluckOnset && !repluckClampHops_ &&
+            noteTrackHops_ >= 16 && std::abs(vel) > 8.0 && std::abs(vel) < 30.0 &&
+            std::abs(lag) < 2.0) {
+            const auto root = localSlope(input_, end, before, 3 * n);
+            double sum = 0.0;
+            unsigned agreeing = 0;
+            for (int k = 2; k <= 4; ++k) {
+                const auto line = localSlope(input_, end, k * before, 3 * n);
+                const double stretch = fletcher_.stretchAtOrder(k - 1);
+                const double delta = line.offset - stretch;
+                if (line.level < 3 * hop.baseGate || line.spread > 1.0 ||
+                    (k == 2 && line.level < 5 * root.level) ||
+                    delta * vel <= 0.0 || std::abs(delta) > 2.0) return;
+                const auto recent = localSlope(input_, end, k * before, 2 * n);
+                if (recent.level > 3 * hop.baseGate && recent.spread < 2.0 &&
+                    (recent.offset - stretch) * vel > 0.0) ++agreeing;
+                sum += delta;
+            }
+            if (agreeing >= 2) apply(sum / 12.0, 0.25);
+        }
         return;
     }
     const double gate = hop.baseGate;
