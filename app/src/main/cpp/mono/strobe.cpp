@@ -620,6 +620,44 @@ void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand
     }
 }
 
+// Measure motion of the two harmonic groups about separate centers.
+// Agreement on relative motion matters more than the louder group's Hz.
+double MonoEngine::followSplit(const PartialTrack& prior, double gate, double& separation) const noexcept {
+    const double base = prior.carrier;
+    const double anchor = cents(prior.hz, base);
+    const auto n = input_.hop_;
+    if (base * n < 4 * input_.rate_ || 8 * base >= input_.rate_ * 0.4 ||
+        input_.end_ < 6 * n || 6 * n > ringSize) return 0.0;
+    double lower = 0.0, upper = 0.0;
+    int lowCount = 0, highCount = 0;
+    for (unsigned k : {1u, 2u, 3u, 6u, 7u, 8u}) {
+        const bool low = k <= 3;
+        const auto q = localSlope(input_, input_.end_, k * base, low ? n : 2 * n);
+        const double d = q.offset - fletcher_.stretchAtOrder(k - 1) - anchor;
+        if (low && q.level > 5 * gate && q.spread < 2.5 && std::abs(d) < 8.0) {
+            lower += d;
+            ++lowCount;
+        } else if (!low && q.level > 2 * gate && q.spread < 4.0 &&
+                   std::abs(d) < 18.0 && (separation == 0.0 || std::abs(d - separation) < 6.0)) {
+            upper += d;
+            ++highCount;
+        }
+    }
+    if (highCount < 2) return 0.0;
+    upper /= highCount;
+    if (separation == 0.0) {
+        if (std::abs(upper) < 4.0 || !lowCount) return 0.0;
+        separation = upper;
+    }
+    const double top = upper - separation;
+    if (!lowCount && (highCount != 3 || std::abs(top) > 4.0)) return 0.0;
+    const double bottom = lowCount ? lower / lowCount : top;
+    const bool agreeing = lowCount && bottom * top > 0.0 && std::abs(top - bottom) < 4.0;
+    const double move = agreeing && std::abs(bottom) > 2.5 ?
+        0.25 * (bottom + top) : 0.08 * bottom;
+    return prior.hz * std::exp2(std::clamp(move, -0.95, 0.95) / 1200.0);
+}
+
 // Resolve conflicting measurements without changing the Kalman history
 // used to acquire notes or drive the optical strobe.
 void MonoEngine::estimatePartialPitch(double prelimTarget, double baseGate, double innovation,
@@ -1079,6 +1117,10 @@ double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
     const double betaSpeed = isMic ? 0.165 : 0.185;
 
     if (landing != 0.0) fusedCents = monoKalman_.x + landing;
+    // The display may retire an old offset across a null. Never infer
+    // movement from the null, or compete with confirmed peg tracking.
+    partialMotionBlocked_ = commonNull || pegActiveOrCatchingUp || landing != 0.0 ||
+                            semitoneOverlapHops_ != 0 || !sameNoteTrack;
     if (isMic && sameNoteTrack && !commonNull && !cleanTreble &&
         semitoneOverlapHops_ == 0 && noteTrackHops_ >= 11 &&
         ctx_.config_.stringCount == 0 && ctx_.config_.lockedTargetHz <= 0.0 &&

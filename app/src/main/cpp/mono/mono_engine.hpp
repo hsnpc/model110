@@ -162,6 +162,19 @@ private:
         bool split = false;
     } partialEstimate_{};
 
+    // Output-only history. Keep the measured frequency in Hz, independent
+    // of any temporary semitone change in the candidate search.
+    struct PartialTrack {
+        std::uint64_t end = 0;
+        double target = 0.0, hz = 0.0, carrier = 0.0;
+        double separation = 0.0;
+        unsigned gaps = 0;
+        bool split = false;
+    } partialTrack_{};
+    bool partialMotionBlocked_ = false;
+    void publishPartial(Pitch& pitch, const HopEvidence& hop, bool originalCarrier) noexcept;
+    double followSplit(const PartialTrack& previous, double gate, double& separation) const noexcept;
+
     // strobe.cpp
     void estimatePartialPitch(double prelimTarget, double baseGate, double innovation,
                               double median, double lockCents, bool hasValidLock,
