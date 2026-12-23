@@ -622,13 +622,14 @@ void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand
 
 // Measure motion of the two harmonic groups about separate centers.
 // Agreement on relative motion matters more than the louder group's Hz.
-double MonoEngine::followSplit(const PartialTrack& prior, double gate, double& separation) const noexcept {
+double MonoEngine::followSplit(const PartialTrack& prior, double gate, double& separation) noexcept {
     const double base = prior.carrier;
     const double anchor = cents(prior.hz, base);
     const auto n = input_.hop_;
     if (base * n < 4 * input_.rate_ || 8 * base >= input_.rate_ * 0.4 ||
         input_.end_ < 6 * n || 6 * n > ringSize) return 0.0;
     double lower = 0.0, upper = 0.0;
+    std::array<PartialMotion::Group, 3> high{};
     int lowCount = 0, highCount = 0;
     for (unsigned k : {1u, 2u, 3u, 6u, 7u, 8u}) {
         const bool low = k <= 3;
@@ -639,6 +640,7 @@ double MonoEngine::followSplit(const PartialTrack& prior, double gate, double& s
             ++lowCount;
         } else if (!low && q.level > 2 * gate && q.spread < 4.0 &&
                    std::abs(d) < 18.0 && (separation == 0.0 || std::abs(d - separation) < 6.0)) {
+            high[k - 6] = {d, q.level};
             upper += d;
             ++highCount;
         }
@@ -655,7 +657,8 @@ double MonoEngine::followSplit(const PartialTrack& prior, double gate, double& s
     const bool agreeing = lowCount && bottom * top > 0.0 && std::abs(top - bottom) < 4.0;
     const double move = agreeing && std::abs(bottom) > 2.5 ?
         0.25 * (bottom + top) : 0.08 * bottom;
-    return prior.hz * std::exp2(std::clamp(move, -0.95, 0.95) / 1200.0);
+    const double step = partialMotion_.follow(input_.end_, n, prior.hz, move, high, anchor);
+    return prior.hz * std::exp2(std::clamp(step, -0.95, 0.95) / 1200.0);
 }
 
 // Resolve conflicting measurements without changing the Kalman history
@@ -1132,9 +1135,69 @@ double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
     } else {
         partialEstimate_ = {};
     }
+    // If the phase consensus dissolves, a lagging median can briefly
+    // reverse the measurement. Check the same partials before accepting
+    // that reversal. Only the parallel estimate sees this observation.
+    auto& history = partialMotion_.previous;
+    auto& residual = partialMotion_.residual;
+    const auto carry = residual;
+    residual = {};
+    const auto previous = history;
+    history = {};
+    const auto n = input_.hop_;
+    const bool available = isMic && !partialMotionBlocked_ && hasValidLock && !onsetActive && !cleanTreble &&
+        ctx_.config_.stringCount == 0 && ctx_.config_.lockedTargetHz <= 0.0 &&
+        !repluckClampHops_ && noteTrackHops_ > 12 && spectralRms > 2 * baseGate;
+    if (available) {
+        if (phaseAgrees && phase.crests >= 3) {
+            history = {input_.end_, prelimTarget, lockCents, monoKalman_.x};
+        } else if (!phaseAgrees && previous.target == prelimTarget && previous.end + n == input_.end_ &&
+                   input_.end_ >= 6 * n && 6 * n <= ringSize &&
+                   std::abs(previous.measured - lockCents) < 1.5 &&
+                   std::abs(lockCents - monoKalman_.x) < 6.0 &&
+                   std::abs(previous.before - monoKalman_.x) > 0.8 &&
+                   (monoKalman_.x - previous.before) * (lockCents - monoKalman_.x) > 0.0 &&
+                   (fusedCents - monoKalman_.x) * (lockCents - monoKalman_.x) < 0.0 &&
+                   std::abs(medCents - lockCents) > 3.0) {
+            const double root = prelimTarget * std::exp2(monoKalman_.x / 1200.0);
+            unsigned support = 0;
+            for (unsigned k = 1; k <= 8 && k * root < input_.rate_ * 0.4; ++k) {
+                const auto q = localSlope(input_, input_.end_, k * root, 2 * n);
+                const double line = monoKalman_.x + q.offset - fletcher_.stretchAtOrder(k - 1);
+                if (q.level > 2 * baseGate && q.spread < 3.0 && std::abs(line - lockCents) < 2.0)
+                    ++support;
+            }
+            if (support >= 3) {
+                auto alternative = monoKalman_;
+                const double obs = fusedCents + 0.4 * (lockCents - fusedCents);
+                const double revised = alternative.step(obs, kalmanCarrierAmp, gammaSnr, dt,
+                    ctx_.config_.inputProfile, fcMin, betaSpeed, verifiedPegFollow01);
+                corroboratedHz_ = prelimTarget * std::exp2(revised / 1200.0);
+            }
+        }
+    }
     const double prevKalX = monoKalman_.x;
     double outCents = monoKalman_.step(fusedCents, kalmanCarrierAmp, gammaSnr, dt,
                                        ctx_.config_.inputProfile, fcMin, betaSpeed, verifiedPegFollow01);
+    if (available && !phaseAgrees) {
+        double correction = 0.0;
+        if (corroboratedHz_ > 0.0) {
+            correction = cents(corroboratedHz_, prelimTarget) - outCents;
+        } else if (carry.end + n == input_.end_ && carry.target == prelimTarget &&
+                   (lockCents - outCents) * carry.cents > 0.0 &&
+                   (fusedCents - prevKalX) * carry.cents > 0.0) {
+            // The carrier is now catching up. Reduce the residual by at
+            // least a third of a cent per hop, never overshooting the PLL.
+            const double remaining = std::min(std::abs(carry.cents) - 1.0 / 3.0,
+                                              0.5 * std::abs(lockCents - outCents));
+            if (remaining > 0.0) {
+                correction = std::copysign(remaining, carry.cents);
+                corroboratedHz_ = prelimTarget * std::exp2((outCents + correction) / 1200.0);
+            }
+        }
+        if (std::abs(correction) < 1.5 && std::abs(correction) > 1.0 / 3.0)
+            residual = {input_.end_, prelimTarget, correction};
+    }
     if (noteTrackHops_ <= 12) {
         const double loBound = std::min(prevKalX, fusedCents);
         const double hiBound = std::max(prevKalX, fusedCents);

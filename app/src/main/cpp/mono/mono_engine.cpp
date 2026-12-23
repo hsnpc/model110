@@ -44,6 +44,8 @@ void MonoEngine::clearMonoTrackState() noexcept {
 void MonoEngine::resetNoteLoopOnly() noexcept {
     partialEstimate_ = {};
     partialTrack_ = {};
+    partialMotion_ = {};
+    corroboratedHz_ = 0.0;
     partialMotionBlocked_ = false;
     cycle_ = {};
     turn_ = {};
@@ -427,6 +429,7 @@ Frame MonoEngine::finishMonoFrame(Frame& result,
         reconcileResonance(hop, nsdf);
     }
     const double establishedHz = hmm_.isVoiced() && hmm_.voicedHops_ >= 24 ? hmm_.activeHz_ : 0.0;
+    corroboratedHz_ = 0.0;
     Frame published = selectAndPublish(hop, result, hmmEnvRms);
     recoverPartialSeries(published, hop, nsdf, establishedHz);
     measureDecay(published, hop);
@@ -439,6 +442,17 @@ Frame MonoEngine::finishMonoFrame(Frame& result,
         refineTurn(published.mono, hop);
     if (partialEstimate_.hz > 0.0 || partialTrack_.hz > 0.0)
         publishPartial(published.mono, hop, originalCarrier);
+    if (corroboratedHz_ > 0 && published.mono.hz == lastMonoHz_ &&
+        published.mono.detection == Detection::tracked && hop.chromaticMode && hop.turnSupported &&
+        published.mono.targetHz == lastTargetHz_ && !hop.semitoneSwitchOnset &&
+        !hop.confirmedTrebleRestrike && !hop.inAttackBlank && !hop.hardPluckOnset &&
+        motionOutputHz_ <= 0 && postDipHz_ <= 0 &&
+        std::abs(cents(corroboratedHz_, lastMonoHz_)) < 1.5 &&
+        std::abs(cents(corroboratedHz_, lastTargetHz_)) <= chromaticMarginCents &&
+        insideChromaticRange(corroboratedHz_, ctx_.config_.referenceHz))
+        published.mono = tracked(corroboratedHz_, lastTargetHz_);
+    else
+        partialMotion_.residual = {};
     return published;
 }
 
@@ -480,7 +494,8 @@ void MonoEngine::publishPartial(Pitch& pitch, const HopEvidence& hop, bool origi
             // On a fading track preserve the last offset only on the
             // original carrier. Do not keep a note alive or bypass onset.
             const double offset = cents(prior.hz, prior.carrier);
-            const double remaining = std::max(0.0, std::abs(offset) - 0.75);
+            const double remaining = std::max(0.0, std::abs(offset) -
+                partialMotion_.retire(input_.end_, input_.hop_, offset));
             hz = lastMonoHz_ * std::exp2(std::copysign(remaining, offset) / 1200.0);
             split = remaining > 0.0;
             gaps = prior.gaps + 1;

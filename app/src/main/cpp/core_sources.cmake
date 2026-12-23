@@ -29,4 +29,5 @@ set(TUNER_CORE_SOURCES
     realtime_tuner.cpp
     tuner.cpp
     mono/settling.cpp
+    mono/partial_motion.cpp
 )

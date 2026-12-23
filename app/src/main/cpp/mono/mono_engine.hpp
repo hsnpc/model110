@@ -4,6 +4,7 @@
 #include "dsp/kalman.hpp"
 #include "mono/evidence.hpp"
 #include "mono/stiffness.hpp"
+#include "mono/partial_motion.hpp"
 #include "mono/treble_sidecar.hpp"
 
 namespace model110::detail {
@@ -172,8 +173,10 @@ private:
         bool split = false;
     } partialTrack_{};
     bool partialMotionBlocked_ = false;
+    PartialMotion partialMotion_{};
+    double corroboratedHz_ = 0.0;
     void publishPartial(Pitch& pitch, const HopEvidence& hop, bool originalCarrier) noexcept;
-    double followSplit(const PartialTrack& previous, double gate, double& separation) const noexcept;
+    double followSplit(const PartialTrack& previous, double gate, double& separation) noexcept;
 
     // strobe.cpp
     void estimatePartialPitch(double prelimTarget, double baseGate, double innovation,
