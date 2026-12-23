@@ -849,7 +849,7 @@ static double clampedResidual(const FrontEnd& in, const FletcherStiffStringModel
                               double hz, double gate, double lag) noexcept {
     const auto n = in.hop_;
     if (hz * n < 2 * in.rate_ || hz * n > 4 * in.rate_ || model.stretchAtOrder(5) < 1.0 ||
-        std::abs(lag) < 0.85 || std::abs(lag) > 2.4) return 0.0;
+        std::abs(lag) < 0.5 || std::abs(lag) > 2.4) return 0.0;
     const auto second = localSlope(in, in.end_, 2 * hz, 2 * n);
     if (second.offset * lag >= 0.0 || second.level < 5 * gate || second.spread <= 0.8)
         return 0.0;
@@ -862,6 +862,13 @@ static double clampedResidual(const FrontEnd& in, const FletcherStiffStringModel
             line.spread > 1.25 || before.spread > 2.0 ||
             a * lag <= 0 || b * lag <= 0 || std::abs(a - lag) > 3.0 ||
             std::abs(a - b) > 1.7 || line.level < 0.6 * before.level) return 0.0;
+    }
+    // A line just starting to separate can expose a smaller residual.
+    // Limit the early blend to the onset of disagreement, before the
+    // second order has already slipped far from the other lines.
+    if (std::abs(lag) < 0.85) {
+        if (std::abs(second.offset) > 2.0 || second.spread > 1.5) return 0.0;
+        return 0.65 * lag;
     }
     return 0.9 * lag;
 }

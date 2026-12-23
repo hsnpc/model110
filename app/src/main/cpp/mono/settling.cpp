@@ -878,6 +878,49 @@ static double sustainedBass(const FrontEnd& input, double carrier, double gate, 
     return 0.90 * lag;
 }
 
+// Display only. Never add to a correction already applied on this hop.
+void MonoEngine::reconcileRoot(Pitch& pitch, const HopEvidence& hop) noexcept {
+    const auto n = input_.hop_;
+    const auto end = input_.end_;
+    const double hz = pitch.hz;
+    const double lag = cents(hop.turnCandidateHz, hz);
+    const double gate = hop.baseGate;
+    if (noteTrackHops_ < 15 || end < 9 * n || 9 * n > ringSize ||
+        2 * hz >= input_.rate_ * 0.4 || std::abs(lag) >= 8.0) return;
+    const auto publish = [&](SparseRun& state, double correction, unsigned age) {
+        const double next = hz * std::exp2(correction / 1200.0);
+        if (std::abs(cents(next, pitch.targetHz)) > chromaticMarginCents ||
+            !insideChromaticRange(next, ctx_.config_.referenceHz)) return;
+        state = {end, pitch.targetHz, correction, age};
+        pitch = tracked(next, pitch.targetHz);
+    };
+    const auto continuing = [&](const SparseRun& run) {
+        return run.end + n == end && run.target == pitch.targetHz && run.offset * lag > 0;
+    };
+
+    // The carrier may coast through a resolved fundamental toward an
+    // inharmonic second order. Start close to the crossing and give the
+    // spectrum full weight only after consecutive, same-direction fits.
+    const bool extending = continuing(rootRun_);
+    if (hz * n < 3 * input_.rate_ || lockIn_.trackConfidence(0) <= 0.7 ||
+        (!extending && (std::abs(lag) >= 2.0 || monoKalman_.vel * lag >= 0 ||
+                        std::abs(monoKalman_.vel) <= 5.0))) return;
+    const auto root = localSlope(input_, end, hz, 3 * n);
+    if (root.level <= 10 * gate || root.spread >= 0.6 || root.offset * lag <= 0 ||
+        std::abs(root.offset - lag) >= 0.7 ||
+        std::abs(cents(lockIn_.trackHz(0), hz) - root.offset) >= 0.7) return;
+    const auto upper = localSlope(input_, end, 2 * hz, 3 * n);
+    if (upper.level <= gate || upper.level * 2 >= root.level || upper.spread >= 1 ||
+        upper.offset * root.offset >= 0 || std::abs(upper.offset) <= 1 ||
+        std::abs(root.offset - upper.offset) <= 2.5) return;
+    const auto a = localSlope(input_, end, hz, 2 * n);
+    const auto b = localSlope(input_, end, 2 * hz, 2 * n);
+    if (a.level > 10 * gate && b.level > gate && a.level > 2 * b.level &&
+        a.spread < 1.25 && b.spread < 1 && std::abs(a.offset - b.offset) > 2.5 &&
+        std::abs(a.offset - root.offset) < 0.85 && std::abs(b.offset - upper.offset) < 1)
+        publish(rootRun_, (extending ? 1.0 : 0.5) * lag, 0);
+}
+
 void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
     const auto n = input_.hop_;
     const auto end = input_.end_;

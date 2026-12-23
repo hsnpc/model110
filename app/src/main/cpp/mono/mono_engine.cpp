@@ -53,6 +53,7 @@ void MonoEngine::resetNoteLoopOnly() noexcept {
     carrierRun_ = {};
     stackRun_ = {};
     clampRun_ = {};
+    rootRun_ = {};
     sparseRun_ = {};
     reversalRun_ = {};
     lastMonoHz_ = 0.0;
@@ -461,6 +462,12 @@ Frame MonoEngine::finishMonoFrame(Frame& result,
         published.mono = tracked(fallback, lastTargetHz_);
     else
         partialMotion_.residual = {};
+    if (published.mono.detection == Detection::tracked && published.mono.hz == lastMonoHz_ &&
+        published.mono.targetHz == lastTargetHz_ && hop.turnSupported && hop.turnCandidateHz > 0.0 &&
+        hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic &&
+        !hop.semitoneSwitchOnset && !hop.inAttackBlank && !hop.confirmedTrebleRestrike &&
+        !hop.hardPluckOnset && !semitoneOverlapHops_ && postDipHz_ <= 0.0 && motionOutputHz_ <= 0.0)
+        reconcileRoot(published.mono, hop);
     return published;
 }
 

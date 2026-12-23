@@ -147,7 +147,8 @@ private:
         std::uint64_t end = 0;
         double target = 0.0, offset = 0.0;
         unsigned age = 0;
-    } sparseRun_{};
+    } sparseRun_{}, rootRun_{};
+    void reconcileRoot(Pitch& pitch, const HopEvidence& hop) noexcept;
     struct ReversalRun {
         std::uint64_t end = 0;
         double target = 0.0, offset = 0.0, carrier = 0.0;
