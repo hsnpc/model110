@@ -477,6 +477,7 @@ void MonoEngine::publishPartial(Pitch& pitch, const HopEvidence& hop, bool origi
     double hz = partialEstimate_.hz;
     double separation = 0.0;
     bool split = partialEstimate_.split;
+    bool measuredSplit = false;
     unsigned gaps = 0;
     // A phase estimate can cross a search-grid boundary while the note
     // selected for display is unchanged. Recheck the actual carrier.
@@ -489,6 +490,7 @@ void MonoEngine::publishPartial(Pitch& pitch, const HopEvidence& hop, bool origi
         if (next > 0.0 && (!accept || std::abs(cents(next, prior.hz)) > 0.4 ||
                           std::abs(cents(hz, prior.hz)) > 0.6)) {
             hz = next;
+            measuredSplit = true;
             split = true;
         } else if (!accept && prior.gaps < 19) {
             // On a fading track preserve the last offset only on the
@@ -524,8 +526,8 @@ void MonoEngine::publishPartial(Pitch& pitch, const HopEvidence& hop, bool origi
         }
     }
     // Limit only the correction's handoff on a nearly stationary carrier.
-    // A moving carrier, note switch or reattack takes precedence.
-    if (same && split && prior.split && ctx_.hardOnsetHops_ < 14u && std::abs(cents(lastMonoHz_, prior.carrier)) <= 1.0) {
+    // followSplit already bounded measured steps. Limit only unverified handoffs here.
+    if (!measuredSplit && same && split && prior.split && ctx_.hardOnsetHops_ < 14u && std::abs(cents(lastMonoHz_, prior.carrier)) <= 1.0) {
         const double delta = cents(hz, prior.hz);
         if (std::abs(delta) > 0.95)
             hz = prior.hz * std::exp2(std::copysign(0.95, delta) / 1200.0);
