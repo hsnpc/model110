@@ -147,6 +147,84 @@ double handoffWeight(const FrontEnd& input, double hz, const LocalSlope& live,
     return 0.10;
 }
 
+// When a low order separates from several higher ones, an apparent
+// turn can be a change in which partial carries the most energy.
+// Measure a coherent group, bounding both spread and distance from
+// the published pitch. Indices here are zero-based.
+bool upperGroup(const LockInStrobeBank& bank, double hz, unsigned first, unsigned count,
+                double stretch, double confidence, unsigned requiredCrests,
+                double maxSpread, double limit, double& mean) noexcept {
+    double lo = limit, hi = -limit, sum = 0.0;
+    unsigned crests = 0;
+    for (unsigned i = first; i < first + count; ++i) {
+        if (bank.trackConfidence(i) <= confidence) return false;
+        const double order = i + 1.0;
+        const double shift = bank.trackCentsRelativeTo(i, hz) - stretch * (order * order - 1.0);
+        if (std::abs(shift) >= limit) return false;
+        lo = std::min(lo, shift);
+        hi = std::max(hi, shift);
+        sum += shift;
+        if (bank.trackOnSlewCrest(i)) ++crests;
+    }
+    if (crests < requiredCrests || hi - lo >= maxSpread || lo * hi <= 0.0) return false;
+    mean = sum / count;
+    return true;
+}
+
+double bassDrift(const LockInStrobeBank& bank, const HopEvidence& hop, unsigned age,
+                 double hz, double lag, double velocity, double stretch) noexcept {
+    if (age < 16 || std::abs(velocity) < 5.0 || std::abs(velocity) > 90.0) return 0.0;
+    const double root = bank.trackConfidence(0);
+    // With a very weak root, 2f can keep pulling the tracker after
+    // the other orders settle. Require all four upper crests against it.
+    if (root < 0.25 && bank.trackConfidence(1) > 0.60 && age >= 24 &&
+        hop.turnSupported && std::abs(velocity) > 10.0 && std::abs(lag) < 1.5) {
+        const double low = bank.trackCentsRelativeTo(1, hz) - 3.0 * stretch;
+        double group;
+        if (std::abs(low) > 2.0 &&
+            upperGroup(bank, hz, 4, 4, stretch, 0.60, 4, 4.0, 4.0, group) &&
+            low * group < 0.0 && velocity * group < 0.0 && std::abs(group) > 0.8)
+            return 0.25 * group;
+    }
+    // A single unstable fundamental can dominate even with a high
+    // confidence score. The de-stretched group must oppose it.
+    // A second reliable low order can expose a biased stretch fit.
+    // Leave fast re-centering to the ordinary tracker.
+    if (root > 0.60 && !hop.hardPluckOnset && std::abs(lag) < 3.0 &&
+        bank.trackOnSlewCrest(0) && bank.trackConfidence(1) < 0.50) {
+        const double low = bank.trackCentsRelativeTo(0, hz);
+        double group;
+        if (std::abs(low) > 8.0 &&
+            upperGroup(bank, hz, 4, 4, stretch, 0.50, 3, 6.0, 18.0, group) &&
+            low * group < 0.0 && std::abs(group) > 2.0 && std::abs(group) < 12.0)
+            return 0.20 * group;
+    }
+    return 0.0;
+}
+
+// A bright companion line may pull the upper orders away from a
+// clearly resolved root. Verify the root on the PCM twice before
+// applying any weight to it. An amplitude trough invalidates the fit.
+double splitDrift(const FrontEnd& input, const LockInStrobeBank& bank,
+                  double hz, double gate, double lag) noexcept {
+    if (bank.trackConfidence(0) <= 0.60 || !bank.trackOnSlewCrest(0) ||
+        6.0 * hz >= 0.40 * input.rate_) return 0.0;
+    const double low = bank.trackCentsRelativeTo(0, hz);
+    double group;
+    if (low * lag <= 0.0 || !upperGroup(bank, hz, 3, 3, 0.0, 0.60, 3, 3.0, 20.0, group) ||
+        low * group >= 0.0) return 0.0;
+    const auto root = localSlope(input, input.end_, hz);
+    const double gap = std::abs(group - root.offset);
+    if (root.level <= 4.0 * gate || root.spread >= 1.0 ||
+        std::abs(root.offset) <= 3.0 || std::abs(root.offset) >= 15.0 ||
+        root.offset * low <= 0.0 || std::abs(root.offset - lag) >= 2.0 ||
+        std::abs(root.offset - low) >= 4.0 || gap <= 6.0 || gap >= 20.0) return 0.0;
+    const auto previous = localSlope(input, input.end_ - 2 * input.hop_, hz);
+    if (previous.spread >= 1.5 || std::abs(previous.offset - root.offset) >= 0.50 ||
+        root.level <= 0.80 * previous.level || previous.level <= 0.65 * root.level) return 0.0;
+    return 0.20 * root.offset;
+}
+
 }  // namespace
 
 void MonoEngine::balanceBass(Pitch& pitch, const HopEvidence& hop, double lag) const noexcept {
@@ -203,6 +281,17 @@ bool MonoEngine::followCycle(Pitch& pitch, double guide, double gate, bool conti
             const double eased = origin * std::exp2(std::copysign(4.0, step) / 1200.0);
             if (valid(eased)) output = eased;
         }
+        // Restore part of the measured excursion when the center
+        // pulls the reported tone back against the phase velocity.
+        const double shift = cents(fit.live, line);
+        if (shift * fit.motion > 0.0 && std::abs(fit.motion) > 0.15 &&
+            std::abs(shift) > 0.50 && output == line) {
+            const double move = std::clamp(shift, -2.0, 2.0);
+            const double next = step + move;
+            const double current = line * std::exp2(move / 1200.0);
+            if (valid(current) && (std::abs(next) <= 4.0 || std::abs(next) < std::abs(step)))
+                output = current;
+        }
         cycle_ = {end, pitch.targetHz, fit.live, fit.level, fit.center, output, 0};
         pitch = tracked(output, pitch.targetHz);
         turn_ = {};
@@ -215,6 +304,42 @@ bool MonoEngine::followCycle(Pitch& pitch, double guide, double gate, bool conti
     // A confirmed plateau may outlast the moving blend. Refit the tone
     // for at most three more hops while the internal estimate converges.
     constexpr unsigned plateauHops = maxHops + 3;
+    // At expiry the ordinary estimate may still be moving away from
+    // the carrier. Switch to a fresh two-order measurement only when
+    // both the long and short phase slopes agree. The previous pitch
+    // is a search center, never a substitute for a missing observation.
+    if (recentCycle && cycle_.age >= plateauHops &&
+        2.0 * cycle_.live < input_.rate_ * 0.39 &&
+        std::abs(cents(guide, cycle_.live)) < 12.0) {
+        const double gap = cents(cycle_.live, pitch.hz);
+        if (std::abs(gap) <= 0.5 || std::abs(gap) > 12.0) return false;
+        const auto half = 2 * ((n + 2) / 4);
+        const auto root = localSlope(input_, end, cycle_.live, half);
+        if (root.level < std::max(gate * 3.0, cycle_.level * 0.86) ||
+            root.level > cycle_.level * 1.14 || root.spread > 0.22 ||
+            std::abs(root.offset) > 0.48) return false;
+        const auto upper = localSlope(input_, end, 2.0 * cycle_.live, half);
+        const auto full = localSlope(input_, end, cycle_.live);
+        const auto second = localSlope(input_, end, 2.0 * cycle_.live);
+        if (std::min(upper.level, second.level) < std::max(gate * 2.0, root.level * 0.14) ||
+            std::abs(upper.level - second.level) > 0.10 * second.level ||
+            std::abs(root.level - full.level) > 0.10 * root.level ||
+            std::abs(root.offset - upper.offset) > 0.28 ||
+            std::abs(root.offset - full.offset) > 0.28 ||
+            std::abs(root.offset - second.offset) > 0.28 ||
+            upper.spread > 0.22 || full.spread > 0.22 || second.spread > 0.22)
+            return false;
+        const double live = cycle_.live * std::exp2(root.offset / 1200.0);
+        // Gradually hand back the last fraction of a cent near convergence.
+        const double weight = std::clamp((std::abs(gap) - 0.5) / 0.5, 0.0, 1.0);
+        const double output = pitch.hz * std::exp2(weight * cents(live, pitch.hz) / 1200.0);
+        if (valid(live) && valid(output)) {
+            cycle_ = {end, pitch.targetHz, live, root.level, cycle_.center,
+                      output, plateauHops + 1};
+            pitch = tracked(output, pitch.targetHz);
+            return true;
+        }
+    }
     if (recentCycle && cycle_.age < plateauHops && 2.0 * cycle_.live < input_.rate_ * 0.39 &&
         std::abs(cents(guide, cycle_.live)) < 24.0) {
         const auto half = 2 * ((n + 2) / 4);
@@ -271,13 +396,35 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
         guide > input_.rate_ * 0.39)
         return;
 
-    if (guide * n < 3.0 * input_.rate_) {
+    const bool bass = guide * n < 3.0 * input_.rate_;
+    // A partial conflict may shift the published reading by less than
+    // one cent. Never write it back into selection or filter history.
+    const auto apply = [&](double adjustment) {
+        if (adjustment == 0.0) return false;
+        const double hz = pitch.hz * std::exp2(std::clamp(adjustment, -0.9, 0.9) / 1200.0);
+        if (std::abs(cents(hz, pitch.targetHz)) > chromaticMarginCents ||
+            !insideChromaticRange(hz, ctx_.config_.referenceHz)) return false;
+        pitch = tracked(hz, pitch.targetHz);
+        return true;
+    };
+    if (bass) {
+        const double before = pitch.hz;
         balanceBass(pitch, hop, lag);
+        if (pitch.hz == before && motionOutputHz_ <= 0.0 && !continuing)
+            apply(bassDrift(lockIn_, hop, noteTrackHops_, before, lag, monoKalman_.vel,
+                            fletcher_.alphaB));
         return;
     }
     const double gate = hop.baseGate;
     if (!hop.hardPluckOnset && noteTrackHops_ >= 24 && std::abs(lag) <= 35.0 &&
         followCycle(pitch, guide, gate, continuing)) return;
+    // Intervening in nearly stationary beating can add a step of
+    // its own. Only check a clear filter drift away from the guide.
+    if (!continuing && motionOutputHz_ <= 0.0 && hop.turnSupported &&
+        noteTrackHops_ >= 12 && guide * n >= 5.0 * input_.rate_ &&
+        lag * monoKalman_.vel < 0.0 && std::abs(monoKalman_.vel) > 10.0 &&
+        std::abs(monoKalman_.vel) < 50.0 &&
+        apply(splitDrift(input_, lockIn_, pitch.hz, gate, lag))) return;
     // The slower multi-partial follower may take over after the correction.
     // Finish a handoff only if it still trails the newly measured plateau.
     if (motionOutputHz_ > 0.0 && !continuing) return;
