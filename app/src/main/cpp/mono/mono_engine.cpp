@@ -43,6 +43,8 @@ void MonoEngine::clearMonoTrackState() noexcept {
 void MonoEngine::resetNoteLoopOnly() noexcept {
     cycle_ = {};
     turn_ = {};
+    carrierRun_ = {};
+    stackRun_ = {};
     lastMonoHz_ = 0.0;
     lastTargetHz_ = 0.0;
     lastClarity_ = 0.0;

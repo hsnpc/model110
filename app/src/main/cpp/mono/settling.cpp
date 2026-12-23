@@ -222,7 +222,109 @@ double splitDrift(const FrontEnd& input, const LockInStrobeBank& bank,
     const auto previous = localSlope(input, input.end_ - 2 * input.hop_, hz);
     if (previous.spread >= 1.5 || std::abs(previous.offset - root.offset) >= 0.50 ||
         root.level <= 0.80 * previous.level || previous.level <= 0.65 * root.level) return 0.0;
-    return 0.20 * root.offset;
+    // A beat crest can also produce a brief split between the lower
+    // and upper groups. Require substantial energy from BOTH adjacent
+    // lower orders and an independent phase fit on the same window.
+    // One hop of overlap accommodates an upper partial fading first.
+    double support = 0.0;
+    for (unsigned back = 0; back <= 1; ++back) {
+        const auto end = input.end_ - back * input.hop_;
+        const auto base = back ? localSlope(input, end, hz) : root;
+        if (std::abs(base.offset - root.offset) > 1.0 || base.level <= 4.0 * gate) continue;
+        const auto second = localSlope(input, end, 2 * hz);
+        const auto third = localSlope(input, end, 3 * hz);
+        if (std::abs(second.offset - base.offset) > 2.5 ||
+            std::abs(third.offset - base.offset) > 2.5 ||
+            std::min(second.level, third.level) <= gate) continue;
+        const double strength = std::min(second.level, 1.6 * third.level) / base.level;
+        support = std::max(support, std::clamp((strength - 0.40) / 0.25, 0.0, 1.0));
+    }
+    return 0.20 * root.offset * support;
+}
+
+// A brief interruption can restart the filter behind the sounding
+// pitch. Check five strong partials against both the phase bank and
+// the PCM before using this estimate during reacquisition.
+double recoveredStack(const FrontEnd& input, const LockInStrobeBank& bank,
+                      double hz, double gate, double lag, bool recent) noexcept {
+    // A previously verified stack may approach the guide as the filter
+    // catches up. Re-measure all five lines even during this handoff.
+    if (5.0 * hz >= 0.40 * input.rate_ || std::abs(lag) > (recent ? 4.0 : 2.0)) return 0.0;
+    double line;
+    if (!upperGroup(bank, hz, 0, 5, 0.0, 0.75, recent ? 4 : 5,
+                    recent ? 4.0 : 2.0, 8.0, line) ||
+        std::abs(line) < 1.5 || std::abs(line - lag) < (recent ? 1.0 : 2.5)) return 0.0;
+    const auto root = localSlope(input, input.end_, hz);
+    if (root.level < 5 * gate || root.offset * line <= 0.0 ||
+        std::abs(root.offset - line) >= (recent ? 4.5 : 3.0) || std::abs(root.offset) < 3.0) return 0.0;
+    // In a run, partials can brighten or fade at different times.
+    // Allow one noisier slope only if the other four still agree, all
+    // five phases concur and no strong partial reverses direction.
+    unsigned clean = 0;
+    for (unsigned k = 1; k <= 5; ++k) {
+        const auto a = k == 1 ? root : localSlope(input, input.end_, k * hz);
+        const auto b = localSlope(input, input.end_ - input.hop_, k * hz);
+        if (a.level <= std::max(recent ? gate : 1.5 * gate, 0.15 * root.level) ||
+            a.level < 0.75 * b.level || a.level > 1.25 * b.level ||
+            a.offset * line <= 0.0 || b.offset * line <= 0.0 ||
+            a.spread >= 4.0 || b.spread >= 4.0 ||
+            std::abs(a.offset - root.offset) >= (recent ? 4.0 : 2.0) ||
+            std::abs(b.offset - a.offset) >= 3.0) return 0.0;
+        if (a.spread < (recent ? 3.0 : 1.3) && b.spread < (recent ? 3.0 : 2.0)) ++clean;
+    }
+    if (clean < (recent ? 4u : 5u)) return 0.0;
+    return std::copysign(std::min(std::abs(line), std::abs(root.offset)), line);
+}
+
+// A weak or dephasing line can end a five-partial run before the
+// filter catches up. Measure the remaining majority again and use
+// only part of the residual. Never carry a previous pitch forward.
+double trailingStack(const FrontEnd& input, const LockInStrobeBank& bank,
+                     double hz, double gate) noexcept {
+    if (5.0 * hz >= 0.40 * input.rate_) return 0.0;
+    const auto root = localSlope(input, input.end_, hz);
+    const double phase = bank.trackCentsRelativeTo(0, hz);
+    if (root.level < 5.0 * gate || root.spread >= 1.5 || !bank.trackOnSlewCrest(0) ||
+        bank.trackConfidence(0) <= 0.75 || root.offset * phase <= 0.0 ||
+        std::abs(root.offset - phase) >= 2.5 || std::abs(phase) >= 8.0 ||
+        std::abs(phase) < 1.0) return 0.0;
+    unsigned votes = 0;
+    for (unsigned k = 1; k < 5; ++k) {
+        const double line = bank.trackCentsRelativeTo(k, hz);
+        if (bank.trackConfidence(k) <= 0.75 || !bank.trackOnSlewCrest(k) ||
+            line * phase <= 0.0 || std::abs(line - phase) >= 3.0) continue;
+        const auto partial = localSlope(input, input.end_, (k+1)*hz);
+        if (partial.level > gate && partial.spread < 2.5 &&
+            std::abs(partial.offset - root.offset) < 2.0 && partial.offset * phase > 0.0)
+            ++votes;
+    }
+    if (votes < 3) return 0.0;
+    return 0.60 * std::copysign(std::min(std::abs(phase), std::abs(root.offset)), phase);
+}
+
+// At low cycle counts a weak phase lock alone cannot validate a
+// reversal. Recheck a strong lower triplet and its amplitude history.
+double measuredReversal(const FrontEnd& input, double hz, double gate, double lag) noexcept {
+    if (std::abs(lag) < 0.8 || std::abs(lag) > 3.0) return 0.0;
+    const auto root = localSlope(input, input.end_, hz);
+    if (root.level < 6 * gate || root.offset * lag <= 0.0 ||
+        std::abs(root.offset - lag) >= 1.6 || root.spread >= 1.5) return 0.0;
+    const auto prior = localSlope(input, input.end_ - input.hop_, hz);
+    if (root.level < 0.9 * prior.level || root.level > 1.1 * prior.level ||
+        prior.offset * lag <= 0.0 || prior.spread >= 2.0) return 0.0;
+    // The two stronger lines can continue through a small ripple at
+    // the fundamental. Require both to confirm the spectral estimate.
+    double sum = 0.0;
+    for (unsigned k = 2; k <= 3; ++k) {
+        const auto a = localSlope(input, input.end_, k * hz);
+        const auto b = localSlope(input, input.end_ - input.hop_, k * hz);
+        if (a.level <= root.level || a.level < 0.9 * b.level || a.level > 1.1 * b.level ||
+            a.spread >= 1.0 || b.spread >= 1.5 || a.offset * lag <= 0.0 ||
+            b.offset * lag <= 0.0 || std::abs(a.offset - lag) >= 1.0 ||
+            std::abs(b.offset - a.offset) >= 1.0) return 0.0;
+        sum += a.offset;
+    }
+    return 0.25 * sum;
 }
 
 }  // namespace
@@ -383,13 +485,100 @@ bool MonoEngine::followCycle(Pitch& pitch, double guide, double gate, bool conti
 // A new direction can outrun both the re-pluck limiter and the velocity
 // accumulated on the previous leg. Verify a sustained physical displacement
 // in the PCM history before using a newer observation for this frame alone.
+// Only the published pitch can move. The ordinary detector, phase
+// tracks and Kalman state remain the reference on every hop.
+bool MonoEngine::followCarrier(Pitch& pitch, double lag, double gate) noexcept {
+    const auto n = input_.hop_;
+    const auto end = input_.end_;
+    const double hz = pitch.hz;
+    if (hz * 3 >= input_.rate_ * 0.40 || lockIn_.trackConfidence(0) <= 0.65 ||
+        lockIn_.trackConfidence(1) <= 0.60 || !lockIn_.trackOnSlewCrest(0)) return false;
+    const double low = lockIn_.trackCentsRelativeTo(0, hz);
+    const double second = lockIn_.trackCentsRelativeTo(1, hz);
+    const bool recent = carrierRun_.end + n == end && carrierRun_.target == pitch.targetHz;
+
+    // A spectral flux spike can re-arm the pluck guard during a fine
+    // turn. A pair of strong, phase-coherent lines on two successive
+    // windows can supply part of the residual without lifting the guard.
+    double shift = 0.0, level = 0.0;
+    if (!recent && repluckClampHops_ && std::abs(lag) < 1.8) {
+        if (std::abs(low) <= 0.55 || std::abs(low) >= 4.0 ||
+            low * monoKalman_.vel <= 0.0 || std::abs(monoKalman_.vel) <= 3.0 ||
+            std::abs(second - low) >= 0.5 || !lockIn_.trackOnSlewCrest(1) ||
+            lockIn_.trackConfidence(2) <= 0.60 || !lockIn_.trackOnSlewCrest(2)) return false;
+        // A parallel excursion of all three lines also occurs during
+        // beating. Only compensate a third order lagging the lower pair.
+        const double third = lockIn_.trackCentsRelativeTo(2, hz);
+        if ((low - third) * std::copysign(1.0, low) < 0.35) return false;
+        const auto root = localSlope(input_, end, hz);
+        if (root.spread >= 0.65 || root.offset * low <= 0.0 ||
+            std::abs(root.offset - low) >= 0.60) return false;
+        const auto prior = localSlope(input_, end - n, hz);
+        if (std::abs(prior.offset - root.offset) >= 1.3 || prior.spread >= 0.70) return false;
+        for (unsigned k = 1; k <= 3; ++k) {
+            const auto a = k == 1 ? root : localSlope(input_, end, hz * k);
+            const auto b = k == 1 ? prior : localSlope(input_, end - n, hz * k);
+            // A faint third order is common at a two-string crest.
+            // Require a third independently prominent partial.
+            if (a.level <= std::max(3.0 * gate, (k == 2 ? 0.20 : 0.30) * root.level) ||
+                a.level <= 0.8 * b.level || a.level >= 1.2 * b.level) return false;
+            if (k == 2 && (a.spread >= 0.65 || b.spread >= 0.70 ||
+                std::abs(a.offset - root.offset) >= 0.30 ||
+                std::abs(b.offset - prior.offset) >= 0.35)) return false;
+        }
+        shift = std::clamp(0.65 * root.offset, -0.95, 0.95);
+    } else {
+        // A nearly sinusoidal note can outrun the median. Start only
+        // when three orders confirm the guide in two overlapping fits.
+        if (std::abs(lag) <= (recent ? 1.0 : 4.0) || std::abs(lag) >= 18.0 ||
+            low * lag <= 0.0 || second * lag <= 0.0 ||
+            std::abs(low - lag) >= (recent ? 5.0 : 3.0)) return false;
+        const auto root = localSlope(input_, end, hz);
+        if (root.level <= 8 * gate || root.offset * lag <= 0.0) return false;
+        level = root.level;
+        if (!recent) {
+            double secondGain = 1.0;
+            for (unsigned k = 1; k <= 3; ++k) {
+                const auto a = k == 1 ? root : localSlope(input_, end, hz * k);
+                if (a.level <= gate || (k > 1 && a.level >= 0.15 * root.level) ||
+                    std::abs(a.offset - lag) >= 2.5 || a.spread >= 1.5) return false;
+                const auto b = localSlope(input_, end - n, hz * k);
+                if (b.level <= gate || b.spread >= 3.0 || std::abs(b.offset - lag) >= 3.0 ||
+                    a.level < 0.60 * b.level || a.level > 1.60 * b.level) return false;
+                // Near cancellation the second and third harmonics can
+                // trade strength while their phase slopes still agree.
+                // Compare their ratio across the two measured windows.
+                if (k == 2) secondGain = a.level / b.level;
+                if (k == 3 && (a.level < 0.5 * secondGain * b.level ||
+                               a.level > 2.0 * secondGain * b.level)) return false;
+            }
+        } else {
+            // Use the old result to bound the step, never as a pitch
+            // measurement. Drop out on contradictory or fading evidence.
+            if (level <= 0.70 * carrierRun_.level || level >= 1.40 * carrierRun_.level ||
+                root.spread >= 5.0 || std::abs(root.offset - low) >= 4.5 ||
+                std::abs(second - lag) >= 5.0 ||
+                cents(carrierRun_.hz, hz) * lag <= 0.0) return false;
+        }
+        const double bound = recent ? std::abs(cents(carrierRun_.hz, hz)) + 3.0 : 3.0;
+        const double residual = std::min(std::abs(lag), std::abs(low));
+        shift = std::copysign(std::min(bound, (recent ? 0.80 : 0.55) * residual), lag);
+    }
+    const double next = hz * std::exp2(shift / 1200.0);
+    if (std::abs(cents(next, pitch.targetHz)) > chromaticMarginCents ||
+        !insideChromaticRange(next, ctx_.config_.referenceHz)) return false;
+    pitch = tracked(next, pitch.targetHz);
+    if (level > 0.0) carrierRun_ = {end, pitch.targetHz, next, level};
+    return true;
+}
+
 void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
     const auto n = input_.hop_;
     const auto end = input_.end_;
     const bool continuing = turn_.end + n == end && turn_.target == pitch.targetHz;
     const double guide = hop.turnCandidateHz;
     const double lag = cents(guide, pitch.hz);
-    if (noteTrackHops_ < 6 || semitoneOverlapHops_ || hop.semitoneSwitchOnset ||
+    if (noteTrackHops_ < 4 || semitoneOverlapHops_ || hop.semitoneSwitchOnset ||
         hop.inAttackBlank || hop.confirmedTrebleRestrike ||
         postDipHz_ > 0.0 ||
         end < 16 * n || 16 * n > ringSize ||
@@ -397,8 +586,26 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
         return;
 
     const bool bass = guide * n < 3.0 * input_.rate_;
-    // A partial conflict may shift the published reading by less than
-    // one cent. Never write it back into selection or filter history.
+    const bool recentStack = stackRun_.end + n == end && stackRun_.target == pitch.targetHz;
+    if ((noteTrackHops_ <= 8 || recentStack) && !continuing && motionOutputHz_ <= 0 &&
+        hop.turnSupported && !hop.hardPluckOnset && pitch.hz * n >= 5 * input_.rate_) {
+        double offset = recoveredStack(input_, lockIn_, pitch.hz, hop.baseGate, lag, recentStack);
+        if (offset == 0.0 && recentStack)
+            offset = trailingStack(input_, lockIn_, pitch.hz, hop.baseGate);
+        if (offset != 0.0) {
+            const double amount = std::clamp(offset, -4.0, 4.0);
+            const double hz = pitch.hz * std::exp2(amount / 1200.0);
+            if (std::abs(cents(hz, pitch.targetHz)) <= chromaticMarginCents &&
+                insideChromaticRange(hz, ctx_.config_.referenceHz)) {
+                stackRun_ = {end, pitch.targetHz};
+                pitch = tracked(hz, pitch.targetHz);
+                return;
+            }
+        }
+    }
+    if (noteTrackHops_ < 6) return;
+    // Partial conflicts and small reversals can affect the published
+    // reading by less than one cent without changing filter history.
     const auto apply = [&](double adjustment) {
         if (adjustment == 0.0) return false;
         const double hz = pitch.hz * std::exp2(std::clamp(adjustment, -0.9, 0.9) / 1200.0);
@@ -418,6 +625,14 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
     const double gate = hop.baseGate;
     if (!hop.hardPluckOnset && noteTrackHops_ >= 24 && std::abs(lag) <= 35.0 &&
         followCycle(pitch, guide, gate, continuing)) return;
+    if (!continuing && motionOutputHz_ <= 0.0 && hop.turnSupported && !hop.hardPluckOnset &&
+        noteTrackHops_ >= 12 && guide * n >= 5.0 * input_.rate_ &&
+        followCarrier(pitch, lag, gate)) return;
+    if (!continuing && motionOutputHz_ <= 0.0 && hop.turnSupported && !hop.hardPluckOnset &&
+        noteTrackHops_ >= 15 && repluckClampHops_ && lag * monoKalman_.vel < 0.0 &&
+        std::abs(monoKalman_.vel) > 10.0 && lockIn_.trackConfidence(0) < 0.5 &&
+        3.0 * pitch.hz < input_.rate_ * 0.40 &&
+        apply(measuredReversal(input_, pitch.hz, gate, lag))) return;
     // Intervening in nearly stationary beating can add a step of
     // its own. Only check a clear filter drift away from the guide.
     if (!continuing && motionOutputHz_ <= 0.0 && hop.turnSupported &&
