@@ -814,6 +814,58 @@ static double recoverMasked(const FrontEnd& in, double hz, double gate, double m
     return 0.0;
 }
 
+// A dispersive low string may lose its lowest orders during decay.
+// The third through fifth lines must agree with the phase estimate
+// on two time scales after removing the measured stretch. Never alter
+// the shared filter or the independent optical phase accumulators.
+static bool upperLock(const FrontEnd& in, const FletcherStiffStringModel& model,
+                      double hz, double gate) noexcept {
+    const auto n = in.hop_;
+    if (hz * n < in.rate_ || hz * n > 3 * in.rate_ || model.stretchAtOrder(5) < 2.0)
+        return false;
+    const auto low = localSlope(in, in.end_, hz, 3 * n);
+    // An unresolved root can produce an arbitrary slope at a null.
+    // Require a measurable conflict and at least two close matches
+    // after compensating for the stretch of each individual order.
+    if (low.level < gate || low.spread > 5.0 || std::abs(low.offset) < 4.0 ||
+        std::abs(low.offset) > 20.0) return false;
+    unsigned confirming = 0;
+    for (unsigned k = 3; k <= 5; ++k) {
+        const auto a = localSlope(in, in.end_, hz * k, 3 * n);
+        const auto b = localSlope(in, in.end_, hz * k, 2 * n);
+        const double offset = a.offset - model.stretchAtOrder(k - 1);
+        if (a.level < std::max(2 * low.level, 3 * gate) || b.level < 3 * gate ||
+            a.spread > 1.0 || b.spread > 1.6 || std::abs(a.offset - b.offset) > 1.2 ||
+            std::abs(offset) > 3.0) return false;
+        if (std::abs(offset) <= 1.0) ++confirming;
+    }
+    return confirming >= 2;
+}
+
+// A second partial crossing a local minimum can move independently
+// of a strong root and its upper partials. Accept a small correction
+// only when the unclipped spectrum confirms that group on both spans.
+static double clampedResidual(const FrontEnd& in, const FletcherStiffStringModel& model,
+                              double hz, double gate, double lag) noexcept {
+    const auto n = in.hop_;
+    if (hz * n < 2 * in.rate_ || hz * n > 4 * in.rate_ || model.stretchAtOrder(5) < 1.0 ||
+        std::abs(lag) < 0.85 || std::abs(lag) > 2.4) return 0.0;
+    const auto second = localSlope(in, in.end_, 2 * hz, 2 * n);
+    if (second.offset * lag >= 0.0 || second.level < 5 * gate || second.spread <= 0.8)
+        return 0.0;
+    for (unsigned k : {1u, 3u, 4u}) {
+        const auto line = localSlope(in, in.end_, k * hz, 2 * n);
+        const auto before = localSlope(in, in.end_ - n, k * hz, 2 * n);
+        const double a = line.offset - model.stretchAtOrder(k - 1);
+        const double b = before.offset - model.stretchAtOrder(k - 1);
+        if (line.level < 10 * gate || before.level < 10 * gate ||
+            line.spread > 1.25 || before.spread > 2.0 ||
+            a * lag <= 0 || b * lag <= 0 || std::abs(a - lag) > 3.0 ||
+            std::abs(a - b) > 1.7 || line.level < 0.6 * before.level) return 0.0;
+    }
+    return 0.9 * lag;
+}
+
 double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
                                double prelimTarget,
                                const PeakFrame& activePeaks,
@@ -1270,6 +1322,17 @@ double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
             }
         }
     }
+    double supportedLock = 0.0;
+    if (isMic && sameNoteTrack && hasValidLock && !phaseAgrees && !commonNull &&
+        !onsetActive && !repluckClampHops_ && !semitoneOverlapHops_ && noteTrackHops_ >= 20 &&
+        ctx_.config_.stringCount == 0 && ctx_.config_.lockedTargetHz <= 0.0 &&
+        activePllCnt >= 3 && std::abs(medCents - lockCents) > 7.0 &&
+        std::abs(medCents - lockCents) < 18.0 && std::abs(fusedCents - lockCents) > 4.0 &&
+        input_.end_ >= 9 * n && 9 * n <= ringSize) {
+        const double phaseHz = prelimTarget * std::exp2(lockCents / 1200.0);
+        if (upperLock(input_, fletcher_, phaseHz, baseGate))
+            supportedLock = phaseHz;
+    }
     const double prevKalX = monoKalman_.x;
     double outCents = monoKalman_.step(fusedCents, kalmanCarrierAmp, gammaSnr, dt,
                                        ctx_.config_.inputProfile, fcMin, betaSpeed, verifiedPegFollow01);
@@ -1361,6 +1424,19 @@ double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
             monoKalman_.vel *= 0.25;
         }
     }
+    if (isMic && sameNoteTrack && !onsetActive && !hasValidLock &&
+        !partialMotionBlocked_ && repluckClampHops_ && noteTrackHops_ >= 20 &&
+        ctx_.config_.stringCount == 0 && ctx_.config_.lockedTargetHz <= 0.0 &&
+        input_.end_ >= 9 * n && 9 * n <= ringSize && corroboratedHz_ == 0.0) {
+        const double carrier = prelimTarget * std::exp2(outCents / 1200.0);
+        const double lag = cents(rawHz, carrier);
+        if (monoKalman_.vel * lag > 0.0 && std::abs(monoKalman_.vel) < 20.0) {
+            const double step = clampedResidual(input_, fletcher_, carrier, baseGate, lag);
+            if (step != 0.0) corroboratedHz_ = carrier * std::exp2(step / 1200.0);
+        }
+    }
+    if (supportedLock > 0.0 && std::abs(lockCents - outCents) < 12.0)
+        upperLockHz_ = supportedLock;
     return prelimTarget * std::exp2(outCents / 1200.0);
 }
 

@@ -152,7 +152,9 @@ private:
         std::uint64_t end = 0;
         double target = 0.0, offset = 0.0, carrier = 0.0;
         unsigned age = 0;
-    } reversalRun_{};
+    } reversalRun_{}, clampRun_{};
+    TurnObservation measurePlateau(const Pitch& pitch, double guide, double gate) const noexcept;
+    void acceptPlateau(Pitch& pitch, const TurnObservation& plateau) noexcept;
     bool followPlateau(Pitch& pitch, double guide, double gate) noexcept;
     bool followCarrier(Pitch& pitch, double guide, double lag, double gate) noexcept;
     void balanceBass(Pitch& pitch, const HopEvidence& hop, double lag) const noexcept;
@@ -181,6 +183,7 @@ private:
     bool partialMotionBlocked_ = false;
     PartialMotion partialMotion_{};
     double corroboratedHz_ = 0.0;
+    double upperLockHz_ = 0.0;
     void publishPartial(Pitch& pitch, const HopEvidence& hop, bool originalCarrier) noexcept;
     double followSplit(const PartialTrack& previous, double gate, double& separation, std::uint8_t& leadHops) noexcept;
 

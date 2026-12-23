@@ -45,12 +45,14 @@ void MonoEngine::resetNoteLoopOnly() noexcept {
     partialEstimate_ = {};
     partialTrack_ = {};
     partialMotion_ = {};
+    upperLockHz_ = 0.0;
     corroboratedHz_ = 0.0;
     partialMotionBlocked_ = false;
     cycle_ = {};
     turn_ = {};
     carrierRun_ = {};
     stackRun_ = {};
+    clampRun_ = {};
     sparseRun_ = {};
     reversalRun_ = {};
     lastMonoHz_ = 0.0;
@@ -430,6 +432,7 @@ Frame MonoEngine::finishMonoFrame(Frame& result,
         reconcileResonance(hop, nsdf);
     }
     const double establishedHz = hmm_.isVoiced() && hmm_.voicedHops_ >= 24 ? hmm_.activeHz_ : 0.0;
+    upperLockHz_ = 0.0;
     corroboratedHz_ = 0.0;
     Frame published = selectAndPublish(hop, result, hmmEnvRms);
     recoverPartialSeries(published, hop, nsdf, establishedHz);
@@ -443,15 +446,19 @@ Frame MonoEngine::finishMonoFrame(Frame& result,
         refineTurn(published.mono, hop);
     if (partialEstimate_.hz > 0.0 || partialTrack_.hz > 0.0)
         publishPartial(published.mono, hop, originalCarrier);
-    if (corroboratedHz_ > 0 && published.mono.hz == lastMonoHz_ &&
+    // A separately verified upper stack may bridge a larger discrepancy.
+    // Keep all other fallback estimates inside their original limit.
+    const bool upper = upperLockHz_ > 0.0;
+    const double fallback = upper ? upperLockHz_ : corroboratedHz_;
+    if (fallback > 0 && published.mono.hz == lastMonoHz_ &&
         published.mono.detection == Detection::tracked && hop.chromaticMode && hop.turnSupported &&
         published.mono.targetHz == lastTargetHz_ && !hop.semitoneSwitchOnset &&
         !hop.confirmedTrebleRestrike && !hop.inAttackBlank && !hop.hardPluckOnset &&
         motionOutputHz_ <= 0 && postDipHz_ <= 0 &&
-        std::abs(cents(corroboratedHz_, lastMonoHz_)) < 1.5 &&
-        std::abs(cents(corroboratedHz_, lastTargetHz_)) <= chromaticMarginCents &&
-        insideChromaticRange(corroboratedHz_, ctx_.config_.referenceHz))
-        published.mono = tracked(corroboratedHz_, lastTargetHz_);
+        std::abs(cents(fallback, lastMonoHz_)) < (upper ? 12.0 : 1.5) &&
+        std::abs(cents(fallback, lastTargetHz_)) <= chromaticMarginCents &&
+        insideChromaticRange(fallback, ctx_.config_.referenceHz))
+        published.mono = tracked(fallback, lastTargetHz_);
     else
         partialMotion_.residual = {};
     return published;

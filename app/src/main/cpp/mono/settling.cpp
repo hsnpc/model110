@@ -756,6 +756,35 @@ bool MonoEngine::followCarrier(Pitch& pitch, double guide, double lag, double ga
     return true;
 }
 
+// Under a sustained attack clamp, an already moving upper group can be
+// far ahead of the low-pass estimate. Test both windows of each order.
+// Stop when the long fit still contains a different leg of the motion.
+static double clampedStack(const FrontEnd& in, double hz, double lag, double gate,
+                           bool release) noexcept {
+    const auto n = in.hop_;
+    if (hz * n < 5 * in.rate_ || 4 * hz >= 0.39 * in.rate_ ||
+        std::abs(lag) < (release ? 5.0 : 9.0) || std::abs(lag) > 24.0) return 0.0;
+    double sum = 0.0;
+    unsigned count = 0;
+    for (unsigned k : {1u, 3u, 4u}) {
+        const auto fast = localSlope(in, in.end_, k * hz);
+        const auto slow = localSlope(in, in.end_, k * hz, 2 * n);
+        if (fast.level < 4 * gate || slow.level < 3 * gate ||
+            fast.spread > 2.0 || slow.spread > 2.8 ||
+            fast.offset * lag <= 0 || std::abs(fast.offset) < (release ? 5.0 : 8.0) ||
+            std::abs(fast.offset - slow.offset) > 3.5 ||
+            std::abs(fast.offset - lag) > 5.5 ||
+            (count && std::abs(fast.offset - sum / count) > 2.5)) return 0.0;
+        const auto prior = localSlope(in, in.end_ - n, k * hz);
+        if (prior.level < 3 * gate || prior.spread > 2.5 ||
+            prior.offset * lag <= 0.0 || std::abs(prior.offset - fast.offset) > 5.0)
+            return 0.0;
+        sum += fast.offset;
+        ++count;
+    }
+    return sum / count;
+}
+
 // On reacquisition a weak fundamental can lag a turn in its two
 // strongest neighbours. Compare each resolved line with both the
 // candidate and its own more recent phase slope.
@@ -890,6 +919,28 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
         pitch = tracked(hz, pitch.targetHz);
         return true;
     };
+    if (!bass && !continuing && hop.turnSupported && !hop.hardPluckOnset &&
+        motionOutputHz_ <= 0.0 && noteTrackHops_ >= 20 && !partialMotionBlocked_ &&
+        hop.onsetActive && lockIn_.trackConfidence(0) > 0.65) {
+        // Ramp in on consecutive independent confirmations. On release
+        // discount the distance the original carrier has already covered.
+        const bool recent = clampRun_.end + n == end && clampRun_.target == pitch.targetHz &&
+                            clampRun_.offset * lag > 0.0;
+        const double carrier = pitch.hz;
+        if (repluckClampHops_ && std::abs(monoKalman_.vel) < 6.0 && lag * monoKalman_.vel < 0.0) {
+            const double lead = clampedStack(input_, carrier, lag, hop.baseGate, false);
+            const double limit = recent ? std::min(11.0, std::abs(clampRun_.offset) + 5.5) : 5.5;
+            if (apply(lead, limit)) {
+                clampRun_ = {end, pitch.targetHz, cents(pitch.hz, carrier), carrier, 0};
+                return;
+            }
+        } else if (recent && !repluckClampHops_ && lag * monoKalman_.vel > 0.0) {
+            const double caught = cents(carrier, clampRun_.carrier) * std::copysign(1.0, lag);
+            if (caught > 0.0 && caught < std::abs(clampRun_.offset) &&
+                apply(clampedStack(input_, carrier, lag, hop.baseGate, true),
+                      std::abs(clampRun_.offset) - caught)) return;
+        }
+    }
     if (!bass && !continuing && motionOutputHz_ <= 0.0 && hop.turnSupported &&
         !hop.onsetActive && !hop.hardPluckOnset && !partialMotionBlocked_ &&
         noteTrackHops_ <= 10 && !repluckClampHops_ && std::abs(monoKalman_.vel) < 8.0 &&
@@ -942,25 +993,57 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
     const double gate = hop.baseGate;
     if (!continuing && motionOutputHz_ <= 0.0 && hop.turnSupported &&
         !partialMotionBlocked_ && noteTrackHops_ >= 12) {
-        const bool recent = reversalRun_.end + n == end && reversalRun_.target == pitch.targetHz;
         const double carrier = pitch.hz;
-        const double prior = recent ? reversalRun_.offset : 0.0;
+        const bool adjacent = reversalRun_.end + n == end && reversalRun_.target == pitch.targetHz;
+        const double prior = adjacent ? reversalRun_.offset : 0.0;
         const double fresh = repluckClampHops_ && lag * monoKalman_.vel < 0.0 ?
             renewedMotion(input_, carrier, lag, gate) : 0.0;
+
+        // A sustained plateau can already explain the displacement. Compare
+        // it to the reversal on the original carrier before committing either.
+        if ((fresh != 0.0 || adjacent) && !hop.hardPluckOnset &&
+            std::abs(lag) >= 3.0 && std::abs(lag) <= 38.0) {
+            const auto plateau = measurePlateau(pitch, guide, gate);
+            if (plateau.hz > 0.0) {
+                acceptPlateau(pitch, plateau);
+                return;
+            }
+        }
+
+        // With a reliable fundamental, defer to the carrier and cycle
+        // trackers. Parallel slopes near a vibrato extremum can otherwise
+        // trigger a second correction on top of a valid phase track.
+        const bool start = fresh != 0.0 && lockIn_.trackConfidence(0) < 0.5;
         double step = 0.0;
-        if (fresh != 0.0 && (!recent || fresh * prior > 0.0)) {
-            step = std::copysign(std::min(std::abs(prior) + 2.25, std::min(5.0, std::abs(fresh))), fresh);
-        } else if (recent && prior * lag > 0.0 && reversalRun_.age < 4) {
-            // Retire the old lead as the carrier catches up. A gap, a
-            // new note or an opposing measurement cancels the handoff.
+        if (start) {
+            const double previous = fresh * prior > 0.0 ? std::abs(prior) : 0.0;
+            const double limit = std::min(3.35, std::abs(fresh));
+            step = std::copysign(std::min(previous + 2.25, limit), fresh);
+        } else if (adjacent && prior * lag > 0.0 && reversalRun_.age < 4 &&
+                   fresh * prior >= 0.0) {
+            // The carrier has already covered part of the lead. On the
+            // first weak reading, keep only the part still supported by
+            // the root and two independent upper orders.
             const double caught = cents(carrier, reversalRun_.carrier) * std::copysign(1.0, prior);
-            const double remaining = std::abs(prior) - std::max(1.0, caught);
+            double release = 0.85;
+            if (reversalRun_.age == 0 && std::abs(lag) >= std::abs(prior)) {
+                unsigned votes = 0;
+                for (unsigned k = 1; k <= 3; ++k) {
+                    const auto fit = localSlope(input_, end, k * carrier);
+                    if (fit.level > 4 * gate && fit.spread < 2.0 &&
+                        fit.offset * prior > 0 && std::abs(fit.offset - lag) < 5.0)
+                        ++votes;
+                }
+                if (votes == 3) release = 0.0;
+            }
+            const double remaining = std::abs(prior) - std::max(release, caught);
             if (remaining > 0.0) step = std::copysign(std::min(std::abs(lag), remaining), prior);
         }
-        if (apply(step, 5.0)) {
-            reversalRun_ = {end, pitch.targetHz, step, carrier, fresh != 0.0 ? 0u : reversalRun_.age + 1};
+        if (apply(step, 3.35)) {
+            reversalRun_ = {end, pitch.targetHz, step, carrier, start ? 0u : reversalRun_.age + 1};
             return;
         }
+        reversalRun_ = {};
     }
     if (!hop.hardPluckOnset && noteTrackHops_ >= 24 && std::abs(lag) <= 35.0 &&
         followCycle(pitch, guide, gate, continuing)) return;
@@ -1092,18 +1175,32 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
 // Check the complete trajectory before committing either estimate.
 // A rejected fit must leave both the output and its history untouched.
 bool MonoEngine::followPlateau(Pitch& pitch, double guide, double gate) noexcept {
+    const auto plateau = measurePlateau(pitch, guide, gate);
+    if (plateau.hz <= 0.0) return false;
+    acceptPlateau(pitch, plateau);
+    return true;
+}
+
+void MonoEngine::acceptPlateau(Pitch& pitch, const TurnObservation& plateau) noexcept {
+    pitch = tracked(plateau.hz, pitch.targetHz);
+    turn_ = plateau;
+    reversalRun_ = {};
+}
+
+MonoEngine::TurnObservation MonoEngine::measurePlateau(
+        const Pitch& pitch, double guide, double gate) const noexcept {
     const auto n = input_.hop_;
     const auto end = input_.end_;
     const double lag = cents(guide, pitch.hz);
     const auto now = localSlope(input_, end, guide);
-    if (now.level < 2.0 * gate || now.spread > 1.25 || std::abs(now.offset) > 2.5) return false;
+    if (now.level < 2.0 * gate || now.spread > 1.25 || std::abs(now.offset) > 2.5) return {};
     const auto recent = localSlope(input_, end - n, guide);
     if (recent.level < gate || recent.spread > 1.6 ||
-        std::abs(now.offset - recent.offset) > 1.4) return false;
+        std::abs(now.offset - recent.offset) > 1.4) return {};
     const double plateau = 0.5 * (now.offset + recent.offset);
     const double correction = lag + plateau;
     if (correction * lag <= 0.0 || std::abs(correction) < 4.0 ||
-        std::abs(correction) > 36.0) return false;
+        std::abs(correction) > 36.0) return {};
 
     // Follow the latest leg, even if the previous leg went the other way.
     // A single phase jump, a vibrato extremum or a cancellation must not
@@ -1132,7 +1229,7 @@ bool MonoEngine::followPlateau(Pitch& pitch, double guide, double gate) noexcept
         depth = j;
     }
     if (steps < 3 || depth < 9 || travel < 10.0 || travel < 0.75 * std::abs(correction) ||
-        weakest < 0.46 * strongest) return false;
+        weakest < 0.46 * strongest) return {};
 
     double low = 1e99, high = 0.0;
     for (unsigned j = 0; j < depth + 3; ++j) {
@@ -1145,7 +1242,7 @@ bool MonoEngine::followPlateau(Pitch& pitch, double guide, double gate) noexcept
         high = std::max(high, power);
     }
     if (low < std::max(0.10 * high, n * gate * gate) ||
-        now.level * now.level * n < 0.008 * high) return false;
+        now.level * now.level * n < 0.008 * high) return {};
     // Check relative motion of equal orders on both sides of the ramp.
     // Strong isolated tones have no dependable upper order in this band.
     const double oldGuide = guide * std::exp2(last / 1200.0);
@@ -1162,20 +1259,18 @@ bool MonoEngine::followPlateau(Pitch& pitch, double guide, double gate) noexcept
     const bool single = strongest * strongest * n > high &&
                         std::abs(plateau) < 1.6 && travel >= 12.0 &&
                         weakest > 0.50 * strongest;
-    if (disagree > agree || (!agree && !single)) return false;
+    if (disagree > agree || (!agree && !single)) return {};
     // An isolated line with rising amplitude can be the crest of a
     // vibrato cycle. Require stable power without harmonic confirmation.
-    if (!agree && (weakest < 0.60 * strongest || now.level > 1.12 * recent.level)) return false;
+    if (!agree && (weakest < 0.60 * strongest || now.level > 1.12 * recent.level)) return {};
     if (steps < 4 && (std::abs(correction) < 5.0 || travel < 16.0 ||
-                      (agree < 2 && !(single && now.spread < 0.35)))) return false;
+                      (agree < 2 && !(single && now.spread < 0.35)))) return {};
     const double corrected = guide * std::exp2(plateau / 1200.0);
     if (std::abs(cents(corrected, pitch.targetHz)) <= 50.0 &&
         insideChromaticRange(corrected, ctx_.config_.referenceHz)) {
-        pitch = tracked(corrected, pitch.targetHz);
-        turn_ = {end, corrected, pitch.targetHz, now.level};
-        return true;
+        return {end, corrected, pitch.targetHz, now.level};
     }
-    return false;
+    return {};
 }
 
 }  // namespace model110::detail
