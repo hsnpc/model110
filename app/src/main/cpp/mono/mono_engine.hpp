@@ -142,7 +142,8 @@ private:
         std::uint64_t end = 0;
         double target = 0.0;
     } stackRun_{};
-    bool followCarrier(Pitch& pitch, double lag, double gate) noexcept;
+    bool followPlateau(Pitch& pitch, double guide, double gate) noexcept;
+    bool followCarrier(Pitch& pitch, double guide, double lag, double gate) noexcept;
     void balanceBass(Pitch& pitch, const HopEvidence& hop, double lag) const noexcept;
     bool followCycle(Pitch& pitch, double guide, double gate, bool continuing) noexcept;
     void refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept;

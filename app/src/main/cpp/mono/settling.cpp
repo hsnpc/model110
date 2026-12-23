@@ -327,6 +327,74 @@ double measuredReversal(const FrontEnd& input, double hz, double gate, double la
     return 0.25 * sum;
 }
 
+// The filter can coast past a turn on a weak root. Check that the
+// strong middle harmonics have actually changed direction together.
+// Require independent phase tracks at crests and repeat the time-domain
+// fit one hop earlier. A single bright harmonic cannot trigger this.
+double stackBrake(const FrontEnd& input, const LockInStrobeBank& bank, double hz,
+                  double gate, double velocity, double stretch) noexcept {
+    if (4.0 * hz >= 0.40 * input.rate_) return 0.0;
+    double group;
+    if (!upperGroup(bank, hz, 1, 3, stretch, 0.65, 3, 3.0, 8.0, group) ||
+        group * velocity >= 0.0 || std::abs(group) < 1.5) return 0.0;
+    const auto root = localSlope(input, input.end_, hz);
+    const double sign = std::copysign(1.0, group);
+    double support = std::abs(group);
+    unsigned repeated = 0;
+    for (unsigned k = 2; k <= 4; ++k) {
+        const auto line = localSlope(input, input.end_, k * hz);
+        const auto prior = localSlope(input, input.end_ - input.hop_, k * hz);
+        const double correction = stretch * (k * k - 1.0);
+        const double now = sign * (line.offset - correction);
+        if (line.level < std::max(4.0 * gate, 3.0 * root.level) ||
+            line.level < 0.78 * prior.level || line.level > 1.22 * prior.level ||
+            line.spread > 2.5 || now < 1.0 || now > 10.0) return 0.0;
+        support = std::min(support, now);
+        if (prior.spread < 2.5 && sign * (prior.offset - correction) > 1.0)
+            ++repeated;
+    }
+    return repeated >= 2 ? sign * std::min(3.0, support) : 0.0;
+}
+
+// A very strong fundamental with sparse upper partials may outrun
+// a nearly stationary guide. Verify the onset of movement against
+// the phase tracker and the recent history of upper orders.
+double sparseMotion(const FrontEnd& input, const LockInStrobeBank& bank,
+                    double hz, double gate, double lag, double velocity) noexcept {
+    if (6.0 * hz >= 0.40 * input.rate_ || std::abs(lag) > 1.0 ||
+        !bank.trackOnSlewCrest(0) || bank.trackConfidence(0) < 0.8) return 0.0;
+    const double low = bank.trackCentsRelativeTo(0, hz);
+    if (std::abs(low) < 2.0 || std::abs(low) > 6.0 || low * lag <= 0.0 ||
+        low * velocity <= 0.0) return 0.0;
+    const auto root = localSlope(input, input.end_, hz);
+    if (root.level < 12 * gate || root.spread > 1.5 ||
+        root.offset * low <= 0.0 || std::abs(root.offset - low) > 3.0) return 0.0;
+    const auto prior = localSlope(input, input.end_ - input.hop_, hz);
+    if (root.level < 0.9 * prior.level || root.level > 1.20 * prior.level ||
+        prior.spread > 2.5 || prior.offset * low <= 0.0 ||
+        std::abs(prior.offset - low) > 1.0) return 0.0;
+    // During a ramp the higher lines can lead the fundamental.
+    // Require a pair on the preceding window, and at least one
+    // of those same orders still advancing on the current window.
+    const double sign = std::copysign(1.0, low);
+    unsigned confirmed = 0;
+    bool live = false;
+    for (unsigned k = 2; k <= 6; ++k) {
+        const auto upper = localSlope(input, input.end_ - input.hop_, k * hz);
+        if (upper.level > 0.08 * prior.level) return 0.0;
+        if (upper.level < gate || upper.spread > 4.0 ||
+            sign * upper.offset < std::abs(low) || sign * upper.offset > 12.0) continue;
+        ++confirmed;
+        const auto now = localSlope(input, input.end_, k * hz);
+        if (now.level > gate && now.level > 0.75 * upper.level &&
+            now.level < 1.3 * upper.level && now.spread < 4.0 &&
+            std::abs(now.offset - upper.offset) < 1.5 &&
+            sign * now.offset > std::abs(low))
+            live = true;
+    }
+    return confirmed >= 2 && live ? 0.4 * low : 0.0;
+}
+
 }  // namespace
 
 void MonoEngine::balanceBass(Pitch& pitch, const HopEvidence& hop, double lag) const noexcept {
@@ -487,7 +555,7 @@ bool MonoEngine::followCycle(Pitch& pitch, double guide, double gate, bool conti
 // in the PCM history before using a newer observation for this frame alone.
 // Only the published pitch can move. The ordinary detector, phase
 // tracks and Kalman state remain the reference on every hop.
-bool MonoEngine::followCarrier(Pitch& pitch, double lag, double gate) noexcept {
+bool MonoEngine::followCarrier(Pitch& pitch, double guide, double lag, double gate) noexcept {
     const auto n = input_.hop_;
     const auto end = input_.end_;
     const double hz = pitch.hz;
@@ -560,6 +628,29 @@ bool MonoEngine::followCarrier(Pitch& pitch, double lag, double gate) noexcept {
                 std::abs(second - lag) >= 5.0 ||
                 cents(carrierRun_.hz, hz) * lag <= 0.0) return false;
         }
+        // A fast reversal can finish during either step of this run.
+        // Accept the plateau only if the latest half-width fit agrees.
+        // A lagging full window can still be on the preceding leg.
+        if (std::abs(lag) > 4.0) {
+            const auto half = 2 * ((n + 2) / 4);
+            const auto fresh = localSlope(input_, end, hz, half);
+            if (std::abs(fresh.offset - root.offset) < 0.75 &&
+                followPlateau(pitch, guide, gate)) return true;
+        }
+        if (recent) {
+            // The long phase window can still describe the previous leg.
+            // Stop extrapolating when a resolved upper partial has turned
+            // against the root and the third line has already slowed down.
+            const auto half = 2 * ((n + 2) / 4);
+            const auto upper = localSlope(input_, end, 2 * hz, half);
+            if (upper.level > 3.0 * gate && upper.offset * lag < 0.0) {
+                const auto fresh = localSlope(input_, end, hz, half);
+                const auto third = localSlope(input_, end, 3 * hz, half);
+                if (third.level > 3.0 * gate && std::abs(fresh.offset - upper.offset) > 2.0 &&
+                    third.offset * std::copysign(1.0, lag) < 0.5 * std::abs(lag))
+                    return false;
+            }
+        }
         const double bound = recent ? std::abs(cents(carrierRun_.hz, hz)) + 3.0 : 3.0;
         const double residual = std::min(std::abs(lag), std::abs(low));
         shift = std::copysign(std::min(bound, (recent ? 0.80 : 0.55) * residual), lag);
@@ -627,7 +718,7 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
         followCycle(pitch, guide, gate, continuing)) return;
     if (!continuing && motionOutputHz_ <= 0.0 && hop.turnSupported && !hop.hardPluckOnset &&
         noteTrackHops_ >= 12 && guide * n >= 5.0 * input_.rate_ &&
-        followCarrier(pitch, lag, gate)) return;
+        followCarrier(pitch, guide, lag, gate)) return;
     if (!continuing && motionOutputHz_ <= 0.0 && hop.turnSupported && !hop.hardPluckOnset &&
         noteTrackHops_ >= 15 && repluckClampHops_ && lag * monoKalman_.vel < 0.0 &&
         std::abs(monoKalman_.vel) > 10.0 && lockIn_.trackConfidence(0) < 0.5 &&
@@ -640,6 +731,21 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
         lag * monoKalman_.vel < 0.0 && std::abs(monoKalman_.vel) > 10.0 &&
         std::abs(monoKalman_.vel) < 50.0 &&
         apply(splitDrift(input_, lockIn_, pitch.hz, gate, lag))) return;
+    if (!continuing && motionOutputHz_ <= 0.0 && hop.turnSupported &&
+        !hop.hardPluckOnset && noteTrackHops_ >= 20 && std::abs(monoKalman_.vel) > 5.0) {
+        if (repluckClampHops_ && std::abs(lag) <= 1.0 && std::abs(monoKalman_.vel) > 12.0) {
+            const double offset = stackBrake(input_, lockIn_, pitch.hz, gate, monoKalman_.vel,
+                                             fletcher_.alphaB);
+            const double hz = pitch.hz * std::exp2(offset / 1200.0);
+            if (offset != 0.0 && std::abs(cents(hz, pitch.targetHz)) <= chromaticMarginCents &&
+                insideChromaticRange(hz, ctx_.config_.referenceHz)) {
+                pitch = tracked(hz, pitch.targetHz);
+                return;
+            }
+        }
+        if (!repluckClampHops_ && guide * n >= 5.0 * input_.rate_ &&
+            apply(sparseMotion(input_, lockIn_, pitch.hz, gate, lag, monoKalman_.vel))) return;
+    }
     // The slower multi-partial follower may take over after the correction.
     // Finish a handoff only if it still trails the newly measured plateau.
     if (motionOutputHz_ > 0.0 && !continuing) return;
@@ -714,15 +820,24 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
 
     if (hop.hardPluckOnset || !hop.turnSupported || motionOutputHz_ > 0.0 ||
         std::abs(lag) < 3.0 || std::abs(lag) > 38.0) return;
+    followPlateau(pitch, guide, gate);
+}
+
+// Check the complete trajectory before committing either estimate.
+// A rejected fit must leave both the output and its history untouched.
+bool MonoEngine::followPlateau(Pitch& pitch, double guide, double gate) noexcept {
+    const auto n = input_.hop_;
+    const auto end = input_.end_;
+    const double lag = cents(guide, pitch.hz);
     const auto now = localSlope(input_, end, guide);
-    if (now.level < 2.0 * gate || now.spread > 1.25 || std::abs(now.offset) > 2.5) return;
+    if (now.level < 2.0 * gate || now.spread > 1.25 || std::abs(now.offset) > 2.5) return false;
     const auto recent = localSlope(input_, end - n, guide);
     if (recent.level < gate || recent.spread > 1.6 ||
-        std::abs(now.offset - recent.offset) > 1.4) return;
+        std::abs(now.offset - recent.offset) > 1.4) return false;
     const double plateau = 0.5 * (now.offset + recent.offset);
     const double correction = lag + plateau;
     if (correction * lag <= 0.0 || std::abs(correction) < 4.0 ||
-        std::abs(correction) > 36.0) return;
+        std::abs(correction) > 36.0) return false;
 
     // Follow the latest leg, even if the previous leg went the other way.
     // A single phase jump, a vibrato extremum or a cancellation must not
@@ -751,7 +866,7 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
         depth = j;
     }
     if (steps < 3 || depth < 9 || travel < 10.0 || travel < 0.75 * std::abs(correction) ||
-        weakest < 0.46 * strongest) return;
+        weakest < 0.46 * strongest) return false;
 
     double low = 1e99, high = 0.0;
     for (unsigned j = 0; j < depth + 3; ++j) {
@@ -764,7 +879,7 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
         high = std::max(high, power);
     }
     if (low < std::max(0.10 * high, n * gate * gate) ||
-        now.level * now.level * n < 0.008 * high) return;
+        now.level * now.level * n < 0.008 * high) return false;
     // Check relative motion of equal orders on both sides of the ramp.
     // Strong isolated tones have no dependable upper order in this band.
     const double oldGuide = guide * std::exp2(last / 1200.0);
@@ -781,18 +896,20 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
     const bool single = strongest * strongest * n > high &&
                         std::abs(plateau) < 1.6 && travel >= 12.0 &&
                         weakest > 0.50 * strongest;
-    if (disagree > agree || (!agree && !single)) return;
+    if (disagree > agree || (!agree && !single)) return false;
     // An isolated line with rising amplitude can be the crest of a
     // vibrato cycle. Require stable power without harmonic confirmation.
-    if (!agree && (weakest < 0.60 * strongest || now.level > 1.12 * recent.level)) return;
+    if (!agree && (weakest < 0.60 * strongest || now.level > 1.12 * recent.level)) return false;
     if (steps < 4 && (std::abs(correction) < 5.0 || travel < 16.0 ||
-                      (agree < 2 && !(single && now.spread < 0.35)))) return;
+                      (agree < 2 && !(single && now.spread < 0.35)))) return false;
     const double corrected = guide * std::exp2(plateau / 1200.0);
     if (std::abs(cents(corrected, pitch.targetHz)) <= 50.0 &&
         insideChromaticRange(corrected, ctx_.config_.referenceHz)) {
         pitch = tracked(corrected, pitch.targetHz);
         turn_ = {end, corrected, pitch.targetHz, now.level};
+        return true;
     }
+    return false;
 }
 
 }  // namespace model110::detail
