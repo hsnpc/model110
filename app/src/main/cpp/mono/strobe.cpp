@@ -622,7 +622,7 @@ void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand
 
 // Measure motion of the two harmonic groups about separate centers.
 // Agreement on relative motion matters more than the louder group's Hz.
-double MonoEngine::followSplit(const PartialTrack& prior, double gate, double& separation) noexcept {
+double MonoEngine::followSplit(const PartialTrack& prior, double gate, double& separation, std::uint8_t& leadHops) noexcept {
     const double base = prior.carrier;
     const double anchor = cents(prior.hz, base);
     const auto n = input_.hop_;
@@ -659,10 +659,25 @@ double MonoEngine::followSplit(const PartialTrack& prior, double gate, double& s
     if (resolved == 3 && separation != 0.0) {
         const auto [lo, hi] = std::minmax_element(centers.begin(), centers.end());
         const auto [slow, fast] = std::minmax_element(changes.begin(), changes.end());
-        if (*hi - *lo < 0.35 && *fast - *slow < 0.32 &&
+        // A moving carrier tolerates more slope scatter only if all
+        // three orders still agree on its center and direction.
+        const bool continuing = anchor * velocity > 0.4 && *slow * *fast > 0.0 &&
+                                *hi - *lo < 0.15 && *fast - *slow < std::abs(velocity);
+        if (*hi - *lo < 0.35 && (*fast - *slow < 0.32 || continuing) &&
             std::abs(velocity) > 0.24 && velocity * (nearest + 0.5 * velocity) > 0.0) {
-            const double step = std::clamp(nearest + 1.75 * velocity, -2.0, 2.0);
+            leadHops = 8;
+            // Shorten the prediction as the published lead grows relative
+            // to the measured displacement per hop.
+            const double lead = std::clamp(2.0 - 0.4 * anchor / velocity, 0.60, 1.75);
+            const double step = std::clamp(nearest + lead * velocity, -2.0, 2.0);
             return prior.hz * std::exp2(step / 1200.0);
+        }
+        // Avoid an abrupt handoff when motion subsides but the upper
+        // orders still resolve a common center close to the last output.
+        if (prior.leadHops && std::abs(anchor) > 0.50 && *hi - *lo < 0.25 &&
+            std::abs(nearest) < 2.0 && std::abs(velocity) < 1.6) {
+            const double delta = nearest + velocity;
+            return prior.hz * std::exp2(std::clamp(0.18 * delta, -0.5, 0.5) / 1200.0);
         }
     }
     if (highCount < 2) return 0.0;
@@ -786,8 +801,15 @@ static double recoverMasked(const FrontEnd& in, double hz, double gate, double m
         // when the root is still resolved on the same side.
         const auto root = localSlope(in, in.end_, hz, 2 * n);
         if (root.level > 6 * gate && root.spread < 1.25 &&
-            root.offset * median > 0.0 && std::abs(root.offset) < 3.0)
-            return 0.28 * median;
+            root.offset * median > 0.0 && std::abs(root.offset) < 3.0) {
+            // A stationary beat can put both readings on one side for a
+            // single hop. Check the preceding window on the same root.
+            const auto previous = localSlope(in, in.end_ - n, hz, 2 * n);
+            if (previous.level > 6 * gate && previous.spread < 1.25 &&
+                previous.offset * median > 0.0 && std::abs(previous.offset) < 3.0 &&
+                root.level < previous.level && root.level > 0.65 * previous.level)
+                return 0.28 * median;
+        }
     }
     return 0.0;
 }
@@ -1210,7 +1232,6 @@ double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
         } else if (!phaseAgrees && previous.target == prelimTarget && previous.end + n == input_.end_ &&
                    input_.end_ >= 9 * n && 9 * n <= ringSize &&
                    std::abs(previous.measured - lockCents) < 1.5 &&
-                   std::abs(previous.measured - lockCents) < 0.5 * std::abs(previous.before - monoKalman_.x) &&
                    std::abs(lockCents - monoKalman_.x) < 6.0 &&
                    std::abs(previous.before - monoKalman_.x) > 0.8 &&
                    (monoKalman_.x - previous.before) * (lockCents - monoKalman_.x) > 0.0 &&
@@ -1233,8 +1254,14 @@ double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
                 }
             }
             // Do not follow the old slope past a nearly closed phase gap.
-            if (support >= 3 && continuing >= 2 &&
-                std::abs(remaining) > 1.25 * std::abs(monoKalman_.x - previous.before)) {
+            const double progress = std::abs(monoKalman_.x - previous.before);
+            const double shift = std::abs(previous.measured - lockCents);
+            // With less than a cycle per hop, adjacent short fits are
+            // unreliable. Only bridge a large residual on a stable lock.
+            const bool deep = root * n < input_.rate_ && std::abs(remaining) > 3 * progress &&
+                              shift < progress;
+            if (support >= 3 && (deep || (continuing >= 2 && shift < 0.5 * progress &&
+                std::abs(remaining) > 1.25 * progress))) {
                 auto alternative = monoKalman_;
                 const double obs = fusedCents + 0.4 * (lockCents - fusedCents);
                 const double revised = alternative.step(obs, kalmanCarrierAmp, gammaSnr, dt,
@@ -1290,7 +1317,36 @@ double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
         std::abs(medCents - outCents) > 0.85 && std::abs(detCents - outCents) > 0.85 &&
         std::abs(lockCents - detCents) < 0.6 && std::abs(medCents - detCents) > 1.75 &&
         std::abs(lockCents - outCents) < 2.5) {
-        corroboratedHz_ = prelimTarget * std::exp2((outCents + 0.18 * (lockCents - outCents)) / 1200.0);
+        // Confirm a crossing on the resolved root over a longer aperture.
+        const double carrier = prelimTarget * std::exp2(outCents / 1200.0);
+        const auto root = localSlope(input_, input_.end_, carrier, 2 * n);
+        const auto prior = localSlope(input_, input_.end_ - n, carrier, 2 * n);
+        if (root.level > baseGate && root.spread < 3.0 && prior.level > baseGate &&
+            root.offset * (lockCents - outCents) > 0.0 && std::abs(root.offset) < 8.0 &&
+            prior.offset * root.offset > 0.0 && prior.level < root.level * 1.5 &&
+            std::abs(medCents - outCents) > 0.5 * std::abs(detCents - outCents) &&
+            std::abs(medCents - outCents) < 2.0 * std::abs(detCents - outCents))
+            corroboratedHz_ = prelimTarget * std::exp2((outCents + 0.18 * (lockCents - outCents)) / 1200.0);
+    }
+    // In a stretched bass stack the spectral median may pull against
+    // the phase lock. Check independent upper orders after removing
+    // stretch, using a long enough window to resolve adjacent lines.
+    if (available && !phaseAgrees && corroboratedHz_ == 0.0 &&
+        prelimTarget * n < 2 * input_.rate_ && prelimTarget * n >= input_.rate_ &&
+        noteTrackHops_ >= 16 && activePllCnt >= 4 &&
+        fletcher_.stretchAtOrder(7) > 3.0 && std::abs(lockCents - medCents) > 1.5 &&
+        std::abs(lockCents - outCents) > 0.5 && std::abs(lockCents - outCents) < 2.0 &&
+        std::abs(monoKalman_.vel) > 6.0 && (lockCents - outCents) * monoKalman_.vel > 0.0) {
+        const double phaseHz = prelimTarget * std::exp2(lockCents / 1200.0);
+        unsigned stable = 0;
+        for (unsigned k = 4; k <= 8; ++k) {
+            const auto fit = localSlope(input_, input_.end_, phaseHz * k, 3 * n);
+            const double error = fit.offset - fletcher_.stretchAtOrder(k - 1);
+            if (fit.level > 2 * baseGate && fit.spread < 0.5 &&
+                std::abs(error) < 1.0) ++stable;
+        }
+        if (stable >= 4)
+            corroboratedHz_ = prelimTarget * std::exp2((outCents + 0.5 * (lockCents - outCents)) / 1200.0);
     }
     if (noteTrackHops_ <= 12) {
         const double loBound = std::min(prevKalX, fusedCents);

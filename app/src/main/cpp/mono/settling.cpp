@@ -756,6 +756,99 @@ bool MonoEngine::followCarrier(Pitch& pitch, double guide, double lag, double ga
     return true;
 }
 
+// On reacquisition a weak fundamental can lag a turn in its two
+// strongest neighbours. Compare each resolved line with both the
+// candidate and its own more recent phase slope.
+static double upperReacquisition(const FrontEnd& input, double hz, double gate, double lag) noexcept {
+    const auto n = input.hop_;
+    if (hz * n < 3.0 * input.rate_ || 3 * hz >= 0.4 * input.rate_ ||
+        std::abs(lag) < 1.0 || std::abs(lag) > 4.0) return 0.0;
+    const auto root = localSlope(input, input.end_, hz, 3 * n);
+    double sum = 0.0;
+    for (unsigned k : {2u, 3u}) {
+        const auto a = localSlope(input, input.end_, k * hz, 3 * n);
+        if (a.level < 4 * gate || a.level < 5 * root.level ||
+            a.spread > 2.0 || a.offset * lag <= 0.0 ||
+            std::abs(a.offset - lag) > 1.25 ||
+            (k == 3 && std::abs(a.offset - sum) > 0.6)) return 0.0;
+        const auto b = localSlope(input, input.end_, k * hz);
+        if (b.level < 0.5 * a.level || b.level > 1.5 * a.level ||
+            b.spread > 2.0 || b.offset * lag <= 0.0 ||
+            std::abs(b.offset - a.offset) > 5.0) return 0.0;
+        sum += a.offset;
+    }
+    return std::copysign(std::min(std::abs(lag), 0.5 * std::abs(sum)), lag);
+}
+
+// A real reversal can leave the filtered velocity pointing the wrong
+// way while the attack limiter is active. Look for a large displacement
+// shared by the root and two upper orders on two time scales.
+static double renewedMotion(const FrontEnd& in, double hz, double lag, double gate) noexcept {
+    const auto n = in.hop_;
+    if (hz * n < 3 * in.rate_ || 3 * hz >= 0.4 * in.rate_ ||
+        std::abs(lag) < 4.0 || std::abs(lag) > 32.0) return 0.0;
+    double sum = 0.0;
+    for (unsigned k = 1; k <= 3; ++k) {
+        const auto recent = localSlope(in, in.end_, hz * k);
+        const auto longer = localSlope(in, in.end_, hz * k, 2 * n);
+        if (recent.level < 4 * gate || longer.level < 4 * gate ||
+            recent.spread > 2.0 || longer.spread > 5.0 ||
+            recent.offset * lag <= 0.0 || longer.offset * lag <= 0.0 ||
+            std::abs(recent.offset) < 7.0 || std::abs(recent.offset) > 30.0 ||
+            std::abs(recent.offset - longer.offset) > 5.0 ||
+            (k > 1 && std::abs(recent.offset - sum / (k - 1)) > 1.5)) return 0.0;
+        sum += recent.offset;
+    }
+    return sum / 6.0;
+}
+
+// A bass reversal may arrive at the upper orders before the spectral
+// median turns. Use only tight, unstretched groups. Reject opposing slopes
+// and limit the influence of a single transient to a small offset.
+static double bassReversal(const FrontEnd& input, double hz, double gate, double vel) noexcept {
+    const auto n = input.hop_;
+    if (hz * n < input.rate_ || hz * n > 3 * input.rate_) return 0.0;
+    double sum = 0.0, low = 100.0, high = -100.0;
+    for (unsigned k = 3; k <= 6; ++k) {
+        const auto line = localSlope(input, input.end_, hz * k, 2 * n);
+        if (line.level < 2 * gate || line.spread > 1.20 || line.offset * vel <= 0 ||
+            std::abs(line.offset) > 3.0 || std::abs(line.offset) < 0.5) return 0.0;
+        low = std::min(low, line.offset);
+        high = std::max(high, line.offset);
+        sum += line.offset;
+    }
+    if (high - low >= 0.65) return 0.0;
+    // A partial can cross a beat minimum and briefly line up with the
+    // others. Confirm its phase on the preceding hop at the same guide.
+    for (unsigned k = 3; k <= 6; ++k) {
+        const auto prior = localSlope(input, input.end_ - n, hz * k, 2 * n);
+        if (prior.level < gate || prior.spread > 1.20 || prior.offset * vel <= 0.0)
+            return 0.0;
+    }
+    return 0.20 * sum;
+}
+
+// In the low register the onset detector can remain active for several
+// cycles of a continuous tone. A clipped observation may then trail the
+// whole series. Check four well-separated orders on a longer window before
+// using the live candidate. Do not release the attack limiter in the tracker.
+static double sustainedBass(const FrontEnd& input, double carrier, double gate, double lag) noexcept {
+    const auto n = input.hop_;
+    if (carrier * n < input.rate_ || carrier * n >= 2 * input.rate_ ||
+        std::abs(lag) < 1.5 || std::abs(lag) > 7.0) return 0.0;
+    double low = 100.0, high = -100.0;
+    for (unsigned order = 5; order <= 8; ++order) {
+        const auto line = localSlope(input, input.end_, order * carrier, 3 * n);
+        if (line.level < 5 * gate || line.spread > 3.0 ||
+            line.offset * lag <= 0.0 || std::abs(line.offset) < 1.5 ||
+            std::abs(line.offset - lag) > 3.5) return 0.0;
+        low = std::min(low, line.offset);
+        high = std::max(high, line.offset);
+    }
+    if (high - low > 0.55) return 0.0;
+    return 0.90 * lag;
+}
+
 void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
     const auto n = input_.hop_;
     const auto end = input_.end_;
@@ -787,7 +880,6 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
             }
         }
     }
-    if (noteTrackHops_ < 6) return;
     // Partial conflicts and small reversals can affect the published
     // reading without changing filter history. Keep the default below a cent.
     const auto apply = [&](double adjustment, double limit = 0.9) {
@@ -798,8 +890,23 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
         pitch = tracked(hz, pitch.targetHz);
         return true;
     };
+    if (!bass && !continuing && motionOutputHz_ <= 0.0 && hop.turnSupported &&
+        !hop.onsetActive && !hop.hardPluckOnset && !partialMotionBlocked_ &&
+        noteTrackHops_ <= 10 && !repluckClampHops_ && std::abs(monoKalman_.vel) < 8.0 &&
+        apply(upperReacquisition(input_, pitch.hz, hop.baseGate, lag), 1.8)) return;
+    if (noteTrackHops_ < 6) return;
     if (bass) {
         const double before = pitch.hz;
+        if (hop.turnSupported && hop.onsetActive && repluckClampHops_ &&
+            !continuing && motionOutputHz_ <= 0.0 && noteTrackHops_ >= 20 &&
+            !partialMotionBlocked_ && lag * monoKalman_.vel > 0.0 && std::abs(monoKalman_.vel) > 3.0 &&
+            apply(sustainedBass(input_, before, hop.baseGate, lag), 4.5)) return;
+        if (hop.turnSupported && !hop.onsetActive && !hop.hardPluckOnset && !repluckClampHops_ &&
+            !continuing && motionOutputHz_ <= 0.0 && noteTrackHops_ >= 8 &&
+            !partialMotionBlocked_ && std::abs(lag) < 1.0 && lag * monoKalman_.vel < 0.0 &&
+            std::abs(monoKalman_.vel) > 1.5 && std::abs(monoKalman_.vel) < 15.0 &&
+            fletcher_.stretchAtOrder(5) < 1.0 &&
+            apply(bassReversal(input_, before, hop.baseGate, monoKalman_.vel), 1.4)) return;
         balanceBass(pitch, hop, lag);
         if (pitch.hz == before && motionOutputHz_ <= 0.0 && !continuing)
             apply(bassDrift(lockIn_, hop, noteTrackHops_, before, lag, monoKalman_.vel,
@@ -833,6 +940,28 @@ void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {
         return;
     }
     const double gate = hop.baseGate;
+    if (!continuing && motionOutputHz_ <= 0.0 && hop.turnSupported &&
+        !partialMotionBlocked_ && noteTrackHops_ >= 12) {
+        const bool recent = reversalRun_.end + n == end && reversalRun_.target == pitch.targetHz;
+        const double carrier = pitch.hz;
+        const double prior = recent ? reversalRun_.offset : 0.0;
+        const double fresh = repluckClampHops_ && lag * monoKalman_.vel < 0.0 ?
+            renewedMotion(input_, carrier, lag, gate) : 0.0;
+        double step = 0.0;
+        if (fresh != 0.0 && (!recent || fresh * prior > 0.0)) {
+            step = std::copysign(std::min(std::abs(prior) + 2.25, std::min(5.0, std::abs(fresh))), fresh);
+        } else if (recent && prior * lag > 0.0 && reversalRun_.age < 4) {
+            // Retire the old lead as the carrier catches up. A gap, a
+            // new note or an opposing measurement cancels the handoff.
+            const double caught = cents(carrier, reversalRun_.carrier) * std::copysign(1.0, prior);
+            const double remaining = std::abs(prior) - std::max(1.0, caught);
+            if (remaining > 0.0) step = std::copysign(std::min(std::abs(lag), remaining), prior);
+        }
+        if (apply(step, 5.0)) {
+            reversalRun_ = {end, pitch.targetHz, step, carrier, fresh != 0.0 ? 0u : reversalRun_.age + 1};
+            return;
+        }
+    }
     if (!hop.hardPluckOnset && noteTrackHops_ >= 24 && std::abs(lag) <= 35.0 &&
         followCycle(pitch, guide, gate, continuing)) return;
     if (!continuing && motionOutputHz_ <= 0.0 && hop.turnSupported && !hop.hardPluckOnset &&

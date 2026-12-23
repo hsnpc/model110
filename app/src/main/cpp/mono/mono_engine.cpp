@@ -52,6 +52,7 @@ void MonoEngine::resetNoteLoopOnly() noexcept {
     carrierRun_ = {};
     stackRun_ = {};
     sparseRun_ = {};
+    reversalRun_ = {};
     lastMonoHz_ = 0.0;
     lastTargetHz_ = 0.0;
     lastClarity_ = 0.0;
@@ -478,6 +479,7 @@ void MonoEngine::publishPartial(Pitch& pitch, const HopEvidence& hop, bool origi
     double separation = 0.0;
     bool split = partialEstimate_.split;
     bool measuredSplit = false;
+    std::uint8_t leadHops = 0;
     unsigned gaps = 0;
     // A phase estimate can cross a search-grid boundary while the note
     // selected for display is unchanged. Recheck the actual carrier.
@@ -485,8 +487,9 @@ void MonoEngine::publishPartial(Pitch& pitch, const HopEvidence& hop, bool origi
         std::abs(cents(lastMonoHz_, prior.carrier)) < 6.0 &&
         std::abs(cents(pitch.hz, lastMonoHz_)) <= 1.0) {
         separation = prior.separation;
+        if (prior.leadHops) leadHops = prior.leadHops - 1;
         const double next = (hop.turnSupported && !partialMotionBlocked_) ?
-            followSplit(prior, hop.baseGate, separation) : 0.0;
+            followSplit(prior, hop.baseGate, separation, leadHops) : 0.0;
         if (next > 0.0 && (!accept || std::abs(cents(next, prior.hz)) > 0.4 ||
                           std::abs(cents(hz, prior.hz)) > 0.6)) {
             hz = next;
@@ -496,8 +499,12 @@ void MonoEngine::publishPartial(Pitch& pitch, const HopEvidence& hop, bool origi
             // On a fading track preserve the last offset only on the
             // original carrier. Do not keep a note alive or bypass onset.
             const double offset = cents(prior.hz, prior.carrier);
-            const double remaining = std::max(0.0, std::abs(offset) -
-                partialMotion_.retire(input_.end_, input_.hop_, offset));
+            // The carrier can catch up while phase measurement is blocked.
+            // Deduct its progress before reusing the previous split correction.
+            const double progress = cents(lastMonoHz_, prior.carrier) * std::copysign(1.0, offset);
+            const double release = partialMotion_.retire(input_.end_, input_.hop_, offset);
+            const double decay = prior.leadHops ? std::max(release, progress) : release;
+            const double remaining = std::max(0.0, std::abs(offset) - decay);
             hz = lastMonoHz_ * std::exp2(std::copysign(remaining, offset) / 1200.0);
             split = remaining > 0.0;
             gaps = prior.gaps + 1;
@@ -536,7 +543,7 @@ void MonoEngine::publishPartial(Pitch& pitch, const HopEvidence& hop, bool origi
         std::abs(cents(hz, lastTargetHz_)) <= chromaticMarginCents &&
         insideChromaticRange(hz, ctx_.config_.referenceHz)) {
         pitch = tracked(hz, lastTargetHz_);
-        partialTrack_ = {input_.end_, lastTargetHz_, hz, lastMonoHz_, separation, gaps, split};
+        partialTrack_ = {input_.end_, lastTargetHz_, hz, lastMonoHz_, separation, gaps, split, leadHops};
     } else {
         partialEstimate_ = {};
     }
