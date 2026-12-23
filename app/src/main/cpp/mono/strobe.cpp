@@ -620,6 +620,81 @@ void MonoEngine::followContinuingOutput(Frame& frame, const SwipeCandidate& cand
     }
 }
 
+// Resolve conflicting measurements without changing the Kalman history
+// used to acquire notes or drive the optical strobe.
+void MonoEngine::estimatePartialPitch(double prelimTarget, double baseGate, double innovation,
+                                      double median, double lockCents, bool hasValidLock,
+                                      bool phaseAgrees, bool onsetActive, double spectralRms) noexcept {
+    const auto previous = partialEstimate_;
+    partialEstimate_ = {};
+    const auto n = input_.hop_;
+    const double base = prelimTarget * std::exp2(monoKalman_.x / 1200.0);
+    const bool adjacent = previous.end + n == input_.end_ && previous.target == prelimTarget;
+    const auto line = [&](unsigned order, unsigned width) {
+        auto s = localSlope(input_, input_.end_, order * base, width * n);
+        s.offset -= fletcher_.stretchAtOrder(order - 1);
+        return s;
+    };
+    const auto consider = [&](double delta, bool split) {
+        partialEstimate_ = {input_.end_, prelimTarget, base * std::exp2(delta / 1200.0), split};
+    };
+    // Two simultaneously sounding pitch clusters. Admit a competing
+    // estimate only on a broken low line and two surviving low orders.
+    const bool extending = adjacent && previous.split;
+    if ((extending || (onsetActive && hasValidLock && !phaseAgrees)) &&
+        base * n >= 4 * input_.rate_ &&
+        8 * base < input_.rate_ * 0.4 && std::abs(innovation) < 14.0) {
+        const double anchor = extending ? cents(previous.hz, base) : 0.0;
+        const auto a = line(1, 1), b = line(2, 1), c = line(3, 1);
+        if (extending || (std::max(a.spread, b.spread) > 10.0 && std::abs(innovation) > 1.0)) {
+            double lo = 99.0, hi = -99.0;
+            bool stable = true;
+            for (unsigned k = 6; k <= 8; ++k) {
+                const auto s = line(k, 2);
+                if (s.level < 2.0 * baseGate || s.spread > 4.0) {
+                    stable = false;
+                    break;
+                }
+                lo = std::min(lo, s.offset);
+                hi = std::max(hi, s.offset);
+            }
+            const double upper = 0.5 * (lo + hi);
+            const double split = upper - anchor;
+            if (stable && hi - lo < 4.0 && std::abs(split) > 4.0 && std::abs(split) < 16.0 &&
+                (extending || split * innovation > 0)) {
+                unsigned count = 0;
+                double delta = 0.0;
+                for (const auto& s : {a, b, c}) {
+                    if (s.level > 5 * baseGate && s.spread < 2.5 &&
+                        std::abs(s.offset - anchor) < 3.0 && std::abs(s.offset - upper) > 5.0) {
+                        ++count;
+                        delta += s.offset - anchor;
+                    }
+                }
+                if (count >= (extending ? 1u : 2u))
+                    consider(anchor + 0.08 * delta / count + 0.01 * (innovation - anchor), true);
+            }
+        }
+    }
+    // With fewer than two cycles per hop the low line may destabilize
+    // while the upper partials still agree with the phase tracker.
+    if (noteTrackHops_ >= 20 && base * n >= input_.rate_ && base * n < 2.0 * input_.rate_ &&
+        spectralRms < 2.2 * baseGate && hasValidLock &&
+        !phaseAgrees && std::abs(median - lockCents) > 8.0 &&
+        std::abs(lockCents - monoKalman_.x) < 4.0 &&
+        (lockCents - monoKalman_.x) * innovation > 0.0 &&
+        std::abs(lockCents - monoKalman_.x) < std::abs(innovation) &&
+        line(1, 2).spread > 8.0 && line(1, 3).spread > 8.0) {
+        int count = 0;
+        for (unsigned k = 4; k <= 8; ++k) {
+            const auto s = line(k, 3);
+            if (s.level > 0.10 * baseGate && s.spread < 3.0 &&
+                std::abs(monoKalman_.x + s.offset - lockCents) < 3.0) ++count;
+        }
+        if (count >= 4) consider(0.55 * (lockCents - monoKalman_.x), false);
+    }
+}
+
 double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
                                double prelimTarget,
                                const PeakFrame& activePeaks,
@@ -1004,6 +1079,17 @@ double MonoEngine::stepQuadraturePitchLoop(const SwipeCandidate& cand,
     const double betaSpeed = isMic ? 0.165 : 0.185;
 
     if (landing != 0.0) fusedCents = monoKalman_.x + landing;
+    if (isMic && sameNoteTrack && !commonNull && !cleanTreble &&
+        semitoneOverlapHops_ == 0 && noteTrackHops_ >= 11 &&
+        ctx_.config_.stringCount == 0 && ctx_.config_.lockedTargetHz <= 0.0 &&
+        input_.end_ >= 9 * input_.hop_ && 9 * input_.hop_ <= ringSize &&
+        !pegActiveOrCatchingUp && landing == 0.0 && spectralRms > 1.1 * baseGate &&
+        cand.clarity >= 0.82 && cand.snrProm >= 0.55) {
+        estimatePartialPitch(prelimTarget, baseGate, fusedCents - monoKalman_.x, medCents,
+                             lockCents, hasValidLock, phaseAgrees, onsetActive, spectralRms);
+    } else {
+        partialEstimate_ = {};
+    }
     const double prevKalX = monoKalman_.x;
     double outCents = monoKalman_.step(fusedCents, kalmanCarrierAmp, gammaSnr, dt,
                                        ctx_.config_.inputProfile, fcMin, betaSpeed, verifiedPegFollow01);

@@ -153,7 +153,19 @@ private:
     bool followCycle(Pitch& pitch, double guide, double gate, bool continuing) noexcept;
     void refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept;
 
+    // Keep the competing partial estimate separate from the pitch and
+    // phase histories. Only a consecutive observation may extend it.
+    struct PartialEstimate {
+        std::uint64_t end = 0;
+        double target = 0.0;
+        double hz = 0.0;
+        bool split = false;
+    } partialEstimate_{};
+
     // strobe.cpp
+    void estimatePartialPitch(double prelimTarget, double baseGate, double innovation,
+                              double median, double lockCents, bool hasValidLock,
+                              bool phaseAgrees, bool onsetActive, double spectralRms) noexcept;
     bool trebleCarrier(double guide, double gate, double& hz) const noexcept;
     SustainPhase sustainPhase(double target) const noexcept;
     double stepQuadraturePitchLoop(const SwipeCandidate& cand,

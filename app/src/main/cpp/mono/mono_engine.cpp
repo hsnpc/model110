@@ -41,6 +41,7 @@ void MonoEngine::clearMonoTrackState() noexcept {
 }
 
 void MonoEngine::resetNoteLoopOnly() noexcept {
+    partialEstimate_ = {};
     cycle_ = {};
     turn_ = {};
     carrierRun_ = {};
@@ -427,11 +428,30 @@ Frame MonoEngine::finishMonoFrame(Frame& result,
     recoverPartialSeries(published, hop, nsdf, establishedHz);
     measureDecay(published, hop);
     // History, recovery and all four phase tracks keep their own observations.
+    const bool originalCarrier = published.mono.hz == lastMonoHz_;
     if (published.mono.detection == Detection::tracked && hop.turnCandidateHz > 0.0 &&
         published.mono.targetHz == lastTargetHz_ &&
         (published.mono.hz == lastMonoHz_ || published.mono.hz == motionOutputHz_) &&
         hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic)
         refineTurn(published.mono, hop);
+    // Keep recovery and tuning corrections intact. A split stack may
+    // continue through a small adjustment in the same direction.
+    if (originalCarrier && partialEstimate_.hz > 0.0 && partialEstimate_.end == input_.end_ &&
+        published.mono.detection == Detection::tracked && hop.turnSupported &&
+        hop.chromaticMode && !hop.semitoneSwitchOnset && !hop.inAttackBlank &&
+        !hop.confirmedTrebleRestrike && postDipHz_ <= 0.0 &&
+        published.mono.targetHz == partialEstimate_.target && motionOutputHz_ <= 0.0 &&
+        (published.mono.hz == lastMonoHz_ || (partialEstimate_.split &&
+         std::abs(cents(published.mono.hz, lastMonoHz_)) <= 1.0 &&
+         std::abs(cents(published.mono.hz, partialEstimate_.hz)) <
+             std::abs(cents(lastMonoHz_, partialEstimate_.hz)))) &&
+        std::abs(cents(partialEstimate_.hz, lastMonoHz_)) <= 8.0 &&
+        std::abs(cents(partialEstimate_.hz, lastTargetHz_)) <= chromaticMarginCents &&
+        insideChromaticRange(partialEstimate_.hz, ctx_.config_.referenceHz)) {
+        published.mono = tracked(partialEstimate_.hz, lastTargetHz_);
+    } else {
+        partialEstimate_ = {};
+    }
     return published;
 }
 
