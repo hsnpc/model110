@@ -4,7 +4,11 @@
 namespace model110::detail {
 
 void MonoEngine::clearMonoTrackState() noexcept {
-    grownHz_ = 0.0;
+    if (fadedHz_ > 0.0) {
+        restingHz_ = fadedHz_;
+        restHops_ = 0;
+    }
+    grownHz_ = fadedHz_ = wasShownHz_ = grownTop_ = 0.0;
     grownWatch_ = 0;
     attack_ = {};
     decay_ = {};
@@ -170,6 +174,7 @@ void MonoEngine::reset() noexcept {
     hmm_.reset();
     fletcher_.reset();
     clearMonoTrackState();
+    restingHz_ = 0.0;
 }
 
 void MonoEngine::learnIdle(bool fastCalibrating, double baseGate) {
@@ -440,7 +445,7 @@ Frame MonoEngine::finishMonoFrame(Frame& result,
     corroboratedHz_ = 0.0;
     followGrowth(hop);
     Frame published = selectAndPublish(hop, result, hmmEnvRms);
-    if (grownHz_ <= 0.0) recoverPartialSeries(published, hop, nsdf, establishedHz);
+    if (grownHz_ <= 0.0 && fadedHz_ <= 0.0) recoverPartialSeries(published, hop, nsdf, establishedHz);
     measureDecay(published, hop);
     growth_.heard(input_.end_, published.mono.detection == Detection::tracked ? published.mono.hz : 0.0);
     if (plainOutput(hop)) return published;

@@ -25,7 +25,10 @@ public:
             ctx_.config_.inputProfile == InputProfile::mic)
             growth_.observe(input_.ring_, input_.end_, input_.rate_);
     }
-    void tickIdleSilence(double rms) noexcept { hmm_.tickIdleSilence(rms); }
+    void tickIdleSilence(double rms) noexcept {
+        hmm_.tickIdleSilence(rms);
+        if (restingHz_ > 0.0 && ++restHops_ > 42) restingHz_ = 0.0;  // a second of silence
+    }
     void learnIdle(bool fastCalibrating, double baseGate);
     bool isVoiced() const noexcept { return hmm_.isVoiced(); }
     double lastHz() const noexcept { return lastMonoHz_; }
@@ -291,10 +294,23 @@ private:
 
     // growth_follow.cpp
     void followGrowth(HopEvidence& hop) noexcept;
+    // Clear lines, not room noise, in the present sound, set against one note.
+    struct Voices { double all = 0.0, own = 0.0, odd = 0.0, third = 0.0, beside = 0.0, weight = 0.0, offset = 0.0; };
+    static Voices voices(const PeakFrame& pf, double hz, double upperHz) noexcept;
+    void waitForGrowth(HopEvidence& hop) noexcept;
+    void fade(HopEvidence& hop, double hz) noexcept;
     GrowthJudge growth_{};
     std::uint64_t grownSerial_ = 0;
     double grownHz_ = 0.0;                      // note held by the rule, 0 for none
     unsigned grownLost_ = 0, grownWatch_ = 0;   // hops without support, hops left to object
+    double fadedHz_ = 0.0, fadedRms_ = 0.0, wasShownHz_ = 0.0;  // the plucked note after it has died away
+    unsigned fadedHops_ = 0, swellHops_ = 0, besideHops_ = 0, thinHops_ = 0;
+    double grownTop_ = 0.0, grownShare_ = 0.0;  // loudest since the pluck, best share of the held note
+    double restingHz_ = 0.0;                    // the faded note during a dip below the gate
+    double grownBeside_ = 1.0;                  // least that sounded beside the held note
+    unsigned restHops_ = 0, sharedHops_ = 0;
+    bool mayFade_ = true;
+    double grownOdd_ = 0.0, grownThird_ = 0.0;  // best part of it on harmonics its octave, its twelfth lack
 
     CausalPitchHmm hmm_{};
     FletcherStiffStringModel fletcher_{};
