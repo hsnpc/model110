@@ -16,6 +16,7 @@ Frame Tuner::Impl::analyse(double rms, double peak, bool clipped) {
     result.mode = ctx_.config_.mode;
     result.activeMode = ctx_.config_.mode;
     populateEmptyHarmonics(result.harmonics);
+    if (ctx_.config_.mode == Mode::mono) mono_.observe();
 
     if (ctx_.config_.mode == Mode::poly) {
         result.stringCount = std::min(ctx_.config_.stringCount, maxPolyStrings);

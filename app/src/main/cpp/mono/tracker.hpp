@@ -69,6 +69,9 @@ struct CausalPitchHmm {
 
     void forceUnvoiced(double currentSpecRms) noexcept;
 
+    // Move to a note settled by other evidence, dropping the present one.
+    void adopt(const SwipeCandidate& c) noexcept;
+
     SwipeCandidate step(const std::array<SwipeCandidate, kMaxVoices + 1>& obs,
                         int numVoiceStates,
                         bool onsetActive,

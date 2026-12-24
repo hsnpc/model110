@@ -9,6 +9,8 @@ set(TUNER_CORE_SOURCES
     mono/attack.cpp
     mono/candidates.cpp
     mono/decay.cpp
+    mono/growth.cpp
+    mono/growth_follow.cpp
     mono/legato.cpp
     mono/lock_in.cpp
     mono/mono_engine.cpp

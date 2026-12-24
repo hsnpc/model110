@@ -3,6 +3,7 @@
 #include "analysis_context.hpp"
 #include "dsp/kalman.hpp"
 #include "mono/evidence.hpp"
+#include "mono/growth.hpp"
 #include "mono/stiffness.hpp"
 #include "mono/partial_motion.hpp"
 #include "mono/treble_sidecar.hpp"
@@ -18,6 +19,12 @@ public:
 
     void reset() noexcept;
     void clearMonoTrackState() noexcept;
+    // Every hop, also below the gate: the rule needs the sound before a pluck.
+    void observe() noexcept {
+        if (ctx_.config_.stringCount == 0 && ctx_.config_.lockedTargetHz <= 0.0 &&
+            ctx_.config_.inputProfile == InputProfile::mic)
+            growth_.observe(input_.ring_, input_.end_, input_.rate_);
+    }
     void tickIdleSilence(double rms) noexcept { hmm_.tickIdleSilence(rms); }
     void learnIdle(bool fastCalibrating, double baseGate);
     bool isVoiced() const noexcept { return hmm_.isVoiced(); }
@@ -272,6 +279,22 @@ private:
     void checkSeriesTransitions(HopEvidence& hop, double hmmEnvRms, bool attackBlank);
     double corroboratedRoot(const HopEvidence& hop, double high) const;
     Frame selectAndPublish(HopEvidence& hop, Frame& result, double hmmEnvRms);
+
+    // The corrections to the displayed cents added after 0.0.8 changed 0.1 to
+    // 0.3 % of the frames, and no note, on 3,247 real notes and 710 tuning
+    // clips. They rest in the mode that was measured. Locked targets, string
+    // presets and pickup input still use them.
+    static constexpr bool outputCorrections = false;
+    bool plainOutput(const HopEvidence& hop) const noexcept {
+        return !outputCorrections && hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic;
+    }
+
+    // growth_follow.cpp
+    void followGrowth(HopEvidence& hop) noexcept;
+    GrowthJudge growth_{};
+    std::uint64_t grownSerial_ = 0;
+    double grownHz_ = 0.0;                      // note held by the rule, 0 for none
+    unsigned grownLost_ = 0, grownWatch_ = 0;   // hops without support, hops left to object
 
     CausalPitchHmm hmm_{};
     FletcherStiffStringModel fletcher_{};

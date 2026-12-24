@@ -4,6 +4,8 @@
 namespace model110::detail {
 
 void MonoEngine::clearMonoTrackState() noexcept {
+    grownHz_ = 0.0;
+    grownWatch_ = 0;
     attack_ = {};
     decay_ = {};
     recoveredBank_.reset();
@@ -155,6 +157,7 @@ int MonoEngine::activeHmmVoiceCount() const noexcept {
 }
 
 void MonoEngine::reset() noexcept {
+    growth_.reset();
     overlapMiddle_.reset();
     overlapMidNsdf_.reset();
     overlapLong_.reset();
@@ -435,9 +438,12 @@ Frame MonoEngine::finishMonoFrame(Frame& result,
     const double establishedHz = hmm_.isVoiced() && hmm_.voicedHops_ >= 24 ? hmm_.activeHz_ : 0.0;
     upperLockHz_ = 0.0;
     corroboratedHz_ = 0.0;
+    followGrowth(hop);
     Frame published = selectAndPublish(hop, result, hmmEnvRms);
-    recoverPartialSeries(published, hop, nsdf, establishedHz);
+    if (grownHz_ <= 0.0) recoverPartialSeries(published, hop, nsdf, establishedHz);
     measureDecay(published, hop);
+    growth_.heard(input_.end_, published.mono.detection == Detection::tracked ? published.mono.hz : 0.0);
+    if (plainOutput(hop)) return published;
     // History, recovery and all four phase tracks keep their own observations.
     const bool originalCarrier = published.mono.hz == lastMonoHz_;
     if (published.mono.detection == Detection::tracked && hop.turnCandidateHz > 0.0 &&

@@ -455,6 +455,7 @@ Frame MonoEngine::selectAndPublish(HopEvidence& hop, Frame& result, double hmmEn
     lastClarity_ = result.clarity;
     lastMatchedString_ = resolvedStr;
     lastHarmonics_ = result.harmonics;
+    if (plainOutput(hop)) return result;
     if (sameNoteTrack) {
         hop.turnCandidateHz = win.hz;
         hop.turnSupported = win.clarity >= 0.82 && win.snrProm >= 0.55;
