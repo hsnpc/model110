@@ -74,8 +74,9 @@ void MonoEngine::fade(HopEvidence& hop, double hz) noexcept {
 // it explains clearly less of what grew, which is how a phantom is built.
 void MonoEngine::followGrowth(HopEvidence& hop) noexcept {
     if (!hop.chromaticMode || ctx_.config_.inputProfile != InputProfile::mic) {
-        grownHz_ = fadedHz_ = wasShownHz_ = 0.0;
+        grownHz_ = wasShownHz_ = 0.0;
         grownWatch_ = 0;
+        forgetFaded();
         return;
     }
     const auto& v = growth_.verdict();

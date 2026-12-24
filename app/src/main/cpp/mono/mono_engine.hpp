@@ -19,6 +19,9 @@ public:
 
     void reset() noexcept;
     void clearMonoTrackState() noexcept;
+    // After a mute or a change of mode or preset, a note that faded before no
+    // longer holds others back.
+    void forgetFaded() noexcept { fadedHz_ = restingHz_ = 0.0; }
     // Every hop, also below the gate: the rule needs the sound before a pluck.
     void observe() noexcept {
         if (ctx_.config_.stringCount == 0 && ctx_.config_.lockedTargetHz <= 0.0 &&

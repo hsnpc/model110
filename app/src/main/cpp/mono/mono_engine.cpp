@@ -174,7 +174,7 @@ void MonoEngine::reset() noexcept {
     hmm_.reset();
     fletcher_.reset();
     clearMonoTrackState();
-    restingHz_ = 0.0;
+    forgetFaded();
 }
 
 void MonoEngine::learnIdle(bool fastCalibrating, double baseGate) {

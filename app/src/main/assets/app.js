@@ -320,6 +320,7 @@
       toastFreeResetA3: 'Reset Free Custom to 1-Str (A3).',
       toastPresetRestored: 'Restored original string count and tuning.',
       toastAllStringsReset: 'All strings reset to default tuning.',
+      toastTunedMarksCleared: 'Tuned marks cleared.',
       toastEnteredFreeCustom: 'Entered 1-Str Free Custom ({note})',
       toastAddedString: '+ Str #{num} {note} ({reason})',
       toastDirLeft: '‹ Switched to Left-end ({role})',
@@ -346,12 +347,12 @@
       tipHudMuteToggle: 'Tap MIC / LINE status to toggle input mute',
       tipNoiseSuppLineOff: 'Noise Filter is bypassed automatically on LINE / external input',
       tipAddDir: 'End where strings are added or removed with [−/+]',
-      tipResetStrAndTuning: 'Reset string count & tuning',
+      tipResetStrAndTuning: 'Reset string count & tuning, clear tuned marks',
       tipProAdvActive: 'Non-default advanced settings are active',
       tipBasicAdvActive: 'Non-default advanced settings are active',
       tipDeckVol: 'Guide tone & control click volume',
       tipProVol: 'Guide tone & control click volume',
-      tipBasicResetAll: 'Reset all strings to default pitch',
+      tipBasicResetAll: 'Reset all strings to default pitch and clear tuned marks',
       tipSemiDown: 'Semitone down (-1 semitone)',
       tipSemiUp: 'Semitone up (+1 semitone)',
       tipPedRuler: 'Tap a note or swipe left/right to adjust pitch',
@@ -699,6 +700,7 @@
       toastFreeResetA3: '자유 커스텀이 초기 1현(A3)으로 초기화되었습니다.',
       toastPresetRestored: '프리셋 기본 현 수와 음정으로 원복되었습니다.',
       toastAllStringsReset: '모든 줄이 기본 음정으로 원복되었습니다.',
+      toastTunedMarksCleared: '조율 완료 표시를 지웠습니다.',
       toastEnteredFreeCustom: '크로매틱 해제 → 자유 커스텀 1현({note}) 진입',
       toastAddedString: '+ {num}번줄 {note} 추가 ({reason})',
       toastDirLeft: '‹ 좌측 끝 증감으로 전환 ({role})',
@@ -725,12 +727,12 @@
       tipHudMuteToggle: '화면의 MIC / LINE 배지를 탭하여 입력 뮤트를 전환합니다',
       tipNoiseSuppLineOff: '외부 라인 · 픽업(LINE) 입력 사용 중에는 주변 소음 억제가 자동 바이패스됩니다',
       tipAddDir: '[−/+] 현 증감 버튼을 누를 때 줄이 붙고 빠지는 방향',
-      tipResetStrAndTuning: '기본 현 수 및 음정으로 원복',
+      tipResetStrAndTuning: '기본 현 수·음정 원복, 조율 완료 표시 지우기',
       tipProAdvActive: '기본값과 다른 고급 보정이 적용 중입니다',
       tipBasicAdvActive: '기본값과 다른 고급 설정이 적용 중입니다',
       tipDeckVol: '가이드 음 · 조작음 음량',
       tipProVol: '가이드 음 · 조작음 음량',
-      tipBasicResetAll: '모든 줄 기본 음정 원복',
+      tipBasicResetAll: '모든 줄 기본 음정 원복, 조율 완료 표시 지우기',
       tipSemiDown: '반음 내림 (-1 반음)',
       tipSemiUp: '반음 올림 (+1 반음)',
       tipPedRuler: '보이는 음을 탭하거나 좌우로 밀어서 조절',
@@ -889,7 +891,9 @@
 
     background: rootEl.dataset.background || 'dark',
     backgroundUserSet: false,
-    bodyColor: rootEl.dataset.body || 'black',
+    bodyColor: rootEl.dataset.body || 'navy',
+    bodyUserSet: false,       // false: Titanium on light backgrounds, Navy on dark ones
+    lookFollowsBackground: true, // body and screen colours nobody picked go with the background from the first launch on
     screenTheme: rootEl.dataset.screen || 'cyan',
     screenUserSet: false,
 
@@ -897,9 +901,10 @@
     resolvedMode: 'MONO',
 
     basicPresetId: 'basic_gtr_3x3',
-    proCategory: 'guitar',
-    proInstId: 'gtr6',
-    proTuningId: 'gtr6_std',
+    proCategory: 'chromatic', // The first visit to Pro opens Chromatic; turning it off opens lastProPreset
+    proInstId: 'pro_chromatic',
+    proTuningId: 'pro_chr_all',
+    proChromaticMidi: 69,     // Note Pro Chromatic shows on opening: A4, later the last one heard there
     dlgBrowseCat: 'chromatic',
     dlgBrowseInstId: 'pro_chromatic',
     proTuningExpanded: false, // Collapsed by default; remembers user toggle!
@@ -974,6 +979,7 @@
     tunedStringsByPreset: {}, // { [presetKey]: { [strIdx]: true } }
     inTuneHoldSec: 0,
     inTuneHoldIdx: -1,
+    tunedPauseIdx: -1,        // String still ringing when its mark was cleared: it must sound anew to earn one
     proPedalMaxH: 780,        // 620..920 (920 = Fit to screen)
     proScreenRatio: 0.75,     // 0.50..1.45 (Default 0.75 = 75%, 1.45 = Max)
     proAuxScaleMode: 'off',   // 'off' | 'linear' | 'zoom' (U-3 Top S-5 Auxiliary Cent Scale)
@@ -1063,6 +1069,9 @@
       if (s.proCatMemory && typeof s.proCatMemory === 'object') state.proCatMemory = s.proCatMemory;
       if (s.backgroundUserSet) state.backgroundUserSet = true;
       if (s.screenUserSet) state.screenUserSet = true;
+      // Saved before these flags existed: keep the look as it was
+      state.bodyUserSet = (s.bodyUserSet !== false);
+      state.lookFollowsBackground = (s.lookFollowsBackground === true);
       state.tuneMode = (s.tuneMode === 'POLY') ? 'POLY' : 'MONO';
       if (typeof s.maxStrobeDegV3 === 'number') state.maxStrobeDeg = Math.max(0, Math.min(360, Math.round(s.maxStrobeDegV3 / 15) * 15));
       if (typeof s.basicNeedleSnap === 'boolean') state.basicNeedleSnap = s.basicNeedleSnap;
@@ -1139,6 +1148,8 @@
         background: state.background,
         backgroundUserSet: state.backgroundUserSet,
         bodyColor: state.bodyColor,
+        bodyUserSet: state.bodyUserSet,
+        lookFollowsBackground: state.lookFollowsBackground,
         screenTheme: state.screenTheme,
         screenUserSet: state.screenUserSet,
         basicPresetId: state.basicPresetId,
@@ -1979,6 +1990,16 @@
     return Boolean(window.AndroidBridge && typeof window.AndroidBridge.pollTunerFrame === 'function');
   }
 
+  // On the phone the simulator never plays: until the microphone is allowed nothing is heard,
+  // so nothing may look heard. Browsers and the test bar keep the simulator.
+  function isMicWaiting() {
+    return state.inputSource === 'sim' && !state.showTestBar && hasNativeTunerBridge();
+  }
+
+  function isInputSilent() {
+    return isMicWaiting() || (state.inputSource === 'mic' && state.nativeEngineRunning && !state.nativeSignalActive);
+  }
+
   function callAndroidBridge(method, arg) {
     const br = window.AndroidBridge;
     if (!br || typeof br[method] !== 'function') return undefined;
@@ -2492,6 +2513,7 @@
   function recalcPitch() {
     const a4 = getEffectiveA4();
     const info = getActivePresetInfo();
+    dropTunedMarksOnPresetChange(info);
     if (info.strings.length > 0) {
       state.selectedStrIdx = Math.max(0, Math.min(state.selectedStrIdx, info.strings.length - 1));
       const s = info.strings[state.selectedStrIdx];
@@ -2537,6 +2559,43 @@
     lastTunedDomSig = '';
   }
 
+  // Tuned marks belong to one sitting with one preset: choosing another preset, or adding,
+  // removing or reordering strings, drops them. Basic and Pro remember their own preset,
+  // so a look at the other screen keeps them.
+  const tunedPresetSeen = { basic: { key: '', strings: '' }, pro: { key: '', strings: '' } };
+  function dropTunedMarksOnPresetChange(info) {
+    const seen = tunedPresetSeen[state.appMode];
+    const key = info.presetKey || '';
+    const strings = info.strings.map(s => s.num).join(',');
+    if (seen.key && (seen.key !== key || seen.strings !== strings)) {
+      clearTunedStringsForPreset(seen.key);
+      state.inTuneHoldSec = 0;
+    }
+    seen.key = key;
+    seen.strings = strings;
+  }
+
+  function hasTunedMarks(info) {
+    const shown = state.appMode === 'basic' ? state.basicGreenString : state.proGreenString;
+    const map = shown && info.presetKey && state.tunedStringsByPreset[info.presetKey];
+    return Boolean(map && Object.keys(map).length > 0);
+  }
+
+  // The reset button is there whenever it has something to undo: shifted strings or tuned marks.
+  function syncResetStringsButton(info) {
+    const count = info.strings.length;
+    if (count === 0) return;
+    const undo = Boolean(info.isLiveCustom) || hasAnySemitoneShift(info.presetKey, count) || hasTunedMarks(info);
+    if (state.appMode === 'basic') {
+      document.getElementById('btnBasicResetStrings').classList.toggle('hidden', !undo);
+    } else if (!info.isFreeCustom) {
+      const proReset = document.getElementById('btnProResetStrings');
+      proReset.classList.toggle('is-slot-invisible', !undo);
+      proReset.tabIndex = undo ? 0 : -1;
+      proReset.setAttribute('aria-hidden', String(!undo));
+    }
+  }
+
   let lastTunedDomSig = '';
   function syncTunedStringGreenDOM(info, activeInTuneIdx, isCurrentlyInTune) {
     if (!info) return;
@@ -2555,6 +2614,7 @@
     const sig = `${state.appMode}:${info.presetKey}:${greenEnabled ? 1 : 0}:${liveIdx}:${maskBits}:${polyBits}:${chrGreen ? state.detectedMidi : -1}`;
     if (sig === lastTunedDomSig) return;
     lastTunedDomSig = sig;
+    syncResetStringsButton(info);
 
     if (isBasic) {
       const host = document.getElementById('headstockContainer');
@@ -2967,7 +3027,7 @@
       stepperEl.setAttribute('aria-disabled', String(!canStepString));
 
       const dirty = hasAnySemitoneShift(info.presetKey, info.strings.length);
-      resetBtn.classList.toggle('hidden', !dirty);
+      syncResetStringsButton(info);
       basicInstBtn.classList.toggle('is-modified-m2', dirty);
       basicModBadge.hidden = !dirty;
 
@@ -3238,11 +3298,8 @@
       if (proSaveFree) proSaveFree.classList.remove('hidden');
     } else {
       if (proSaveFree) proSaveFree.classList.add('hidden');
-      const dirty = Boolean(info.isLiveCustom) || hasAnySemitoneShift(info.presetKey, count);
       proReset.classList.remove('hidden');
-      proReset.classList.toggle('is-slot-invisible', !dirty);
-      proReset.tabIndex = dirty ? 0 : -1;
-      proReset.setAttribute('aria-hidden', String(!dirty));
+      syncResetStringsButton(info);
     }
 
     const isKalimbaSym = (info.layout === 'kalimba_sym' && count >= 6);
@@ -4917,7 +4974,7 @@
       return;
     }
 
-    const isNativeLive = (state.inputSource === 'mic' && state.nativeEngineRunning);
+    const isNativeLive = isMicWaiting() || (state.inputSource === 'mic' && state.nativeEngineRunning);
     const isNativeIdle = (isNativeLive && !state.nativeSignalActive);
     const activeInfo = getActivePresetInfo();
     const isPolyActive = (state.resolvedMode === 'POLY' && activeInfo.polyAllowed && activeInfo.strings.length > 0);
@@ -5109,6 +5166,7 @@
     // Item 5: Track per-string tuned completion (>= 0.40s steady in-tune hold; clears if re-plucked out of tune)
     const activeModeLocked = (state.appMode === 'basic') ? basicLocked : proStringLocked;
     const activeModeThresh = (state.appMode === 'basic') ? basicThresh : proStrThresh;
+    if (!signalValid || !activeModeLocked || state.selectedStrIdx !== state.tunedPauseIdx) state.tunedPauseIdx = -1;
     if (!isProPaused && info.strings.length > 0 && state.resolvedMode !== 'POLY' && signalValid) {
       const curIdx = state.selectedStrIdx;
       if (activeModeLocked) {
@@ -5118,7 +5176,7 @@
         } else {
           state.inTuneHoldSec += dt;
         }
-        if (state.inTuneHoldSec >= 0.40 && info.presetKey) {
+        if (state.inTuneHoldSec >= 0.40 && info.presetKey && state.tunedPauseIdx < 0) {
           if (!state.tunedStringsByPreset[info.presetKey]) state.tunedStringsByPreset[info.presetKey] = {};
           state.tunedStringsByPreset[info.presetKey][curIdx] = true;
         }
@@ -5217,6 +5275,15 @@
     ctx.fill();
   }
 
+  // Without a sound the last note stays only as a faint reminder, so it cannot pass for one being heard.
+  // Rides on the strobe's own fade-out; a new note is at full strength at once.
+  // With a string or note locked the letter is the goal, not something heard, and stays bright.
+  function getNoteInkAlpha(idle) {
+    if (!idle || !state.autoString) return 1;
+    if (state.appMode === 'pro' && state.tunerMuted) return 0.34; // the strobe does not fade while paused
+    return 0.34 + 0.66 * Math.max(0, Math.min(1, (state.strobeLiveAlpha - 0.22) / 0.34));
+  }
+
   function drawBasicTunerScreen(W, H, fp, strNum, info, isLocked) {
     const model = state.basicModel;
     const isLcd = model === 'clip-lcd';
@@ -5246,7 +5313,7 @@
       ctx.fillText(info.lcdMode || info.instName.toUpperCase(), W - 16, 11);
     }
 
-    const basicIdle = (state.inputSource === 'mic' && state.nativeEngineRunning && !state.nativeSignalActive);
+    const basicIdle = isInputSilent();
     const showBasicNeedle = !basicIdle || Boolean(state.basicIdleNeedle);
     const clampedCent = Math.max(-50, Math.min(50, state.displayCent));
     const needleCent = Math.max(-50, Math.min(50, state.basicNeedleSnap ? state.basicNeedleCent : state.displayCent));
@@ -5442,8 +5509,9 @@
         ? Math.max(26, Math.min(76, H * 0.305))
         : Math.max(26, Math.min(82, H * 0.325, state.basicNaming === 'solfege' ? W * nonLcdSolRatio : 999)));
 
+    const noteAlpha = getNoteInkAlpha(basicIdle);
     if (isLcd) {
-      const onInk = '#111917';
+      const onInk = noteAlpha < 1 ? `rgba(17, 25, 23, ${noteAlpha.toFixed(3)})` : '#111917';
       const ghostInk = 'rgba(17, 25, 23, 0.068)';
       const ghostSoft = 'rgba(17, 25, 23, 0.058)';
 
@@ -5519,6 +5587,7 @@
         ? (cx + (badgeW + badgeGap - octW - octGap) * 0.28)
         : (cx - (octW + octGap) * 0.34);
 
+      ctx.globalAlpha = noteAlpha;
       if (showStrBadge) {
         const bx = noteDrawX - nameW * 0.5 - badgeGap - badgeW;
         const by = noteCenterY + noteH * 0.15 - badgeH * 0.5;
@@ -5553,6 +5622,7 @@
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(octStr, noteDrawX + nameW * 0.5 + octGap, noteCenterY + noteH * 0.20);
+      ctx.globalAlpha = 1;
 
       const badgeY = H - Math.max(11, H * 0.105);
       ctx.textAlign = 'center';
@@ -5615,6 +5685,7 @@
     }
     let startX = cx - totalW * 0.5;
 
+    ctx.globalAlpha = getNoteInkAlpha(isInputSilent());
     if (strNum) {
       const bh = Math.max(14.5, Math.round(effNotePx * 0.43));
       ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
@@ -5642,6 +5713,7 @@
     ctx.fillStyle = fgSub;
     ctx.font = `800 ${octPx}px ui-monospace, monospace`;
     ctx.fillText(octStr, startX + nameW + 1.5, cy + effNotePx * 0.18);
+    ctx.globalAlpha = 1;
 
     const centPx = Math.max(12, Math.round(notePx * 0.34));
     ctx.fillStyle = centCol;
@@ -5692,7 +5764,7 @@
     const lockThresh = getProLockThresholdCents();
     const lockColorOn = lockThresh > 0;
     const proVisualLock = Boolean(isLocked && lockColorOn);
-    const proIdle = (state.inputSource === 'mic' && state.nativeEngineRunning && !state.nativeSignalActive);
+    const proIdle = isInputSilent();
     const muteDim = state.tunerMuted ? 0.36 : 1.0;
     const getProBandAlpha = (k) => muteDim * (proVisualLock
       ? state.strobeLiveAlpha
@@ -6028,7 +6100,7 @@
       const polyPal = THEMES[state.screenTheme] || THEMES.cyan;
       const polyLockThresh = getProLockThresholdCents();
       const polyLockOn = polyLockThresh > 0;
-      const useNativePoly = (state.inputSource === 'mic' && state.nativeEngineRunning);
+      const useNativePoly = isMicWaiting() || (state.inputSource === 'mic' && state.nativeEngineRunning);
       info.strings.forEach((s, i) => {
         const cx = padX + colW * (i + 0.5);
         const nStatus = useNativePoly ? (state.nativePolyStatus[i] || 'missing') : 'tracked';
@@ -6112,7 +6184,7 @@
     ctx.beginPath(); ctx.moveTo(padX, midY); ctx.lineTo(W - padX, midY); ctx.stroke();
     ctx.setLineDash([]);
 
-    const useNativeBasicPoly = (state.inputSource === 'mic' && state.nativeEngineRunning);
+    const useNativeBasicPoly = isMicWaiting() || (state.inputSource === 'mic' && state.nativeEngineRunning);
     info.strings.forEach((s, i) => {
       const x = padX + colW * (i + 0.5);
       const nStatus = useNativeBasicPoly ? (state.nativePolyStatus[i] || 'missing') : 'tracked';
@@ -7195,8 +7267,10 @@
       if (state.pitchEditOpen) closePitchEditDock(false);
       setBasicPresetMenuOpen(false);
       state.chrOctPopOpen = false;
+      if (state.appMode === 'pro' && getActivePresetInfo().strings.length === 0) state.proChromaticMidi = state.detectedMidi;
       state.appMode = target;
       state.selectedStrIdx = 0;
+      if (target === 'pro' && getActivePresetInfo().strings.length === 0) state.detectedMidi = state.proChromaticMidi;
       recalcPitch();
       syncUI();
     });
@@ -7466,6 +7540,7 @@
           st.midi = getFreeEditBaseMidi(st);
         });
         state.pitchEditFreeGlobalShift = 0;
+        clearTunedStringsForPreset(info.presetKey);
         if (freeResetGlide !== 0) pedVisualOffset += freeResetGlide;
         recalcPitch();
         if (state.inputSource === 'sim' && !state.tunerMuted) playPluck(state.targetFreq);
@@ -7484,6 +7559,10 @@
           resetGlideDelta = -getStringSemitoneShift(info.presetKey, curIdx);
         }
       }
+      const onlyMarks = hasTunedMarks(info) && !info.isLiveCustom && !hasAnySemitoneShift(info.presetKey, info.strings.length);
+      clearTunedStringsForPreset(info.presetKey);
+      state.inTuneHoldSec = 0;
+      state.tunedPauseIdx = state.nativeSignalActive ? state.selectedStrIdx : -1;
       resetPresetSemitoneShifts(info.presetKey, Math.max(50, info.strings.length));
       if (info.baseTuningId) resetPresetSemitoneShifts(info.baseTuningId, 50);
       if (state.appMode === 'pro' && state.liveCustomActive) {
@@ -7505,7 +7584,7 @@
       recalcPitch();
       renderHeadstockOrProStrings();
       if (resetGlideDelta !== 0) animatePedOffsetToZero(PED_GLIDE_MS);
-      showToast(t('toastAllStringsReset'));
+      showToast(t(onlyMarks ? 'toastTunedMarksCleared' : 'toastAllStringsReset'));
     });
   });
 
@@ -8178,16 +8257,20 @@
 
 
 
+  // Colours the user has not picked go with the background
+  function matchLookToBackground() {
+    const light = (state.background === 'light' || state.background === 'mid-light');
+    if (!state.screenUserSet) state.screenTheme = light ? 'lightcolor' : 'cyan';
+    if (!state.bodyUserSet) state.bodyColor = light ? 'titanium' : 'navy';
+  }
+
   document.querySelectorAll('[data-bg-btn]').forEach(btn => {
     btn.addEventListener('click', () => {
       playClick();
       const nextBg = btn.dataset.bgBtn;
       state.background = nextBg;
       state.backgroundUserSet = true;
-      // Auto-select Colorful Light LCD in bright backdrops unless user manually picked a screen theme
-      if (!state.screenUserSet) {
-        state.screenTheme = (nextBg === 'light' || nextBg === 'mid-light') ? 'lightcolor' : 'cyan';
-      }
+      matchLookToBackground();
       syncUI();
     });
   });
@@ -8200,7 +8283,7 @@
     });
   });
   document.querySelectorAll('[data-body-btn]').forEach(btn => {
-    btn.addEventListener('click', () => { playClick(); state.bodyColor = btn.dataset.bodyBtn; syncUI(); });
+    btn.addEventListener('click', () => { playClick(); state.bodyColor = btn.dataset.bodyBtn; state.bodyUserSet = true; syncUI(); });
   });
 
   // Pro Notation + Mutual Exclusion
@@ -8377,6 +8460,7 @@
     state.prevVolume = 60;
     state.background = 'dark';
     state.backgroundUserSet = true;
+    matchLookToBackground();
     state.tunedStringsByPreset = {};
     lastTunedDomSig = '';
     recalcPitch();
@@ -8399,9 +8483,10 @@
     state.proAuxScaleMode = 'off';
     state.justThirdMarks = false;
     state.noiseGateDb = -66;
-    state.bodyColor = 'black';
+    state.bodyUserSet = false;
     state.screenUserSet = false;
-    state.screenTheme = (state.background === 'light' || state.background === 'mid-light') ? 'lightcolor' : 'cyan';
+    state.lookFollowsBackground = true;
+    matchLookToBackground();
     state.volume = 60;
     state.muted = false;
     state.prevVolume = 60;
@@ -8995,6 +9080,7 @@
   if (!state.backgroundUserSet && window.AndroidBridge && typeof window.AndroidBridge.isSystemDarkMode === 'function') {
     try {
       state.background = window.AndroidBridge.isSystemDarkMode() ? 'dark' : 'light';
+      if (state.lookFollowsBackground) matchLookToBackground();
     } catch (e) {}
   }
 

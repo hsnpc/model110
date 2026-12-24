@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-mode="pro" data-basic-model="smart">
+<html lang="en" data-mode="basic" data-basic-model="smart">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
@@ -30,19 +30,24 @@
           root.lang = navLang.startsWith('ko') ? 'ko' : 'en';
         }
 
+        // Until the user picks colours, body and screen go with the background.
+        // Installs older than this rule keep the look they had.
+        const follows = !saved || saved.lookFollowsBackground === true;
         const validBg = ['light', 'mid-light', 'mid-dark', 'dark'];
         d.background = (saved && saved.backgroundUserSet && validBg.includes(saved.background))
           ? saved.background
-          : (sysDark ? 'dark' : 'mid-dark');
+          : (sysDark ? 'dark' : (follows && window.AndroidBridge ? 'light' : 'mid-dark'));
+        const isLightBg = (d.background === 'light' || d.background === 'mid-light');
 
-        d.mode = (saved && (saved.appMode === 'basic' || saved.appMode === 'pro')) ? saved.appMode : 'pro';
+        d.mode = (saved && (saved.appMode === 'basic' || saved.appMode === 'pro')) ? saved.appMode : 'basic';
         const validBasicModel = ['smart', 'clip-oled', 'clip-lcd'];
         d.basicModel = (saved && validBasicModel.includes(saved.basicModel)) ? saved.basicModel : 'smart';
 
         const validBody = ['black', 'titanium', 'silver', 'navy', 'gold', 'walnut'];
-        d.body = (saved && validBody.includes(saved.bodyColor)) ? saved.bodyColor : 'black';
+        d.body = (saved && saved.bodyUserSet !== false && validBody.includes(saved.bodyColor))
+          ? saved.bodyColor
+          : (isLightBg ? 'titanium' : 'navy');
 
-        const isLightBg = (d.background === 'light' || d.background === 'mid-light');
         const validScreen = ['cyan', 'emerald', 'lightcolor', 'violet', 'paper'];
         d.screen = (saved && saved.screenUserSet && validScreen.includes(saved.screenTheme))
           ? saved.screenTheme
@@ -306,7 +311,7 @@
 
       <!-- L-1 Bottom-Left Bar-Divided Semitone Stepper (Disabled until a string is locked!) -->
       <div id="basicPitchControls" class="basic-pitch-controls">
-        <button id="btnBasicResetStrings" type="button" class="mini-action-pill is-reset hidden" title="Reset all strings to default pitch" data-i18n-title="tipBasicResetAll">
+        <button id="btnBasicResetStrings" type="button" class="mini-action-pill is-reset hidden" title="Reset all strings to default pitch and clear tuned marks" data-i18n-title="tipBasicResetAll">
           <span>↺</span><span data-i18n="btnResetStrings">Reset</span>
         </button>
         <div id="basicPitchStepper" class="basic-pitch-stepper is-disabled" role="group" aria-label="Single string semitone shift" data-i18n-aria="ariaSingleStrSemi">
@@ -489,7 +494,7 @@
                   <span data-i18n="btnPitchEditShort">Pitch…</span>
                 </button>
 
-                <button id="btnProResetStrings" type="button" class="pro-slim-pill is-reset-pill is-icon-slot4 is-slot-invisible" tabindex="-1" aria-hidden="true" aria-label="Reset string count & tuning" data-i18n-aria="tipResetStrAndTuning" title="Reset string count & tuning" data-i18n-title="tipResetStrAndTuning">
+                <button id="btnProResetStrings" type="button" class="pro-slim-pill is-reset-pill is-icon-slot4 is-slot-invisible" tabindex="-1" aria-hidden="true" aria-label="Reset string count & tuning, clear tuned marks" data-i18n-aria="tipResetStrAndTuning" title="Reset string count & tuning, clear tuned marks" data-i18n-title="tipResetStrAndTuning">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
                   </svg>
@@ -1433,7 +1438,7 @@
             <p id="aboutLeadDesc" class="m90-about-lead" data-i18n="aboutLeadDesc">An everyday and precision instrument tuner.</p>
             <p id="aboutSubDesc" class="m90-about-sub" data-i18n="aboutSubDesc">Tune quickly and easily on a clean, clear screen.</p>
           </div>
-          <span class="m90-version-pill font-mono-num">v0.1.1-dev20</span>
+          <span class="m90-version-pill font-mono-num">v0.1.1-dev21</span>
         </div>
         <div class="m90-about-divider"></div>
         <div class="m90-about-actions">
