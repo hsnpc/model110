@@ -1,8 +1,15 @@
 #include "mono/mono_engine.hpp"
+#include "mono/settling.hpp"
 
 namespace model110::detail {
 
 void MonoEngine::clearMonoTrackState() noexcept {
+    if (fadedHz_ > 0.0) {
+        restingHz_ = fadedHz_;
+        restHops_ = 0;
+    }
+    grownHz_ = fadedHz_ = wasShownHz_ = grownTop_ = 0.0;
+    grownWatch_ = 0;
     attack_ = {};
     decay_ = {};
     recoveredBank_.reset();
@@ -41,6 +48,20 @@ void MonoEngine::clearMonoTrackState() noexcept {
 }
 
 void MonoEngine::resetNoteLoopOnly() noexcept {
+    partialEstimate_ = {};
+    partialTrack_ = {};
+    partialMotion_ = {};
+    upperLockHz_ = 0.0;
+    corroboratedHz_ = 0.0;
+    partialMotionBlocked_ = false;
+    cycle_ = {};
+    turn_ = {};
+    carrierRun_ = {};
+    stackRun_ = {};
+    clampRun_ = {};
+    rootRun_ = {};
+    sparseRun_ = {};
+    reversalRun_ = {};
     lastMonoHz_ = 0.0;
     lastTargetHz_ = 0.0;
     lastClarity_ = 0.0;
@@ -140,6 +161,7 @@ int MonoEngine::activeHmmVoiceCount() const noexcept {
 }
 
 void MonoEngine::reset() noexcept {
+    growth_.reset();
     overlapMiddle_.reset();
     overlapMidNsdf_.reset();
     overlapLong_.reset();
@@ -152,6 +174,7 @@ void MonoEngine::reset() noexcept {
     hmm_.reset();
     fletcher_.reset();
     clearMonoTrackState();
+    forgetFaded();
 }
 
 void MonoEngine::learnIdle(bool fastCalibrating, double baseGate) {
@@ -418,10 +441,137 @@ Frame MonoEngine::finishMonoFrame(Frame& result,
         reconcileResonance(hop, nsdf);
     }
     const double establishedHz = hmm_.isVoiced() && hmm_.voicedHops_ >= 24 ? hmm_.activeHz_ : 0.0;
+    upperLockHz_ = 0.0;
+    corroboratedHz_ = 0.0;
+    followGrowth(hop);
     Frame published = selectAndPublish(hop, result, hmmEnvRms);
-    recoverPartialSeries(published, hop, nsdf, establishedHz);
+    if (grownHz_ <= 0.0 && fadedHz_ <= 0.0) recoverPartialSeries(published, hop, nsdf, establishedHz);
     measureDecay(published, hop);
+    growth_.heard(input_.end_, published.mono.detection == Detection::tracked ? published.mono.hz : 0.0);
+    if (plainOutput(hop)) return published;
+    // History, recovery and all four phase tracks keep their own observations.
+    const bool originalCarrier = published.mono.hz == lastMonoHz_;
+    if (published.mono.detection == Detection::tracked && hop.turnCandidateHz > 0.0 &&
+        published.mono.targetHz == lastTargetHz_ &&
+        (published.mono.hz == lastMonoHz_ || published.mono.hz == motionOutputHz_) &&
+        hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic)
+        refineTurn(published.mono, hop);
+    if (partialEstimate_.hz > 0.0 || partialTrack_.hz > 0.0)
+        publishPartial(published.mono, hop, originalCarrier);
+    // A separately verified upper stack may bridge a larger discrepancy.
+    // Keep all other fallback estimates inside their original limit.
+    const bool upper = upperLockHz_ > 0.0;
+    const double fallback = upper ? upperLockHz_ : corroboratedHz_;
+    if (fallback > 0 && published.mono.hz == lastMonoHz_ &&
+        published.mono.detection == Detection::tracked && hop.chromaticMode && hop.turnSupported &&
+        published.mono.targetHz == lastTargetHz_ && !hop.semitoneSwitchOnset &&
+        !hop.confirmedTrebleRestrike && !hop.inAttackBlank && !hop.hardPluckOnset &&
+        motionOutputHz_ <= 0 && postDipHz_ <= 0 &&
+        std::abs(cents(fallback, lastMonoHz_)) < (upper ? 12.0 : 1.5) &&
+        std::abs(cents(fallback, lastTargetHz_)) <= chromaticMarginCents &&
+        insideChromaticRange(fallback, ctx_.config_.referenceHz))
+        published.mono = tracked(fallback, lastTargetHz_);
+    else
+        partialMotion_.residual = {};
+    if (published.mono.detection == Detection::tracked && published.mono.hz == lastMonoHz_ &&
+        published.mono.targetHz == lastTargetHz_ && hop.turnSupported && hop.turnCandidateHz > 0.0 &&
+        hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic &&
+        !hop.semitoneSwitchOnset && !hop.inAttackBlank && !hop.confirmedTrebleRestrike &&
+        !hop.hardPluckOnset && !semitoneOverlapHops_ && postDipHz_ <= 0.0 && motionOutputHz_ <= 0.0)
+        reconcileRoot(published.mono, hop);
     return published;
+}
+
+void MonoEngine::publishPartial(Pitch& pitch, const HopEvidence& hop, bool originalCarrier) noexcept {
+    const auto prior = partialTrack_;
+    partialTrack_ = {};
+    const bool same = prior.end + input_.hop_ == input_.end_ && prior.target == pitch.targetHz &&
+                      prior.hz > 0.0 && pitch.targetHz == lastTargetHz_;
+    const bool continuous = pitch.detection == Detection::tracked && hop.chromaticMode &&
+        ctx_.config_.inputProfile == InputProfile::mic && !hop.semitoneSwitchOnset &&
+        !hop.confirmedTrebleRestrike && !hop.inAttackBlank && postDipHz_ <= 0.0 &&
+        originalCarrier && motionOutputHz_ <= 0.0;
+    const bool accept = continuous && partialEstimate_.end == input_.end_ &&
+        partialEstimate_.hz > 0.0 && hop.turnSupported && pitch.targetHz == partialEstimate_.target &&
+        (pitch.hz == lastMonoHz_ || (partialEstimate_.split &&
+         std::abs(cents(pitch.hz, lastMonoHz_)) <= 1.0 &&
+         std::abs(cents(pitch.hz, partialEstimate_.hz)) <
+             std::abs(cents(lastMonoHz_, partialEstimate_.hz)))) &&
+        std::abs(cents(partialEstimate_.hz, lastMonoHz_)) <= 8.0;
+    if (!accept) partialEstimate_ = {};
+
+    double hz = partialEstimate_.hz;
+    double separation = 0.0;
+    bool split = partialEstimate_.split;
+    bool measuredSplit = false;
+    std::uint8_t leadHops = 0;
+    unsigned gaps = 0;
+    // A phase estimate can cross a search-grid boundary while the note
+    // selected for display is unchanged. Recheck the actual carrier.
+    if (same && continuous && prior.split && ctx_.hardOnsetHops_ < 14u &&
+        std::abs(cents(lastMonoHz_, prior.carrier)) < 6.0 &&
+        std::abs(cents(pitch.hz, lastMonoHz_)) <= 1.0) {
+        separation = prior.separation;
+        if (prior.leadHops) leadHops = prior.leadHops - 1;
+        const double next = (hop.turnSupported && !partialMotionBlocked_) ?
+            followSplit(prior, hop.baseGate, separation, leadHops) : 0.0;
+        if (next > 0.0 && (!accept || std::abs(cents(next, prior.hz)) > 0.4 ||
+                          std::abs(cents(hz, prior.hz)) > 0.6)) {
+            hz = next;
+            measuredSplit = true;
+            split = true;
+        } else if (!accept && prior.gaps < 19) {
+            // On a fading track preserve the last offset only on the
+            // original carrier. Do not keep a note alive or bypass onset.
+            const double offset = cents(prior.hz, prior.carrier);
+            // The carrier can catch up while phase measurement is blocked.
+            // Deduct its progress before reusing the previous split correction.
+            const double progress = cents(lastMonoHz_, prior.carrier) * std::copysign(1.0, offset);
+            const double release = partialMotion_.retire(input_.end_, input_.hop_, offset);
+            const double decay = prior.leadHops ? std::max(release, progress) : release;
+            const double remaining = std::max(0.0, std::abs(offset) - decay);
+            hz = lastMonoHz_ * std::exp2(std::copysign(remaining, offset) / 1200.0);
+            split = remaining > 0.0;
+            gaps = prior.gaps + 1;
+        }
+    }
+    // Interpolate a weak-root handoff only as long as the outgoing
+    // upper partials still support the previous measurement.
+    if (!accept && same && continuous && !prior.split && !partialMotionBlocked_ && prior.gaps < 2 &&
+        hop.turnSupported && pitch.hz == lastMonoHz_ && !hop.hardPluckOnset &&
+        std::abs(cents(lastMonoHz_, prior.carrier)) < 10.0) {
+        const double step = cents(prior.hz, prior.carrier);
+        if (std::abs(step) > 1.0 && step * cents(prior.carrier, lastMonoHz_) > 0.0) {
+            unsigned supported = 0;
+            for (unsigned k = 4; k <= 8; ++k) {
+                const auto q = localSlope(input_, input_.end_, k * prior.hz, 3 * input_.hop_);
+                const double d = q.offset - fletcher_.stretchAtOrder(k - 1);
+                if (q.level > hop.baseGate * 0.1 && q.spread < 4.0 && std::abs(d) < 5.0)
+                    ++supported;
+            }
+            if (supported >= 2) {
+                // Leave at most two cents to unwind on the next observation.
+                const double residual = std::clamp(step / 3.0, -2.0, 2.0);
+                hz = lastMonoHz_ * std::exp2(residual / 1200.0);
+                gaps = prior.gaps + 1;
+            }
+        }
+    }
+    // Limit only the correction's handoff on a nearly stationary carrier.
+    // followSplit already bounded measured steps. Limit only unverified handoffs here.
+    if (!measuredSplit && same && split && prior.split && ctx_.hardOnsetHops_ < 14u && std::abs(cents(lastMonoHz_, prior.carrier)) <= 1.0) {
+        const double delta = cents(hz, prior.hz);
+        if (std::abs(delta) > 0.95)
+            hz = prior.hz * std::exp2(std::copysign(0.95, delta) / 1200.0);
+    }
+    if (hz > 0.0 && std::abs(cents(hz, lastMonoHz_)) <= 14.0 &&
+        std::abs(cents(hz, lastTargetHz_)) <= chromaticMarginCents &&
+        insideChromaticRange(hz, ctx_.config_.referenceHz)) {
+        pitch = tracked(hz, lastTargetHz_);
+        partialTrack_ = {input_.end_, lastTargetHz_, hz, lastMonoHz_, separation, gaps, split, leadHops};
+    } else {
+        partialEstimate_ = {};
+    }
 }
 
 }  // namespace model110::detail

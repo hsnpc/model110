@@ -15,14 +15,20 @@ Tuner::Impl::Impl(Config config)
 void Tuner::Impl::updateConfig(Config next) {
     next = validate(next);
     const bool rateChanged = next.sampleRate != ctx_.config_.sampleRate;
-    const bool modeChanged = next.mode != ctx_.config_.mode;
+    const Config& was = ctx_.config_;
+    const bool modeChanged = next.mode != was.mode;
+    const bool aimChanged = modeChanged || next.inputProfile != was.inputProfile ||
+        next.stringCount != was.stringCount || next.lockedTargetHz != was.lockedTargetHz;
     if (rateChanged) input_.setSampleRate(next.sampleRate);
     ctx_.config_ = next;
     ctx_.gate_ = std::pow(10.0, next.gateDbfs / 20.0);
     useLowPolyWindow_ = computeLowPolyWindow(next);
     strings_.updateConfig(next);
     if (rateChanged) reset();
-    else if (modeChanged) mono_.clearMonoTrackState();
+    else {
+        if (modeChanged) mono_.clearMonoTrackState();
+        if (aimChanged) mono_.forgetFaded();
+    }
 }
 
 void Tuner::Impl::setMuted(bool muted) noexcept {
@@ -30,6 +36,7 @@ void Tuner::Impl::setMuted(bool muted) noexcept {
         ctx_.attackHoldHops_ = 0;
         strings_.lostSignal();
         mono_.clearMonoTrackState();
+        mono_.forgetFaded();
     }
     muted_ = muted;
 }

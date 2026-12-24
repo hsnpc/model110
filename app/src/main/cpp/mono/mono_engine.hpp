@@ -3,7 +3,9 @@
 #include "analysis_context.hpp"
 #include "dsp/kalman.hpp"
 #include "mono/evidence.hpp"
+#include "mono/growth.hpp"
 #include "mono/stiffness.hpp"
+#include "mono/partial_motion.hpp"
 #include "mono/treble_sidecar.hpp"
 
 namespace model110::detail {
@@ -17,7 +19,19 @@ public:
 
     void reset() noexcept;
     void clearMonoTrackState() noexcept;
-    void tickIdleSilence(double rms) noexcept { hmm_.tickIdleSilence(rms); }
+    // After a mute or a change of mode or preset, a note that faded before no
+    // longer holds others back.
+    void forgetFaded() noexcept { fadedHz_ = restingHz_ = 0.0; }
+    // Every hop, also below the gate: the rule needs the sound before a pluck.
+    void observe() noexcept {
+        if (ctx_.config_.stringCount == 0 && ctx_.config_.lockedTargetHz <= 0.0 &&
+            ctx_.config_.inputProfile == InputProfile::mic)
+            growth_.observe(input_.ring_, input_.end_, input_.rate_);
+    }
+    void tickIdleSilence(double rms) noexcept {
+        hmm_.tickIdleSilence(rms);
+        if (restingHz_ > 0.0 && ++restHops_ > 42) restingHz_ = 0.0;  // a second of silence
+    }
     void learnIdle(bool fastCalibrating, double baseGate);
     bool isVoiced() const noexcept { return hmm_.isVoiced(); }
     double lastHz() const noexcept { return lastMonoHz_; }
@@ -121,7 +135,84 @@ private:
                                  double liveOctaveUpHz = 0.0,
                                  double legatoTargetHz = 0.0) const;
 
+    // settling.cpp
+    struct CycleObservation {
+        std::uint64_t end = 0;
+        double target = 0.0, live = 0.0, level = 0.0;
+        double center = 0.0, output = 0.0;
+        unsigned age = 0;
+    } cycle_{};
+    // Short-lived evidence for consecutive published observations only.
+    struct TurnObservation {
+        std::uint64_t end = 0;
+        double hz = 0.0, target = 0.0, level = 0.0;
+        unsigned bridges = 0;
+    } turn_{};
+    struct CarrierRun {
+        std::uint64_t end = 0;
+        double target = 0.0, hz = 0.0, level = 0.0;
+    } carrierRun_{};
+    struct StackRun {
+        std::uint64_t end = 0;
+        double target = 0.0;
+    } stackRun_{};
+    struct SparseRun {
+        std::uint64_t end = 0;
+        double target = 0.0, offset = 0.0;
+        unsigned age = 0;
+    } sparseRun_{};
+    // Evidence for the display only. Store the measured gap even when
+    // the competing partial makes its display weight zero.
+    enum class RootFit { split, quiet, reversal, dominant };
+    struct RootRun {
+        std::uint64_t end = 0;
+        double target = 0.0, gap = 0.0;
+        RootFit fit = RootFit::split;
+    } rootRun_{};
+    void reconcileRoot(Pitch& pitch, const HopEvidence& hop) noexcept;
+    struct ReversalRun {
+        std::uint64_t end = 0;
+        double target = 0.0, offset = 0.0, carrier = 0.0;
+        unsigned age = 0;
+    } reversalRun_{}, clampRun_{};
+    TurnObservation measurePlateau(const Pitch& pitch, double guide, double gate) const noexcept;
+    void acceptPlateau(Pitch& pitch, const TurnObservation& plateau) noexcept;
+    bool followPlateau(Pitch& pitch, double guide, double gate) noexcept;
+    bool followCarrier(Pitch& pitch, double guide, double lag, double gate) noexcept;
+    void balanceBass(Pitch& pitch, const HopEvidence& hop, double lag) const noexcept;
+    bool followCycle(Pitch& pitch, double guide, double gate, bool continuing) noexcept;
+    void refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept;
+
+    // Keep the competing partial estimate separate from the pitch and
+    // phase histories. Only a consecutive observation may extend it.
+    struct PartialEstimate {
+        std::uint64_t end = 0;
+        double target = 0.0;
+        double hz = 0.0;
+        bool split = false;
+    } partialEstimate_{};
+
+    // Output-only history. Keep the measured frequency in Hz, independent
+    // of any temporary semitone change in the candidate search.
+    struct PartialTrack {
+        std::uint64_t end = 0;
+        double target = 0.0, hz = 0.0, carrier = 0.0;
+        double separation = 0.0;
+        unsigned gaps = 0;
+        bool split = false;
+        std::uint8_t leadHops = 0;  // Recent, confirmed split movement only.
+    } partialTrack_{};
+    bool partialMotionBlocked_ = false;
+    PartialMotion partialMotion_{};
+    double corroboratedHz_ = 0.0;
+    double upperLockHz_ = 0.0;
+    void publishPartial(Pitch& pitch, const HopEvidence& hop, bool originalCarrier) noexcept;
+    double followSplit(const PartialTrack& previous, double gate, double& separation, std::uint8_t& leadHops) noexcept;
+
     // strobe.cpp
+    void estimatePartialPitch(double prelimTarget, double baseGate, double innovation,
+                              double median, double lockCents, bool hasValidLock,
+                              bool phaseAgrees, bool onsetActive, double spectralRms) noexcept;
     bool trebleCarrier(double guide, double gate, double& hz) const noexcept;
     SustainPhase sustainPhase(double target) const noexcept;
     double stepQuadraturePitchLoop(const SwipeCandidate& cand,
@@ -194,6 +285,35 @@ private:
     void checkSeriesTransitions(HopEvidence& hop, double hmmEnvRms, bool attackBlank);
     double corroboratedRoot(const HopEvidence& hop, double high) const;
     Frame selectAndPublish(HopEvidence& hop, Frame& result, double hmmEnvRms);
+
+    // The corrections to the displayed cents added after 0.0.8 changed 0.1 to
+    // 0.3 % of the frames, and no note, on 3,247 real notes and 710 tuning
+    // clips. They rest in the mode that was measured. Locked targets, string
+    // presets and pickup input still use them.
+    static constexpr bool outputCorrections = false;
+    bool plainOutput(const HopEvidence& hop) const noexcept {
+        return !outputCorrections && hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic;
+    }
+
+    // growth_follow.cpp
+    void followGrowth(HopEvidence& hop) noexcept;
+    // Clear lines, not room noise, in the present sound, set against one note.
+    struct Voices { double all = 0.0, own = 0.0, odd = 0.0, third = 0.0, beside = 0.0, weight = 0.0, offset = 0.0; };
+    static Voices voices(const PeakFrame& pf, double hz, double upperHz) noexcept;
+    void waitForGrowth(HopEvidence& hop) noexcept;
+    void fade(HopEvidence& hop, double hz) noexcept;
+    GrowthJudge growth_{};
+    std::uint64_t grownSerial_ = 0;
+    double grownHz_ = 0.0;                      // note held by the rule, 0 for none
+    unsigned grownLost_ = 0, grownWatch_ = 0;   // hops without support, hops left to object
+    double fadedHz_ = 0.0, fadedRms_ = 0.0, wasShownHz_ = 0.0;  // the plucked note after it has died away
+    unsigned fadedHops_ = 0, swellHops_ = 0, besideHops_ = 0, thinHops_ = 0;
+    double grownTop_ = 0.0, grownShare_ = 0.0;  // loudest since the pluck, best share of the held note
+    double restingHz_ = 0.0;                    // the faded note during a dip below the gate
+    double grownBeside_ = 1.0;                  // least that sounded beside the held note
+    unsigned restHops_ = 0, sharedHops_ = 0;
+    bool mayFade_ = true;
+    double grownOdd_ = 0.0, grownThird_ = 0.0;  // best part of it on harmonics its octave, its twelfth lack
 
     CausalPitchHmm hmm_{};
     FletcherStiffStringModel fletcher_{};

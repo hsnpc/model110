@@ -9,6 +9,8 @@ set(TUNER_CORE_SOURCES
     mono/attack.cpp
     mono/candidates.cpp
     mono/decay.cpp
+    mono/growth.cpp
+    mono/growth_follow.cpp
     mono/legato.cpp
     mono/lock_in.cpp
     mono/mono_engine.cpp
@@ -28,4 +30,6 @@ set(TUNER_CORE_SOURCES
     poly/string_tracker.cpp
     realtime_tuner.cpp
     tuner.cpp
+    mono/settling.cpp
+    mono/partial_motion.cpp
 )

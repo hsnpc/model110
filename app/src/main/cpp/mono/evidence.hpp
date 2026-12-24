@@ -32,6 +32,10 @@ struct HopEvidence {
     std::array<bool, CausalPitchHmm::kMaxVoices + 1> fromSubBass{};
     std::array<bool, CausalPitchHmm::kMaxVoices + 1> fromShortTreble{};
 
+    // A continuous HMM winner may bridge a weak observation. Only a
+    // high-confidence winner can start independent measurement.
+    double turnCandidateHz = 0.0;
+    bool turnSupported = false;
     bool semitoneSwitchOnset = false;
     bool shortTrebleRestrike = false;
     bool confirmedTrebleRestrike = false;
