@@ -886,16 +886,16 @@ void MonoEngine::reconcileRoot(Pitch& pitch, const HopEvidence& hop) noexcept {
     const double lag = cents(hop.turnCandidateHz, hz);
     const double gate = hop.baseGate;
     if (noteTrackHops_ < 15 || end < 9 * n || 9 * n > ringSize ||
-        2 * hz >= input_.rate_ * 0.4 || std::abs(lag) >= 8.0) return;
-    const auto publish = [&](SparseRun& state, double correction, unsigned age) {
+        2 * hz >= input_.rate_ * 0.4) return;
+    const auto publish = [&](double correction, RootFit fit) {
         const double next = hz * std::exp2(correction / 1200.0);
         if (std::abs(cents(next, pitch.targetHz)) > chromaticMarginCents ||
             !insideChromaticRange(next, ctx_.config_.referenceHz)) return;
-        state = {end, pitch.targetHz, correction, age};
+        rootRun_ = {end, pitch.targetHz, lag, fit};
         pitch = tracked(next, pitch.targetHz);
     };
-    const auto continuing = [&](const SparseRun& run) {
-        return run.end + n == end && run.target == pitch.targetHz && run.offset * lag > 0;
+    const auto continuing = [&](const RootRun& run) {
+        return run.end + n == end && run.target == pitch.targetHz && run.gap * lag > 0;
     };
 
     // The carrier may coast through a resolved fundamental toward an
@@ -905,20 +905,98 @@ void MonoEngine::reconcileRoot(Pitch& pitch, const HopEvidence& hop) noexcept {
     if (hz * n < 3 * input_.rate_ || lockIn_.trackConfidence(0) <= 0.7 ||
         (!extending && (std::abs(lag) >= 2.0 || monoKalman_.vel * lag >= 0 ||
                         std::abs(monoKalman_.vel) <= 5.0))) return;
+    const bool separated = extending &&
+                           (std::abs(rootRun_.gap) >= 5.0 || rootRun_.fit == RootFit::dominant) &&
+                           std::abs(lag - rootRun_.gap) < 3.0;
+    if (std::abs(lag) >= 8.0 && !separated) return;
     const auto root = localSlope(input_, end, hz, 3 * n);
+    const double phase = cents(lockIn_.trackHz(0), hz);
     if (root.level <= 10 * gate || root.spread >= 0.6 || root.offset * lag <= 0 ||
         std::abs(root.offset - lag) >= 0.7 ||
-        std::abs(cents(lockIn_.trackHz(0), hz) - root.offset) >= 0.7) return;
+        (!separated && std::abs(phase - root.offset) >= 0.7)) return;
     const auto upper = localSlope(input_, end, 2 * hz, 3 * n);
-    if (upper.level <= gate || upper.level * 2 >= root.level || upper.spread >= 1 ||
-        upper.offset * root.offset >= 0 || std::abs(upper.offset) <= 1 ||
-        std::abs(root.offset - upper.offset) <= 2.5) return;
+    if (upper.level * 2 >= root.level) return;
+    const bool split = upper.level > gate && upper.spread < 1 &&
+                       upper.offset * root.offset < 0 && std::abs(upper.offset) > 1 &&
+                       std::abs(root.offset - upper.offset) > 2.5;
+    if (!split && !separated) return;
     const auto a = localSlope(input_, end, hz, 2 * n);
     const auto b = localSlope(input_, end, 2 * hz, 2 * n);
-    if (a.level > 10 * gate && b.level > gate && a.level > 2 * b.level &&
-        a.spread < 1.25 && b.spread < 1 && std::abs(a.offset - b.offset) > 2.5 &&
-        std::abs(a.offset - root.offset) < 0.85 && std::abs(b.offset - upper.offset) < 1)
-        publish(rootRun_, (extending ? 1.0 : 0.5) * lag, 0);
+    if (a.level <= 10 * gate || a.level <= 2 * b.level || a.spread >= 1.25 ||
+        std::abs(a.offset - root.offset) >= 0.85) return;
+    const bool confirmed = split && b.level > gate && b.spread < 1 &&
+                           std::abs(a.offset - b.offset) > 2.5 &&
+                           std::abs(b.offset - upper.offset) < 1;
+
+    // Use the same upper-order confidence on both sides of the gap
+    // boundary. Otherwise a nearly equal competitor makes a small
+    // oscillation of the measured gap toggle the entire correction.
+    const double ratio = std::max(upper.level / root.level, b.level / a.level);
+    const double dominance = std::min(1.0, (0.5 - ratio) / 0.2);
+
+    // Once the carrier has separated, the quieter order may fade or
+    // pass the carrier. Re-estimate the dominant root on this hop only.
+    // Its two slopes, phase and spectrum must still independently agree.
+    if (!confirmed || std::abs(lag) >= 8.0 || std::abs(phase - root.offset) >= 0.7) {
+        if (!separated || std::abs(root.offset - lag) >= 0.35) return;
+        // The short fit is centred three hops in the past. During a
+        // coherent bend, the phase reading may be ahead of the longer
+        // fit. Bound it by the trend shared by both partials. Never
+        // publish an extrapolation.
+        const double projected = a.offset + 3 * a.change;
+        const double rootMove = a.offset - root.offset;
+        const double upperMove = b.offset - upper.offset;
+        const bool bend = b.level > gate && upper.level > gate &&
+                          rootMove * a.change > 0 && upperMove * b.change > 0 &&
+                          std::abs(rootMove - upperMove) < 0.12 &&
+                          a.change * b.change > 0 &&
+                          std::min(a.spread, b.spread) > 0.25 &&
+                          std::abs(a.change - b.change) < 0.15 &&
+                          phase > std::min(root.offset, projected) - 0.35 &&
+                          phase < std::max(root.offset, projected) + 0.35;
+        if (std::abs(phase - root.offset) >= 0.35 && !bend) return;
+        // Reduce trust as the upper order approaches the dominance veto
+        // or a fresh bend spreads the two short slopes. Use no past pitch.
+        const double consistency = bend ? 0.5 : std::min({1.0,
+            (1.25 - a.spread) / 0.6, (0.6 - root.spread) / 0.3,
+            (0.85 - std::abs(a.offset - root.offset)) / 0.35});
+        const double trust = std::min(dominance, consistency);
+        const double measured = std::clamp(lag, std::min(phase, root.offset), std::max(phase, root.offset));
+        publish(trust * measured, RootFit::dominant);
+        return;
+    }
+
+    // Compare the second partial against the same order eight hops
+    // earlier. Its six-hop fit must be wholly inside the input ring.
+    auto fit = extending && rootRun_.fit != RootFit::dominant ? rootRun_.fit : RootFit::split;
+    if (!extending && std::abs(lag) < 0.5 && std::abs(root.offset) < 0.65 &&
+        end >= 14 * n && 14 * n <= ringSize) {
+        const auto past = localSlope(input_, end - 8 * n, 2 * hz, 2 * n);
+        if (past.level > gate && past.spread < 1 && (upper.offset - past.offset) * lag <= 0)
+            fit = std::abs(upper.offset - past.offset) >= 1.0 ? RootFit::reversal : RootFit::quiet;
+    }
+    double correction = (extending ? 1.0 : 0.5) * lag;
+    if (fit != RootFit::split) {
+        // Preserve the original entry gate, including both pitch margins.
+        // Opposing travel weakens the case for an immediate correction.
+        // A larger reversal can re-establish the display sooner.
+        const double original = hz * std::exp2(correction / 1200.0);
+        if (std::abs(cents(original, pitch.targetHz)) > chromaticMarginCents ||
+            !insideChromaticRange(original, ctx_.config_.referenceHz)) return;
+        if (original == hz) {
+            publish(correction, RootFit::split);
+            return;
+        }
+        const double onset = fit == RootFit::reversal ? 0.5 : 0.6;
+        correction *= std::clamp((std::abs(correction) - onset) / 0.4, 0.0, 1.0);
+    }
+    // Leave small turns alone. Reach the full dominance check by
+    // the first gap that can arm a separated continuation.
+    if (std::abs(lag) >= 5.0)
+        correction *= dominance;
+    else if (std::abs(lag) > 3.0)
+        correction *= 1.0 - (1.0 - dominance) * (std::abs(lag) - 3.0) * 0.5;
+    publish(correction, fit);
 }
 
 void MonoEngine::refineTurn(Pitch& pitch, const HopEvidence& hop) noexcept {

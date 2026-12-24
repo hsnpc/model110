@@ -147,7 +147,15 @@ private:
         std::uint64_t end = 0;
         double target = 0.0, offset = 0.0;
         unsigned age = 0;
-    } sparseRun_{}, rootRun_{};
+    } sparseRun_{};
+    // Evidence for the display only. Store the measured gap even when
+    // the competing partial makes its display weight zero.
+    enum class RootFit { split, quiet, reversal, dominant };
+    struct RootRun {
+        std::uint64_t end = 0;
+        double target = 0.0, gap = 0.0;
+        RootFit fit = RootFit::split;
+    } rootRun_{};
     void reconcileRoot(Pitch& pitch, const HopEvidence& hop) noexcept;
     struct ReversalRun {
         std::uint64_t end = 0;
