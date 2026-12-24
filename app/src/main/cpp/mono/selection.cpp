@@ -2,6 +2,30 @@
 
 namespace model110::detail {
 
+// A pair of strong, equally spaced lower modes can expose an upper
+// partial before the longer analysis window resolves the missing root.
+// Test the spacing in harmonic order, allowing a small increase for
+// stretched strings. Never infer or publish pitch from this test.
+static bool upperOfOddSeries(const PeakFrame& pf, double hz) noexcept {
+    if (hz < 440.0 || pf.strongest <= 0.0) return false;
+    const auto* upper = nearestPeak(pf, hz, std::max(pf.bin, 0.006 * hz));
+    if (!upper || upper->amplitude > 0.70 * pf.strongest ||
+        upper->snr < 6.0 || upper->sharpness < 0.50) return false;
+    for (int order = 7; order <= 17; order += 2) {
+        const double unit = upper->hz / order;
+        if (unit < 9.0 * pf.bin || unit > 260.0) continue;
+        const auto* mid = nearestPeak(pf, (order - 2) * unit, 0.07 * unit);
+        const auto* low = nearestPeak(pf, (order - 4) * unit, 0.09 * unit);
+        if (!mid || !low || mid->snr < 8.0 || low->snr < 6.0 ||
+            mid->sharpness < 0.55 || low->sharpness < 0.55 ||
+            mid->amplitude < 0.80 * pf.strongest || low->amplitude < 0.18 * pf.strongest)
+            continue;
+        const double curvature = upper->hz + low->hz - 2.0 * mid->hz;
+        if (curvature >= -0.012 * unit && curvature <= 0.060 * unit) return true;
+    }
+    return false;
+}
+
 Frame MonoEngine::selectAndPublish(HopEvidence& hop, Frame& result, double hmmEnvRms) {
     // Do not acquire a low-clarity near-gate note or a random
     // treble coincidence in a spectrally flat, unvoiced short frame.
@@ -15,6 +39,25 @@ Frame MonoEngine::selectAndPublish(HopEvidence& hop, Frame& result, double hmmEn
                 (c.hz >= 1150.0 && pf.bgNoiseRatio >= 0.20 &&
                  pf.cleanAmpNearHz(c.hz) < pf.bandCleanRms(1150.0, hop.upperHz) * 0.42))
                 c = SwipeCandidate{};
+        }
+    }
+    // Only after a tracked bass note. Piano action noise can otherwise
+    // mask a true top-octave attack in both windows.
+    // A weak high-frequency line in a much louder low-register tail
+    // must not bypass attack blanking as an independent treble onset.
+    // Require the large energy imbalance in BOTH windows so a real
+    // new high note can take over as soon as the short window sees it.
+    if (hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic &&
+        bassPrior_[0].hz > 0.0 && ctx_.sequence_ - bassPrior_[0].seen <= 32u &&
+        hop.shortTreblePeaks && !hmm_.isVoiced()) {
+        for (auto& c : hop.stateObs) {
+            if (!c.valid || c.hz < 1950.0) continue;
+            const auto buried = [&](const PeakFrame& pf) noexcept {
+                const double low = pf.bandCleanRms(45.0, 0.25 * c.hz);
+                return low > hop.baseGate && low > 7.0 * pf.bandCleanRms(c.hz * 0.94, c.hz * 1.06) &&
+                    pf.cleanAmpNearHz(c.hz) < pf.strongest * 0.145;
+            };
+            if (buried(hop.peaks) && buried(*hop.shortTreblePeaks)) c = SwipeCandidate{};
         }
     }
     const auto decisiveTreble = [&](const SwipeCandidate& candidate) noexcept {
@@ -204,6 +247,11 @@ Frame MonoEngine::selectAndPublish(HopEvidence& hop, Frame& result, double hmmEn
         }
     }
 
+    if (hop.chromaticMode && ctx_.config_.inputProfile == InputProfile::mic && !hmm_.isVoiced()) {
+        for (auto& c : hop.stateObs) {
+            if (c.valid && upperOfOddSeries(hop.peaks, c.hz)) c = SwipeCandidate{};
+        }
+    }
     const bool effOnsetForHmm = hop.onsetActive || (hop.liveOctaveUpHz > 0.0) || (verifiedLegatoState > 0);
     const SwipeCandidate win = hmm_.step(hop.stateObs, hop.nActiveVoices, effOnsetForHmm, hop.hardPluckOnset, effAttackBlank,
                                          hop.strongMode, hop.chromaticMode, hmmEnvRms, hop.baseGate,

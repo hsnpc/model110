@@ -2,6 +2,41 @@
 
 namespace model110::detail {
 
+// A strong, isolated high partial alone says nothing about a lower
+// fundamental. Require other resolved modes that are not explained by
+// any single upper note. Do not count two bins of one partial twice.
+static bool hasSeparateModes(const Fit& fit, double root, double strongest,
+                             double bin, bool continuing) noexcept {
+    if (bin > root * 0.12 || strongest <= 0.0) return false;
+    unsigned orders = 0;
+    int count = 0;
+    int top = 0;
+    double best = 0.0;
+    int resolved = 0;
+    for (std::size_t i = 0; i < fit.peaks.size(); ++i) {
+        const auto* p = fit.peaks[i];
+        if (!p || p->snr < 2.55 || p->sharpness < 0.34 ||
+            p->amplitude < strongest * 0.065) continue;
+        const int k = static_cast<int>(i) + 1;
+        const double ratio = p->hz / (root * k);
+        if (ratio < 0.989 || ratio > 1.017) continue;
+        if (p->amplitude > best) { best = p->amplitude; top = k; }
+        if (p->snr >= 6.0 && p->sharpness >= 0.55) ++resolved;
+        orders |= 1u << i;
+        ++count;
+    }
+    if (resolved < (continuing ? 2 : 3)) return false;
+    if (top < 5 || best < strongest * 0.55 || count < (continuing ? 3 : 4)) return false;
+    for (int d = 2; d <= top; ++d) {
+        if (top % d) continue;
+        int independent = count;
+        for (int k = d; k <= static_cast<int>(fit.peaks.size()); k += d)
+            if (orders & (1u << (k - 1))) --independent;
+        if (independent < 2) return false;
+    }
+    return true;
+}
+
 void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
                              const PeakFrame& peaks,
                              double lowerHz,
@@ -481,7 +516,11 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
                 fit.peaks[0] && p0Sharp >= 0.36 && low1to4HarmCnt >= 3 && maxConsecutiveRun >= 5 &&
                 mid2to6TonalCnt >= 4 && fit.peaks[0]->snr >= 3.25 &&
                 fit.peaks[0]->amplitude >= candBandStrongest * 0.08;
-            if (isMic && refinedHz < 260.0 && powAll > 1e-16 && !independentLowLadder &&
+            const bool canRescue = isMic && ctx_.config_.stringCount == 0 &&
+                ctx_.config_.lockedTargetHz <= 0.0 && refinedHz < 260.0;
+            const bool supported = canRescue && maxSingle9to16Pow > 0.45 * powAll &&
+                hasSeparateModes(fit, refinedHz, peaks.strongest, peaks.bin, isActiveContinuation);
+            if (!supported && isMic && refinedHz < 260.0 && powAll > 1e-16 && !independentLowLadder &&
                 maxSingle9to16Pow >= powAll * 0.65 && pow2to8 < powAll * 0.18) {
                 dominatedByUpperFundamental = true;
             }
@@ -520,7 +559,7 @@ void MonoEngine::evaluateSwipeCandidates(const NsdfResult& nsdf,
                 const bool emptyMid2to5UnderHighSub = (isMic && subM >= 6 && refinedHz >= 64.0 && refinedHz < 210.0 &&
                                                        upperHarmCnt <= 2 && pow2to5 < powAll * 0.06 && mid2to6TonalCnt == 0);
                 const double nonMultCeil = emptyMid2to5UnderHighSub ? 0.32 : (emptyLow1to4 ? 0.16 : 0.0095);
-                if (unmutedUpperStringPluck || (!genuineOwnModes && multPow > 1e-16 && nonMultPow < multPow * nonMultCeil)) {
+                if (unmutedUpperStringPluck || (!supported && !genuineOwnModes && multPow > 1e-16 && nonMultPow < multPow * nonMultCeil)) {
                     dominatedByUpperFundamental = true;
                     break;
                 }
