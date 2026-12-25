@@ -54,7 +54,7 @@ PeakFrame Spectrum::analyse(const std::array<float, ringSize>& ring, std::uint64
                   const FreezeMask& freeze, bool onsetActive,
                   NoiseSuppression nsMode,
                   InputProfile inputProfile,
-                  double baseGate, bool probeFirstStrike) {
+                  double baseGate) {
     const double bin = rate / size_;
     const bool wasContinuous = previousEnd_ != 0 && (end - previousEnd_) <= size_ / 2;
     if (!wasContinuous && nominalHop > 0 && nominalHop <= size_ / 2 && end >= size_ + nominalHop) {
@@ -164,9 +164,7 @@ PeakFrame Spectrum::analyse(const std::array<float, ringSize>& ring, std::uint64
     } else if (!floorSeeded_) {
         const bool micAmbientBoot = (inputProfile == InputProfile::mic && !onsetActive &&
                                      (bgNoiseRatio >= 0.10 || rawSpectralRms * fillComp < baseGate * 11.0));
-        // Only the MONO short-window probe can request first-strike
-        // protection. A partially filled transient is not a floor sample.
-        if (!probeFirstStrike && (micAmbientBoot || bgNoiseRatio >= 0.30)) {
+        if (micAmbientBoot || bgNoiseRatio >= 0.30) {
             for (std::size_t k = 1; k < half; ++k) {
                 const double compA = amplitude_[k] * fillComp;
                 envAmp_[k] = compA;

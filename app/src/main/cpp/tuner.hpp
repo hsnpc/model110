@@ -26,14 +26,16 @@ inline constexpr double maxPolyAnalysisHz = 4800.0;
 enum class Mode { mono, poly };
 enum class Detection { missing, tracked, ambiguous };
 enum class InputProfile {
-    mic,     // Phone MEMS or room mic: stronger missing-1f recovery + baseline room-multipath damping.
-    pickup   // Piezo clip, magnetic pickup, or USB-C Hi-Z interface: clean direct path, tighter floor.
+    mic,     // Phone or room mic. POLY: stronger missing-1f recovery + room-multipath damping.
+    pickup   // Piezo clip, magnetic pickup, or USB-C Hi-Z interface. POLY: tighter floor.
 };
 enum class NoiseSuppression {
-    standard,  // Adaptive per-bin stationary hum/fan whitening (auto-bypasses in quiet rooms / piezo).
-    strong     // Aggressive spectral whitening + +6 dB relative gate offset for loud fan/AC environments.
+    standard,  // MONO: a steady tone may be shown until something is played.
+               // POLY: adaptive per-bin stationary hum/fan whitening (auto-bypasses in quiet rooms / piezo).
+    strong     // MONO: out of silence only a strike brings a note, never a hum that comes by itself.
+               // POLY: aggressive spectral whitening + +6 dB relative gate offset for loud fan/AC environments.
 };
-enum class ResponseMode {
+enum class ResponseMode {  // Read from the settings, used by neither mode.
     fast,      // Direct response (~55 ms): raw vibrato, bends, and bridge saddle intonation.
     standard,  // Balanced continuous 2-pole lock-in response (~175 ms, default).
     stable     // Deep continuous 2-pole lock-in stabilization (~430 ms, smooth vibrato/multipath average).
@@ -72,8 +74,7 @@ struct Harmonic {
     double hz = 0.0;          // Measured partial frequency in Hz
     double cents = 0.0;       // Deviation from ideal integer multiple (reflects string inharmonicity)
     double amplitude = 0.0;   // Linear partial amplitude for strobe ring intensity
-    double confidence = 0.0;  // Lock-in phase-step circular coherence in [0.0, 1.0]
-    double phaseRad = 0.0;    // Continuous heterodyne demodulated phase in radians
+    double confidence = 0.0;  // How clearly it stands above noise and room, in [0.0, 1.0]
 };
 
 struct Frame {

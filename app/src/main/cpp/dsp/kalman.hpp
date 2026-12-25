@@ -31,9 +31,6 @@ struct KalmanOneEuroTracker {
 
     void seed(double initCents, double initAmp, double initVar = 1.8) noexcept;
 
-    // Changing the cents origin across semitone boundaries or A4 updates must preserve absolute pitch, velocity, and covariance.
-    void shiftReference(double offset) noexcept;
-
     double step(double measCents,
                 double amp,
                 double gammaSnr01,

@@ -233,10 +233,8 @@ void serializeFrameJson(const Frame& f, StackJsonWriter& w) noexcept {
                 w.appendNum(h.amplitude);
                 w.appendRaw(",\"confidence\":");
                 w.appendNum(h.confidence);
-                w.appendRaw(",\"phaseRad\":");
-                w.appendNum(h.phaseRad);
             } else {
-                w.appendRaw(",\"hz\":null,\"cents\":null,\"amplitude\":null,\"confidence\":0,\"phaseRad\":0");
+                w.appendRaw(",\"hz\":null,\"cents\":null,\"amplitude\":null,\"confidence\":0");
             }
             w.appendChar('}');
         }

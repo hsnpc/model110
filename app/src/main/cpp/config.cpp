@@ -34,34 +34,19 @@ Config validate(Config config) {
     return config;
 }
 
+// The lowest strings need the long window.
 bool computeLowPolyWindow(const Config& config) noexcept {
-    const double thresh = (config.mode == Mode::poly) ? 61.0 : lowWindowHz;
-    const std::size_t n = std::min(config.stringCount, maxMonoStrings);
-    for (std::size_t i = 0; i < n; ++i) {
-        if (config.targetsHz[i] > 0.0 && config.targetsHz[i] < thresh) return true;
-    }
-    if (config.lockedTargetHz > 0.0 && config.lockedTargetHz < thresh) return true;
+    for (std::size_t i = 0; i < std::min(config.stringCount, maxMonoStrings); ++i)
+        if (config.targetsHz[i] > 0.0 && config.targetsHz[i] < 61.0) return true;
     return false;
 }
 
 double computeEffectiveLowerHz(const Config& config) noexcept {
-    if (config.mode == Mode::mono && config.lockedTargetHz > 0.0) {
-        return std::max(minAnalysisHz, config.lockedTargetHz * 0.50);
-    }
-    if (config.stringCount > 0) {
-        double minTarget = config.targetsHz[0];
-        for (std::size_t i = 1; i < config.stringCount; ++i) {
-            if (config.targetsHz[i] > 0.0) minTarget = std::min(minTarget, config.targetsHz[i]);
-        }
-        const double floor = config.mode == Mode::mono ? minAnalysisHz : minPolyAnalysisHz;
-        if (minTarget > 0.0) return std::max(floor, minTarget * 0.74);
-    }
-    if (config.mode == Mode::poly) return minPolyAnalysisHz;
-    // Give MIC and pickup bass estimators 29c of search room beyond the C0
-    // display margin. Retain the existing 16 Hz search floor at higher A4.
-    constexpr double searchMargin = (chromaticMarginCents + 29.0) / 100.0;
-    const double lower = config.referenceHz * std::exp2((firstChromaticMidi - 69 - searchMargin) / 12.0);
-    return std::clamp(lower, minAnalysisHz, 16.0);
+    if (config.stringCount == 0) return minPolyAnalysisHz;
+    double lowest = config.targetsHz[0];
+    for (std::size_t i = 1; i < config.stringCount; ++i)
+        if (config.targetsHz[i] > 0.0) lowest = std::min(lowest, config.targetsHz[i]);
+    return lowest > 0.0 ? std::max(minPolyAnalysisHz, lowest * 0.74) : minPolyAnalysisHz;
 }
 
 }  // namespace model110::detail

@@ -33,13 +33,6 @@ void KalmanOneEuroTracker::seed(double initCents, double initAmp, double initVar
     hops = 1;
 }
 
-void KalmanOneEuroTracker::shiftReference(double offset) noexcept {
-    if (!initialized) return;
-    x += offset;
-    cleanMeas += offset;
-    for (double& c : trail_) c += offset;
-}
-
 double KalmanOneEuroTracker::step(double measCents,
             double amp,
             double gammaSnr01,

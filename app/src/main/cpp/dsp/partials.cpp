@@ -114,171 +114,21 @@ Fit fitAt(double hz, const PeakFrame& frame, std::size_t count) {
     return fit;
 }
 
-double harmonicPowerRms(const Fit& fit, std::size_t count) noexcept {
-    double sumSq = 0.0;
-    const std::size_t lim = std::min(count, fit.peaks.size());
-    for (std::size_t i = 0; i < lim; ++i) {
-        if (fit.peaks[i]) {
-            const double a = fit.peaks[i]->amplitude;
-            sumSq += 0.5 * a * a;
-        }
-    }
-    return std::sqrt(sumSq);
-}
-
-double maxPhysicalFletcherAlphaB(double f0) noexcept {
-    // At k=4 (k^2-1 = 15): allows up to +21c on wound bass (<150 Hz), +13.5c mid, +22.5c high treble
-    if (f0 < 150.0) return 1.40;
-    if (f0 < 360.0) return 0.90;
-    return 1.50;
-}
-
-// Unified 1f..14f Huber + Weak-Prior Fletcher Dispersion Estimator for Frame-1 Pitch Refinement:
-// Separates true fundamental offset c_1 from physical string stiffness c_k = c_1 + alpha_B * (k^2 - 1)
-// BEFORE taking the Tukey biweight median, eliminating +8..+14c sharp bias on hard-plucked 6E2/5A2!
-double estimateFletcherAlphaFromFit(const Fit& fit) noexcept {
-    constexpr std::size_t kMaxRegOrder = 14;
-    const std::size_t regLim = std::min<std::size_t>(kMaxRegOrder, maxHarmonics);
-
-    // 1. Low-order-prioritized coarse fundamental anchor (1 / k^2.1 weight favors 1f..3f over stretched 8f..14f)
-    std::array<std::pair<double, double>, kMaxRegOrder> coarse{};
-    std::size_t cCnt = 0;
-    double cTot = 0.0;
-    for (std::size_t i = 0; i < regLim; ++i) {
-        const auto* p = fit.peaks[i];
-        if (!p || p->snr < 2.35) continue;
-        const double k = static_cast<double>(i + 1);
-        const double ex = std::clamp(p->snr - 1.8, 0.1, 32.0);
-        const double w = (ex * ex * (0.35 + 0.65 * p->coherence)) / std::pow(k, 2.10);
-        coarse[cCnt++] = {p->hz / k, w};
-        cTot += w;
-    }
-    double coarseHz = fit.hz;
-    if (cCnt > 0 && cTot > 0.0) {
-        std::sort(coarse.begin(), coarse.begin() + static_cast<std::ptrdiff_t>(cCnt),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
-        double acc = 0.0;
-        for (std::size_t i = 0; i < cCnt; ++i) {
-            acc += coarse[i].second;
-            if (acc >= cTot * 0.5) {
-                coarseHz = coarse[i].first;
-                break;
-            }
-        }
-    }
-    if (coarseHz <= 0.0) return 0.0;
-
-    // Cap single-frame pre-lock slope at 0.36 c/(k^2-1) (B ~ 4.2e-4: covers 100% of real guitar/bass 7f..14f
-    // dispersion on frame 1 while preventing dual-polarization beat dipoles from over-destretching hop 1;
-    // multi-hop crest-gated FletcherStiffStringModel handles extreme B up to maxPhysicalFletcherAlphaB = 1.40!).
-    const double maxAlpha = std::min(0.36, maxPhysicalFletcherAlphaB(coarseHz));
-    struct RegPt { double x; double c; double w; int k; };
-    std::array<RegPt, kMaxRegOrder> pts{};
-    std::size_t nPts = 0;
-    int minK = 99;
-    double minX = 1e9, maxX = -1e9;
-
-    for (std::size_t i = 0; i < regLim; ++i) {
-        const auto* p = fit.peaks[i];
-        if (!p || p->snr < 2.65 || p->sharpness < 0.40 || p->coherence < 0.30) continue;
-        const int kInt = static_cast<int>(i + 1);
-        const double k = static_cast<double>(kInt);
-        const double x = k * k - 1.0;
-        const double ck = cents(p->hz / k, coarseHz);
-        if (ck < -34.0 || ck > 26.0 + maxAlpha * x) continue;
-        const double ex = std::clamp(p->snr - 1.9, 0.1, 32.0);
-        const double w = (ex * ex * (0.35 + 0.65 * p->coherence) * (0.30 + 0.70 * p->sharpness)) / std::pow(k, 0.55);
-        pts[nPts++] = {x, ck, w, kInt};
-        minK = std::min(minK, kInt);
-        minX = std::min(minX, x);
-        maxX = std::max(maxX, x);
-    }
-
-    // Pure data regression (zero prior bias on B=0 vocals/winds/lab-tones) whenever 1f, 2f, or 3f is present;
-    // weak physical wound-string prior ONLY when 1f..3f are completely missing on a <165 Hz bass/guitar attack.
-    const bool needUnanchoredPrior = (minK >= 4 && coarseHz < 165.0);
-    const double priorAlpha = needUnanchoredPrior ? 0.080 : 0.0;
-    const double priorLambda = needUnanchoredPrior ? 28.0 : 0.0;
-
-    if (nPts < 3 || (maxX - minX) < 8.0) {
-        return (nPts >= 1 && minK >= 5 && coarseHz < 155.0) ? 0.075 : 0.0;
-    }
-
-    auto solveWeighted = [&](const std::array<double, kMaxRegOrder>& mult, double& outAlpha, double& outC1) noexcept -> bool {
-        double sw = 0.0, sx = 0.0, sc = 0.0, sxx = 0.0, sxc = 0.0;
-        for (std::size_t i = 0; i < nPts; ++i) {
-            const double w = pts[i].w * mult[i];
-            sw  += w;
-            sx  += w * pts[i].x;
-            sc  += w * pts[i].c;
-            sxx += w * pts[i].x * pts[i].x;
-            sxc += w * pts[i].x * pts[i].c;
-        }
-        if (sw <= 1e-12) return false;
-        const double meanX = sx / sw;
-        const double meanC = sc / sw;
-        const double varX = sxx / sw - meanX * meanX;
-        if (varX < 2.0 && priorLambda <= 0.0) return false;
-        double scc = 0.0;
-        for (std::size_t i = 0; i < nPts; ++i) {
-            const double w = pts[i].w * mult[i];
-            scc += w * pts[i].c * pts[i].c;
-        }
-        const double varC = std::max(0.0, scc / sw - meanC * meanC);
-        const double covXC = sxc / sw - meanX * meanC;
-        const double rSq = (covXC > 0.0 && varX > 1e-9 && varC > 1e-9) ? ((covXC * covXC) / (varX * varC)) : 0.0;
-        if (!needUnanchoredPrior && rSq < 0.34) return false;
-        const double denom = varX + priorLambda / std::max(1.0, sw);
-        if (denom <= 1e-9) return false;
-        const double numer = covXC + (priorLambda / std::max(1.0, sw)) * priorAlpha;
-        outAlpha = std::clamp(numer / denom, 0.0, maxAlpha);
-        outC1 = meanC - outAlpha * meanX;
-        return true;
-    };
-
-    std::array<double, kMaxRegOrder> mult{};
-    mult.fill(1.0);
-    double alpha = 0.0, c1 = 0.0;
-    if (!solveWeighted(mult, alpha, c1)) {
-        return needUnanchoredPrior ? 0.075 : 0.0;
-    }
-    if (nPts >= 3) {
-        for (std::size_t i = 0; i < nPts; ++i) {
-            const double resid = std::abs(pts[i].c - (c1 + alpha * pts[i].x));
-            mult[i] = (resid <= 3.6) ? 1.0 : (3.6 / resid);
-        }
-        solveWeighted(mult, alpha, c1);
-    }
-    return alpha;
-}
-
 // Stage 2: Smooth, branch-free Phase-Vocoder Harmonic Pitch Refiner!
-double estimateHz(const Fit& fit, const Partials* residual, double knownAlphaB) {
-    const double effAlphaB = residual
-        ? 0.0
-        : ((knownAlphaB >= 0.0) ? knownAlphaB : estimateFletcherAlphaFromFit(fit));
-
+double estimateHz(const Fit& fit, const Partials& residual) {
     std::array<Peak, maxHarmonics> estimates{};
     std::size_t count = 0;
     double total = 0.0;
-    const std::size_t lim = residual ? std::min<std::size_t>(12, maxHarmonics) : maxHarmonics;
+    const std::size_t lim = std::min<std::size_t>(12, maxHarmonics);
     for (std::size_t i = 0; i < lim; ++i) {
         const auto* p = fit.peaks[i];
         if (!p) continue;
-        double weight = 0.0;
         const double cohBoost = 0.35 + 0.65 * p->coherence;
-        if (residual) {
-            // Favor clean fundamental (i==0) in POLY so sharp upper partials on G3/D3 strums don't bias lanes sharp
-            const double rootPri = (i == 0 && p->snr >= 3.0 && p->coherence >= 0.58) ? 1.65 : 1.0;
-            weight = ((*residual)[i] * cohBoost * rootPri) / std::pow(i + 1.0, 1.65);
-        } else {
-            const double ex = std::clamp(p->snr - 1.9, 0.0, 32.0);
-            weight = (p->amplitude * (0.20 + ex * ex) * cohBoost) / std::pow(i + 1.0, 1.35);
-        }
+        // Favor clean fundamental (i==0) in POLY so sharp upper partials on G3/D3 strums don't bias lanes sharp
+        const double rootPri = (i == 0 && p->snr >= 3.0 && p->coherence >= 0.58) ? 1.65 : 1.0;
+        const double weight = (residual[i] * cohBoost * rootPri) / std::pow(i + 1.0, 1.65);
         if (weight <= 0.0) continue;
-        const double k = static_cast<double>(i + 1);
-        const double stretchC = (!residual) ? (effAlphaB * (k * k - 1.0)) : 0.0;
-        const double rawEst = (p->hz / k) * std::exp2(-stretchC / 1200.0);
+        const double rawEst = p->hz / static_cast<double>(i + 1);
         std::size_t insert = count++;
         while (insert > 0 && estimates[insert - 1].hz > rawEst) {
             estimates[insert] = estimates[insert - 1];
@@ -347,28 +197,6 @@ double coverage(double hz, const PeakFrame& frame, double minPeakHz, bool whiten
         }
     }
     return total > 0.0 ? matched / total : 0.0;
-}
-
-std::array<Harmonic, harmonicCount> extractHarmonics(
-    double f0, double targetF0, const PeakFrame& frame, double upperHz) {
-    std::array<Harmonic, harmonicCount> out{};
-    const double minAmp = std::max(1e-8, frame.strongest * 0.010);
-    for (std::size_t i = 0; i < harmonicCount; ++i) {
-        const unsigned order = static_cast<unsigned>(i + 1);
-        const double targetHarmonicHz = targetF0 * order;
-        out[i].order = order;
-        out[i].targetHz = targetHarmonicHz;
-        const double expectedHz = f0 * order;
-        if (expectedHz < minAnalysisHz || expectedHz > upperHz) continue;
-        const double tolerance = std::max(frame.bin * 0.85, expectedHz * 0.021);
-        const auto* peak = nearestPeak(frame, expectedHz, tolerance);
-        if (!peak || (peak->amplitude < minAmp && peak->snr < 2.8)) continue;
-        out[i].detection = Detection::tracked;
-        out[i].hz = peak->hz;
-        out[i].cents = cents(peak->hz, targetHarmonicHz);
-        out[i].amplitude = peak->amplitude;
-    }
-    return out;
 }
 
 Fit targetFit(double hz, const PeakFrame& frame) {
