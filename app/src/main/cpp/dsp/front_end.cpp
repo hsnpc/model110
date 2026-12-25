@@ -13,18 +13,14 @@ void FrontEnd::setSampleRate(int sampleRate) {
     filter_.assign(factor_ == 1 ? 1 : 16 * factor_ + 1, 0.0);
     delay_.assign(filter_.size(), 0.0f);
     buildDecimationFilter();
-    buildSubDecimationFilter();
     reset();
 }
 
 void FrontEnd::reset() noexcept {
     ring_.fill(0.0f);
-    rawRing_.fill(0.0f);
-    subRing_.fill(0.0f);
     std::fill(delay_.begin(), delay_.end(), 0.0f);
-    subDelay_.fill(0.0f);
-    inputSamples_ = end_ = rawEnd_ = subEnd_ = 0;
-    delayIndex_ = subDelayIndex_ = 0;
+    inputSamples_ = end_ = 0;
+    delayIndex_ = 0;
     hopClipped_ = false;
     hopSum_ = energy_ = hopPeak_ = 0.0;
 }
@@ -39,7 +35,6 @@ bool FrontEnd::consume(const float*& pcm, std::size_t& remaining, Hop& hop) noex
         hopPeak_ = std::max(hopPeak_, absSample);
         if (absSample >= 0.999) hopClipped_ = true;
 
-        rawRing_[static_cast<std::size_t>(rawEnd_++) & (rawRingSize - 1)] = clean;
         delay_[delayIndex_] = clean;
         if (++delayIndex_ == delay_.size()) delayIndex_ = 0;
         if (++inputSamples_ % factor_ != 0) continue;
@@ -51,17 +46,6 @@ bool FrontEnd::consume(const float*& pcm, std::size_t& remaining, Hop& hop) noex
             filtered += tap * delay_[--index];
         }
         ring_[end_++ & (ringSize - 1)] = static_cast<float>(filtered);
-        subDelay_[subDelayIndex_] = static_cast<float>(filtered);
-        if (++subDelayIndex_ == subDelay_.size()) subDelayIndex_ = 0;
-        if ((end_ & 3u) == 0u) {
-            std::size_t sIdx = subDelayIndex_;
-            double subFiltered = 0.0;
-            for (double tap : subFilter_) {
-                if (sIdx == 0) sIdx = subDelay_.size();
-                subFiltered += tap * subDelay_[--sIdx];
-            }
-            subRing_[subEnd_++ & (ringSize - 1)] = static_cast<float>(subFiltered);
-        }
         hopSum_ += filtered;
         energy_ += filtered * filtered;
         if (end_ % hop_ == 0) {
@@ -96,19 +80,6 @@ void FrontEnd::buildDecimationFilter() {
         sum += filter_[i];
     }
     for (auto& tap : filter_) tap /= sum;
-}
-
-void FrontEnd::buildSubDecimationFilter() noexcept {
-    constexpr double cutoff = 0.106;  // 4:1 anti-alias low-pass (~1270 Hz @ 12 kHz -> 3 kHz sub-band)
-    const double middle = static_cast<double>(subFilter_.size() / 2);
-    double sum = 0.0;
-    for (std::size_t i = 0; i < subFilter_.size(); ++i) {
-        const double x = static_cast<double>(i) - middle;
-        const double sinc = (x == 0.0) ? (2.0 * cutoff) : (std::sin(tau * cutoff * x) / (tau * x / 2.0));
-        subFilter_[i] = sinc * (0.54 - 0.46 * std::cos(tau * static_cast<double>(i) / static_cast<double>(subFilter_.size() - 1)));
-        sum += subFilter_[i];
-    }
-    for (double& tap : subFilter_) tap /= sum;
 }
 
 }  // namespace model110::detail

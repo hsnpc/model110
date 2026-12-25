@@ -130,7 +130,7 @@ public:
                       const FreezeMask& freeze = {}, bool onsetActive = false,
                       NoiseSuppression nsMode = NoiseSuppression::standard,
                       InputProfile inputProfile = InputProfile::mic,
-                      double baseGate = 0.0005, bool probeFirstStrike = false);
+                      double baseGate = 0.0005);
 
     // Calibrates ambient background & stationary appliance spurs during pre-gate silence (rms < effectiveGate)
     void learnIdleFloor(const std::array<float, ringSize>& ring,

@@ -175,6 +175,9 @@
       msgConfirmResetCustoms: 'Reset custom presets back to the 2 default starters?',
       btnConfirmResetExec: 'Reset Now',
       btnSaveCustom: 'Save',
+      changelog0102_1: 'More accurate and quicker note detection',
+      changelog0102_2: 'With a preset, strings far out of tune are shown too',
+      changelog0102_3: 'Fixed crashes and small faults',
       changelog0101_1: 'Improved note detection in Chromatic mode',
       changelog0101_2: 'Improved start screen and tuning indicators',
       changelog0100_1: 'First closed test launched',
@@ -557,6 +560,9 @@
       msgConfirmResetCustoms: '커스텀 목록을 초기 상태(기본 2종)로 되돌릴까요?',
       btnConfirmResetExec: '초기화 실행',
       btnSaveCustom: '저장',
+      changelog0102_1: '음 인식의 정확도와 반응 속도 개선',
+      changelog0102_2: '프리셋에서 많이 어긋난 줄도 표시',
+      changelog0102_3: '앱 꺼짐과 작은 오류 수정',
       changelog0101_1: '크로매틱 모드의 음 인식 개선',
       changelog0101_2: '첫 화면과 조율 표시 개선',
       changelog0100_1: '첫 비공개 테스트 시작',
@@ -954,10 +960,6 @@
     nativeEngineRunning: false,
     nativeSignalActive: false,
     nativeLastTrackTs: 0,
-    nativeHasConfirmedNote: false,
-    nativePendingTargetHz: 0,
-    nativePendingHits: 0,
-    nativePendingSeq: -1,
     nativeClarity: 0,
     strobeLiveAlpha: 1,
     nativeHarmonics: [null, null, null, null],
@@ -1568,6 +1570,20 @@
     state.selectedStrIdx = Math.max(0, after.strings.indexOf(selected));
   }
 
+  // A string or note chosen by hand (tapped, or given another pitch) counts only as long as its preset and its strings stay.
+  // Every change of those ends here: automatic again, and pointing at this string.
+  function releaseChosenString(idx = 0) {
+    state.selectedStrIdx = idx;
+    state.autoString = true;
+    recalcPitch();
+    syncUI();
+  }
+
+  // Only one string or note is listened for: the one chosen by hand, or the one the pitch editor shows alone.
+  function hasFixedTarget() {
+    return !state.autoString || (state.pitchEditOpen && state.pedScope !== 'all');
+  }
+
   function ensureFreeCustomMutableStrings() {
     if (!state.liveCustomActive || !state.liveCustomStrings.length) {
       const all = getAllProInstruments();
@@ -1670,13 +1686,8 @@
     const bounds = getSemitoneBoundsForString(presetKey, typeof baseMidi === 'number' ? baseMidi : 60);
     const clamped = Math.max(bounds.min, Math.min(bounds.max, Math.round(nextShift)));
     const key = `${presetKey}:${idx}`;
-    const prevVal = state.semitoneOffsets[key] || 0;
     if (clamped === 0) delete state.semitoneOffsets[key];
     else state.semitoneOffsets[key] = clamped;
-    if (clamped !== prevVal && state.tunedStringsByPreset[presetKey]) {
-      delete state.tunedStringsByPreset[presetKey][idx];
-      lastTunedDomSig = '';
-    }
     scheduleSaveState();
     return clamped;
   }
@@ -1728,6 +1739,12 @@
 
   function midiToFreq(midi, a4, cents = 0) {
     return a4 * Math.pow(2, (midi - 69 + cents / 100) / 12);
+  }
+
+  // The pitch a string of the preset is to have now; 0 where there is no such string.
+  function stringHz(info, idx) {
+    const s = info.strings[idx];
+    return s ? midiToFreq(s.midi + getStringSemitoneShift(info.presetKey, idx), getEffectiveA4(), s.centsOffset || 0) : 0;
   }
 
   function formatNote(midi, alias = '', forceMode = null) {
@@ -2017,20 +2034,6 @@
     }
   }
 
-  function computeAutoSnapRangeCents(targets) {
-    if (!Array.isArray(targets) || targets.length === 0) return 0;
-    if (targets.length === 1) return 220;
-    const sorted = targets.filter(hz => typeof hz === 'number' && hz > 0).slice().sort((a, b) => a - b);
-    if (sorted.length < 2) return 220;
-    let minGap = Infinity;
-    for (let i = 1; i < sorted.length; i++) {
-      const gap = 1200 * Math.log2(sorted[i] / sorted[i - 1]);
-      if (gap >= 50 && gap < minGap) minGap = gap;
-    }
-    if (!Number.isFinite(minGap)) return 220;
-    return Math.max(120, Math.min(220, Math.round(minGap * 0.45)));
-  }
-
   function buildNativeTunerConfigJson() {
     const info = getActivePresetInfo();
     const a4 = getEffectiveA4();
@@ -2052,7 +2055,7 @@
     }
 
     let lockedHz = 0;
-    if (modeStr === 'mono' && !state.autoString) {
+    if (modeStr === 'mono' && hasFixedTarget()) {
       if (info.strings.length > 0) {
         const idx = Math.max(0, Math.min(state.selectedStrIdx, info.strings.length - 1));
         const s = info.strings[idx];
@@ -2064,7 +2067,6 @@
       }
     }
 
-    const snapRange = (lockedHz > 0) ? 0 : computeAutoSnapRangeCents(targets);
     // Basic mode locks noise suppression to 'strong'; external LINE ('pickup') always bypasses to 'standard'.
     const effNoiseSupp = (profileStr === 'pickup')
       ? 'standard'
@@ -2077,7 +2079,6 @@
       referenceHz: Number(a4.toFixed(4)),
       gateDbfs: gateVal,
       lockedTargetHz: lockedHz,
-      monoSnapRangeCents: snapRange,
       targetsHz: targets
     });
   }
@@ -2111,13 +2112,6 @@
     }
     flushSaveState();
   };
-
-  function resetNativeNoteConfirmDebounce() {
-    state.nativeHasConfirmedNote = false;
-    state.nativePendingHits = 0;
-    state.nativePendingTargetHz = 0;
-    state.nativePendingSeq = -1;
-  }
 
   // Only a debug JNI poll during a local capture carries a traceSession.
   let pendingTrace = null;
@@ -2173,30 +2167,6 @@
 
     if (f.mono && f.mono.status === 'tracked' && typeof f.mono.hz === 'number') {
       const nowTs = performance.now();
-      const candTarget = (typeof f.mono.targetHz === 'number' && f.mono.targetHz > 0) ? f.mono.targetHz : f.mono.hz;
-      const seqNum = (typeof f.sequence === 'number') ? f.sequence : -1;
-      const sameDisplayedNote = (state.targetFreq > 0 && Math.abs(1200 * Math.log2(candTarget / state.targetFreq)) <= 55);
-      const adjacentGlide = (state.detectedFreq > 0 && Math.abs(1200 * Math.log2(f.mono.hz / state.detectedFreq)) <= 85);
-      if (state.nativeHasConfirmedNote && state.autoString && !sameDisplayedNote && !adjacentGlide) {
-        if (seqNum < 0 || seqNum !== state.nativePendingSeq) {
-          state.nativePendingSeq = seqNum;
-          if (state.nativePendingTargetHz > 0 && Math.abs(1200 * Math.log2(candTarget / state.nativePendingTargetHz)) <= 55) {
-            state.nativePendingHits += 1;
-          } else {
-            state.nativePendingTargetHz = candTarget;
-            state.nativePendingHits = 1;
-          }
-        }
-        const reqHits = (candTarget > 1150 && typeof f.clarity === 'number' && f.clarity >= 0.70) ? 1 : 3;
-        if (state.nativePendingHits < reqHits) {
-          if (f.traceSession) observeTrace(f, 2);
-          return;
-        }
-      }
-      state.nativeHasConfirmedNote = true;
-      state.nativePendingHits = 0;
-      state.nativePendingTargetHz = 0;
-
       const wasActive = state.nativeSignalActive;
       const prevTarget = state.targetFreq;
       const prevTrackTs = state.nativeLastTrackTs || 0;
@@ -2215,17 +2185,20 @@
             amplitude: h.amplitude || 0,
             confidence: (typeof h.confidence === 'number' && Number.isFinite(h.confidence))
               ? Math.max(0, Math.min(1, h.confidence))
-              : (h.status === 'tracked' ? 0.78 : 0),
-            phaseRad: (typeof h.phaseRad === 'number' && Number.isFinite(h.phaseRad)) ? h.phaseRad : 0
+              : (h.status === 'tracked' ? 0.78 : 0)
           } : null;
         }
       }
 
-      if (typeof f.mono.targetHz === 'number' && f.mono.targetHz > 0) {
+      // A target chosen by hand is the screen's: a frame made before the tap still aims at another.
+      const chosen = hasFixedTarget();
+      if (!chosen && typeof f.mono.targetHz === 'number' && f.mono.targetHz > 0) {
         state.targetFreq = f.mono.targetHz;
       }
+      const cents = chosen ? 1200 * Math.log2(f.mono.hz / state.targetFreq) : f.mono.cents;
       const highRestrike = (state.targetFreq > 1150 && (nowTs - prevTrackTs > 110));
-      const switchedTarget = !wasActive || Math.abs(state.targetFreq - prevTarget) > 0.05 || highRestrike;
+      const switchedTarget = !wasActive || Math.abs(state.targetFreq - prevTarget) > 0.05 || highRestrike ||
+        Math.abs(cents - state.centDiff) > 50;  // another note on the same string
       if (switchedTarget) {
         state.nativeNoteStreak = 1;
         state.lastTrackedNativeSeq = f.sequence;
@@ -2233,18 +2206,8 @@
         state.lastTrackedNativeSeq = f.sequence;
         state.nativeNoteStreak = (state.nativeNoteStreak || 1) + 1;
       }
-      if (typeof f.mono.cents === 'number') {
-        let maxDispC = 56;
-        if (!state.autoString) {
-          maxDispC = 240;
-        } else if (info.strings.length > 0) {
-          const curTargets = info.strings.map((s, idx) => {
-            const sh = getStringSemitoneShift(info.presetKey, idx);
-            return midiToFreq(s.midi + sh, a4, s.centsOffset || 0);
-          });
-          maxDispC = computeAutoSnapRangeCents(curTargets);
-        }
-        const rawC = Math.max(-maxDispC, Math.min(maxDispC, f.mono.cents));
+      if (typeof cents === 'number') {
+        const rawC = cents;
         if (switchedTarget) {
           state.centDiff = rawC;
           state.displayCent = rawC;
@@ -2267,7 +2230,7 @@
       }
 
       if (info.strings.length > 0) {
-        if (state.autoString && !state.pitchEditOpen &&
+        if (!hasFixedTarget() &&
             typeof f.matchedString === 'number' &&
             f.matchedString >= 0 && f.matchedString < info.strings.length) {
           if (state.selectedStrIdx !== f.matchedString) {
@@ -2290,8 +2253,6 @@
       }
       if (f.traceSession) observeTrace(f, 0);
     } else {
-      state.nativePendingHits = 0;
-      state.nativePendingTargetHz = 0;
       const nativeHoldMs = (state.targetFreq > 1150) ? ((state.nativeNoteStreak >= 2) ? 950 : 280) : 360;
       if (performance.now() - state.nativeLastTrackTs > nativeHoldMs) {
         state.nativeSignalActive = false;
@@ -2514,12 +2475,13 @@
     return (octave + 1) * 12 + pc + transSemi;
   }
 
-  function recalcPitch() {
-    const a4 = getEffectiveA4();
+  function recalcPitch(toneRatio) {
+    const a4 = getEffectiveA4(), aimedAt = state.targetFreq;
     const info = getActivePresetInfo();
-    dropTunedMarksOnPresetChange(info);
+    dropStaleTunedMarks(info);
     if (info.strings.length > 0) {
       state.selectedStrIdx = Math.max(0, Math.min(state.selectedStrIdx, info.strings.length - 1));
+      if (info.strings.length === 1) state.pedScope = 'single';
       const s = info.strings[state.selectedStrIdx];
       const shift = getStringSemitoneShift(info.presetKey, state.selectedStrIdx);
       const effMidi = s.midi + shift;
@@ -2539,11 +2501,15 @@
     } else if (!state.nativeSignalActive) {
       state.centDiff = 0;
       state.detectedFreq = 0;
+    } else {  // The target moves, the sound that is heard does not.
+      const moved = 1200 * Math.log2(aimedAt / state.targetFreq);
+      for (const c of ['centDiff', 'displayCent', 'proReadoutCent']) state[c] += moved;
+      for (const h of state.nativeHarmonics) if (h) h.cents += moved;
     }
-    state.guideToneHz = state.targetFreq || getEffectiveA4();
-    resetNativeNoteConfirmDebounce();
+    state.guideToneHz = toneRatio ? toneRatio * a4 : state.targetFreq || getEffectiveA4();
     canvasDirty = true;
     updateDronePitch();
+    syncNativeBridgeAll();  // the engine must aim at what the screen shows
   }
 
 
@@ -2565,9 +2531,10 @@
 
   // Tuned marks belong to one sitting with one preset: choosing another preset, or adding,
   // removing or reordering strings, drops them. Basic and Pro remember their own preset,
-  // so a look at the other screen keeps them.
+  // so a look at the other screen keeps them. A mark holds the pitch its string was tuned
+  // to, and goes when the string is to have another one (A4, pitch of the string).
   const tunedPresetSeen = { basic: { key: '', strings: '' }, pro: { key: '', strings: '' } };
-  function dropTunedMarksOnPresetChange(info) {
+  function dropStaleTunedMarks(info) {
     const seen = tunedPresetSeen[state.appMode];
     const key = info.presetKey || '';
     const strings = info.strings.map(s => s.num).join(',');
@@ -2577,6 +2544,8 @@
     }
     seen.key = key;
     seen.strings = strings;
+    const marks = state.tunedStringsByPreset[key];
+    for (const i in marks) if (marks[i] !== stringHz(info, Number(i))) delete marks[i];
   }
 
   function hasTunedMarks(info) {
@@ -3342,7 +3311,7 @@
       const effMidi = s.midi + shift;
       const fp = formatNote(effMidi, dispShift === 0 ? (s.alias || '') : '');
       const heatVars = getSemitoneHeatmapVars(dispShift);
-      const isSel = (idx === state.selectedStrIdx && (!state.autoString || (state.pitchEditOpen && state.pedScope !== 'all')));
+      const isSel = (idx === state.selectedStrIdx && hasFixedTarget());
 
       let gridPlacement = '';
       let extraBoxCls = '';
@@ -3705,9 +3674,7 @@
     } else {
       state.pitchEditFreeBaseMap = null;
     }
-    if (info.strings.length === 1) state.pedScope = 'single';
     if (state.pedScope !== 'all') {
-      state.autoString = false;
       if (state.tuneMode !== 'MONO') {
         state.tuneMode = 'MONO';
         state.resolvedMode = 'MONO';
@@ -3723,6 +3690,7 @@
   }
 
   function closePitchEditDock(revertToSnapshot = false) {
+    state.pitchEditOpen = false;
     resetPedRulerMotion();
     if (revertToSnapshot) {
       if (state.pitchEditStringsSnapshot) {
@@ -3742,7 +3710,6 @@
     state.pitchEditStringsSnapshot = null;
     state.pitchEditFreeBaseMap = null;
     state.pitchEditFreeGlobalShift = 0;
-    state.pitchEditOpen = false;
     rootEl.dataset.pitchEdit = 'false';
     pitchDock.hidden = true;
     syncUI();
@@ -3756,7 +3723,6 @@
       closePitchEditDock();
       return;
     }
-    if (count <= 1) state.pedScope = 'single';
 
     const isAll = (state.pedScope === 'all' && count > 1);
     pitchDock.classList.toggle('is-all-scope', isAll);
@@ -3996,6 +3962,7 @@
       return ok ? clampedDelta : 0;
     }
 
+    state.autoString = false;
     const idx = Math.max(0, Math.min(state.selectedStrIdx, info.strings.length - 1));
     const selS = info.strings[idx];
     if (info.isFreeCustom && selS) {
@@ -5139,7 +5106,7 @@
     const snapPullActive = (state.appMode === 'basic' && state.basicNeedleSnap && !state.basicStrobe && basicLocked);
     const snapTau = snapPullActive ? 0.036 : 0.042;
     const snapStep = 1 - Math.exp(-Math.max(0.004, dt) / snapTau);
-    const targetNeedleCent = snapPullActive ? 0 : (isNativeIdle ? 0 : state.displayCent);
+    const targetNeedleCent = (snapPullActive || isNativeIdle) ? 0 : Math.max(-50, Math.min(50, state.displayCent));
     state.basicNeedleCent += (targetNeedleCent - state.basicNeedleCent) * snapStep;
     state.basicSnapWeight += ((snapPullActive ? 1 : 0) - state.basicSnapWeight) * snapStep;
 
@@ -5182,11 +5149,11 @@
         }
         if (state.inTuneHoldSec >= 0.40 && info.presetKey && state.tunedPauseIdx < 0) {
           if (!state.tunedStringsByPreset[info.presetKey]) state.tunedStringsByPreset[info.presetKey] = {};
-          state.tunedStringsByPreset[info.presetKey][curIdx] = true;
+          state.tunedStringsByPreset[info.presetKey][curIdx] = stringHz(info, curIdx);
         }
       } else {
         state.inTuneHoldSec = 0;
-        if (absDispCent > activeModeThresh + 1.5 && info.presetKey &&
+        if (absDispCent > activeModeThresh + 1.5 && absDispCent < 150 && info.presetKey &&  // farther off it is another sound
             state.tunedStringsByPreset[info.presetKey] && state.tunedStringsByPreset[info.presetKey][curIdx]) {
           delete state.tunedStringsByPreset[info.presetKey][curIdx];
         }
@@ -5283,7 +5250,7 @@
   // Rides on the strobe's own fade-out; a new note is at full strength at once.
   // With a string or note locked the letter is the goal, not something heard, and stays bright.
   function getNoteInkAlpha(idle) {
-    if (!idle || !state.autoString) return 1;
+    if (!idle || hasFixedTarget()) return 1;
     if (state.appMode === 'pro' && state.tunerMuted) return 0.34; // the strobe does not fade while paused
     return 0.34 + 0.66 * Math.max(0, Math.min(1, (state.strobeLiveAlpha - 0.22) / 0.34));
   }
@@ -5320,7 +5287,7 @@
     const basicIdle = isInputSilent();
     const showBasicNeedle = !basicIdle || Boolean(state.basicIdleNeedle);
     const clampedCent = Math.max(-50, Math.min(50, state.displayCent));
-    const needleCent = Math.max(-50, Math.min(50, state.basicNeedleSnap ? state.basicNeedleCent : state.displayCent));
+    const needleCent = state.basicNeedleSnap ? state.basicNeedleCent : clampedCent;
     const snapW = state.basicNeedleSnap ? Math.max(0, Math.min(1, state.basicSnapWeight || 0)) : 0;
 
     // Strobe Mode runs ONLY in Smart & Clip-OLED (never in Clip-LCD!)
@@ -6869,10 +6836,7 @@
       state.lastProPreset = { cat: inst.cat, instId: inst.id, tuningId: tu.id };
     }
     syncNotationFromProTuning(tu, inst);
-    state.autoString = true;
-    state.selectedStrIdx = 0;
-    recalcPitch();
-    syncUI();
+    releaseChosenString();
   }
 
   function copyCustomJsonById(targetId) {
@@ -7273,10 +7237,8 @@
       state.chrOctPopOpen = false;
       if (state.appMode === 'pro' && getActivePresetInfo().strings.length === 0) state.proChromaticMidi = state.detectedMidi;
       state.appMode = target;
-      state.selectedStrIdx = 0;
       if (target === 'pro' && getActivePresetInfo().strings.length === 0) state.detectedMidi = state.proChromaticMidi;
-      recalcPitch();
-      syncUI();
+      releaseChosenString();
     });
   });
 
@@ -7296,11 +7258,9 @@
     btn.addEventListener('click', () => {
       playClick(true);
       state.basicPresetId = btn.dataset.basicPreset;
-      state.selectedStrIdx = 0;
       setBasicPresetMenuOpen(false);
       basicTrigger.focus();
-      recalcPitch();
-      syncUI();
+      releaseChosenString();
     });
   });
   document.addEventListener('pointerdown', (e) => {
@@ -7372,11 +7332,7 @@
       syncUI();
       return;
     }
-    if (count === 1 && state.autoString) {
-      state.selectedStrIdx = 0;
-      state.autoString = false;
-    }
-    if (state.autoString && !state.pitchEditOpen) {
+    if (count > 1 && state.autoString && !state.pitchEditOpen) {
       playClick();
       showToast(t('msgSelectStrFirst'));
       return;
@@ -7384,7 +7340,6 @@
     if (state.tuneMode !== 'MONO' && !(state.pitchEditOpen && state.pedScope === 'all' && count > 1)) {
       state.tuneMode = 'MONO';
       state.resolvedMode = 'MONO';
-      state.autoString = false;
     }
     if (state.pitchEditOpen && state.pedScope === 'all' && count > 1) {
       stepAllStringsSemitone(delta);
@@ -7426,6 +7381,7 @@
   function stepActiveStringSemitone(delta) {
     const info = getActivePresetInfo();
     if (!info.strings.length) return;
+    state.autoString = false;
     const selS = info.strings[state.selectedStrIdx];
     if (info.isFreeCustom && selS) {
       ensureFreeCustomMutableStrings();
@@ -7468,7 +7424,6 @@
     playClick();
     resetPedRulerMotion();
     state.pedScope = 'single';
-    state.autoString = false;
     if (state.tuneMode !== 'MONO') {
       state.tuneMode = 'MONO';
       state.resolvedMode = 'MONO';
@@ -7479,7 +7434,7 @@
     playClick();
     resetPedRulerMotion();
     state.pedScope = 'all';
-    renderPitchEditDock();
+    syncUI();
   });
   document.getElementById('btnPedSemitoneDown').addEventListener('click', () => {
     const info = getActivePresetInfo();
@@ -7578,9 +7533,7 @@
         state.liveRemovedLow = [];
         state.liveRemovedHigh = [];
         resetPresetSemitoneShifts('pro_live_custom', 50);
-        state.selectedStrIdx = 0;
-        recalcPitch();
-        syncUI();
+        releaseChosenString();
         showToast(wasFree ? t('toastFreeResetA3') : t('toastPresetRestored'));
         return;
       }
@@ -7615,11 +7568,8 @@
         state.liveCustomStrings = [{ num: 1, midi: startMidi, centsOffset: 0, alias: '' }];
       }
       syncNotationFromProTuning(null, null);
-      state.selectedStrIdx = 0;
-      state.autoString = true;
-      recalcPitch();
+      releaseChosenString();
       if (state.inputSource === 'sim') playPluck(state.targetFreq);
-      syncUI();
       const fp = formatNote(startMidi);
       showToast(t('toastEnteredFreeCustom', { note: `${fp.name}${fp.octave}` }));
       return;
@@ -7750,10 +7700,8 @@
       state.dlgDraftCat = 'chromatic';
       state.dlgDraftInstId = 'pro_chromatic';
       state.dlgDraftTuningId = 'pro_chr_all';
-      state.autoString = true;
       syncNotationFromProTuning(null);
-      recalcPitch();
-      syncUI();
+      releaseChosenString();
       showToast(t('toastExitedFreeCustom'));
       return;
     }
@@ -7784,6 +7732,7 @@
       resetPresetSemitoneShifts('pro_live_custom', 50);
     }
 
+    const pointed = state.liveCustomStrings.find(s => s.num === info.strings[state.selectedStrIdx]?.num);
     const originBase = getLiveOriginBaseStrings();
     const preCount = state.liveCustomStrings.length;
     const shouldRecordRemoved = !originBase.isFreeCustom && preCount <= originBase.strings.length;
@@ -7837,19 +7786,23 @@
       }
     }
 
+    const stays = state.liveCustomStrings.includes(pointed);
     normalizeProModIfMatchesBase();
-    const nextInfo = getActivePresetInfo();
-    state.selectedStrIdx = Math.max(0, Math.min(state.selectedStrIdx, nextInfo.strings.length - 1));
+    if (!stays) {
+      releaseChosenString(state.selectedStrIdx);
+      return;
+    }
+    state.selectedStrIdx = getActivePresetInfo().strings.findIndex(s => s.num === pointed.num);
     recalcPitch();
     syncUI();
   });
 
   document.getElementById('btnProChromatic').addEventListener('click', () => {
     playClick(true);
+    if (state.pitchEditOpen) closePitchEditDock(false);
     const info = getActivePresetInfo();
     if (info.strings.length === 0) {
       state.liveCustomActive = false;
-      state.autoString = true;
       const all = getAllProInstruments();
       const last = state.lastProPreset || { cat: 'guitar', instId: 'gtr6', tuningId: 'gtr6_std' };
       const targetInst = all.find(i => i.id === last.instId && i.id !== 'pro_chromatic' && !i.isFreeCustom)
@@ -7861,9 +7814,7 @@
       state.proInstId = targetInst.id;
       state.proTuningId = targetTu.id;
       syncNotationFromProTuning(targetTu, targetInst);
-      state.selectedStrIdx = 0;
-      recalcPitch();
-      syncUI();
+      releaseChosenString();
       return;
     }
 
@@ -7875,14 +7826,11 @@
       };
     }
     clearAllProModOverrides();
-    state.autoString = true;
     state.proCategory = 'chromatic';
     state.proInstId = 'pro_chromatic';
     state.proTuningId = 'pro_chr_all';
     syncNotationFromProTuning(null);
-    if (state.pitchEditOpen) closePitchEditDock(false);
-    recalcPitch();
-    syncUI();
+    releaseChosenString();
   });
 
   function positionProOctPopover() {
@@ -7988,8 +7936,9 @@
   });
 
   function setProA4(val) {
+    const toneRatio = state.guideToneHz / getEffectiveA4();  // the guide tone keeps its note
     state.proA4 = Math.round(Math.max(390, Math.min(490, val)) * 10) / 10;
-    recalcPitch();
+    recalcPitch(toneRatio);
     syncUI();
   }
   document.querySelectorAll('[data-a4-quick]').forEach(btn => {
@@ -7999,11 +7948,13 @@
       setProA4(targetHz);
     });
   });
-  document.getElementById('btnProA4Center').addEventListener('click', () => {
+  function openProSettings(view) {
     playClick();
-    showProSettingsView('dsp');
+    if (state.pitchEditOpen) closePitchEditDock(false);
+    showProSettingsView(view);
     proDlg.showModal();
-  });
+  }
+  document.getElementById('btnProA4Center').addEventListener('click', () => openProSettings('dsp'));
 
   // Strictly Separated Basic Gear vs Pro Gear!
   document.getElementById('btnBasicGear').addEventListener('click', () => {
@@ -8023,19 +7974,10 @@
 
   ['btnProGear', 'btnProGearCorner'].forEach(gid => {
     const el = document.getElementById(gid);
-    if (el) {
-      el.addEventListener('click', () => {
-        playClick();
-        if (state.pitchEditOpen) closePitchEditDock(false);
-        showProSettingsView('main');
-        proDlg.showModal();
-      });
-    }
+    if (el) el.addEventListener('click', () => openProSettings('main'));
   });
   document.getElementById('proLowHzBadge').addEventListener('click', () => {
-    playClick();
-    showProSettingsView('dsp');
-    proDlg.showModal();
+    openProSettings('dsp');
     showToast(t('toastLowHzLineTip'));
   });
 
@@ -8630,9 +8572,11 @@
     state.dlgConfirmReset = false;
     try { window.localStorage.setItem(CUSTOM_KEY, JSON.stringify(state.customPresets)); } catch (e) {}
     const all = getAllProInstruments();
-    if (state.proCategory === 'custom' && !all.some(i => i.id === state.proInstId)) {
-      const seed0 = all.find(i => i.cat === 'custom') || PRO_INSTRUMENTS[1];
-      applyProSelection(seed0, seed0.tunings[0]);
+    if (state.proCategory === 'custom') {
+      const { dlgDraftCat, dlgDraftInstId, dlgDraftTuningId } = state;
+      const inst = all.find(i => i.id === state.proInstId) || all.find(i => i.cat === 'custom') || PRO_INSTRUMENTS[1];
+      applyProSelection(inst, inst.tunings[0]);
+      Object.assign(state, { dlgDraftCat, dlgDraftInstId, dlgDraftTuningId });  // the pick in the open list stays
     }
     if (state.dlgDraftCat === 'custom' && !all.some(i => i.id === state.dlgDraftInstId)) {
       const seed0 = all.find(i => i.cat === 'custom');
@@ -9011,12 +8955,12 @@
 
   // Hardware Back Intercept
   window.__tuner110HandleBack = function () {
-    if (confirmActionDlg && confirmActionDlg.open) {
-      closeConfirmActionDialog();
+    if (extAudioDlg.open) {  // it comes up by itself, over whatever is open
+      extAudioDlg.close();
       return true;
     }
-    if (extAudioDlg.open) {
-      extAudioDlg.close();
+    if (confirmActionDlg && confirmActionDlg.open) {
+      closeConfirmActionDialog();
       return true;
     }
     if (languageDlg.open) {
@@ -9076,10 +9020,10 @@
     return false;
   };
 
-  // Keep Android hardware back intercept synced whenever any <dialog> opens or closes
+  // Keep Android hardware back intercept synced whenever something opens or closes that Back can close
   const dlgObserver = new MutationObserver(() => syncNativeBridgeAll());
-  document.querySelectorAll('dialog').forEach(d => {
-    dlgObserver.observe(d, { attributes: true, attributeFilter: ['open'] });
+  document.querySelectorAll('dialog, #basicPresetPopover').forEach(d => {
+    dlgObserver.observe(d, { attributes: true, attributeFilter: ['open', 'hidden'] });
   });
   if (!state.backgroundUserSet && window.AndroidBridge && typeof window.AndroidBridge.isSystemDarkMode === 'function') {
     try {

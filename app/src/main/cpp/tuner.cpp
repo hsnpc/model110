@@ -14,31 +14,31 @@ Tuner::Impl::Impl(Config config)
 
 void Tuner::Impl::updateConfig(Config next) {
     next = validate(next);
-    const bool rateChanged = next.sampleRate != ctx_.config_.sampleRate;
-    const Config& was = ctx_.config_;
-    const bool modeChanged = next.mode != was.mode;
-    const bool aimChanged = modeChanged || next.inputProfile != was.inputProfile ||
-        next.stringCount != was.stringCount || next.lockedTargetHz != was.lockedTargetHz;
+    const bool rateChanged = next.sampleRate != ctx_.config_.sampleRate, modeChanged = next.mode != ctx_.config_.mode;
     if (rateChanged) input_.setSampleRate(next.sampleRate);
     ctx_.config_ = next;
     ctx_.gate_ = std::pow(10.0, next.gateDbfs / 20.0);
     useLowPolyWindow_ = computeLowPolyWindow(next);
     strings_.updateConfig(next);
     if (rateChanged) reset();
-    else {
-        if (modeChanged) mono_.clearMonoTrackState();
-        if (aimChanged) mono_.forgetFaded();
+    else if (modeChanged) {  // neither mode hears what sounds in the other
+        mono_.reset();
+        forgetStrings();
     }
 }
 
 void Tuner::Impl::setMuted(bool muted) noexcept {
     if (muted && !muted_) {
-        ctx_.attackHoldHops_ = 0;
         strings_.lostSignal();
-        mono_.clearMonoTrackState();
-        mono_.forgetFaded();
+        ctx_.attackBlankHops_ = 0;
     }
     muted_ = muted;
+}
+
+void Tuner::Impl::forgetStrings() {
+    strings_.reset();
+    ctx_.forget();
+    polyFreezeTailHops_ = idleSilenceHops_ = 0;
 }
 
 void Tuner::Impl::push(const float* pcm, std::size_t count, const Receiver& receive) {
@@ -55,20 +55,9 @@ void Tuner::Impl::push(const float* pcm, std::size_t count, FrameCallback callba
 
 void Tuner::Impl::reset() {
     input_.reset();
-    strings_.reset();
     ctx_.sequence_ = 0;
-    ctx_.short_.reset();
-    ctx_.middle_.reset();
-    ctx_.long_.reset();
-    ctx_.ultra_.reset();
-    ctx_.streamLive_ = false;
-    ctx_.prevRms_ = ctx_.envRms_ = ctx_.envMusicalRms_ = ctx_.ambientEnvRms_ = ctx_.prevHighBandRms_ = ctx_.prevShortHiRms_ = ctx_.prevMusicalSpecRms_ = ctx_.prevCleanSpecRms_ = ctx_.lastBgNoiseRatio_ = 0.0;
-    ctx_.onsetActiveHops_ = 0;
-    polyFreezeTailHops_ = 0;
-    ctx_.attackHoldHops_ = 0;
-    idleSilenceHops_ = 0;
-    ctx_.liveSignalHops_ = 0;
     mono_.reset();
+    forgetStrings();
 }
 
 Tuner::Tuner(Config config) : impl_(std::make_unique<Impl>(config)) {}

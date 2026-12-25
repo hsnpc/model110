@@ -5,31 +5,11 @@ set(TUNER_CORE_SOURCES
     dsp/kalman.cpp
     dsp/partials.cpp
     dsp/spectrum.cpp
-    mono/bass.cpp
-    mono/attack.cpp
-    mono/candidates.cpp
-    mono/decay.cpp
-    mono/growth.cpp
-    mono/growth_follow.cpp
-    mono/legato.cpp
-    mono/lock_in.cpp
+    mono/listener.cpp
     mono/mono_engine.cpp
-    mono/octave_decision.cpp
-    mono/overlap.cpp
-    mono/periodicity.cpp
-    mono/persistence.cpp
-    mono/scoring.cpp
-    mono/selection.cpp
-    mono/stiffness.cpp
-    mono/strobe.cpp
-    mono/tracker.cpp
-    mono/transitions.cpp
-    mono/treble.cpp
-    mono/treble_guard.cpp
-    mono/treble_sidecar.cpp
+    mono/pitch_meter.cpp
+    mono/yardstick.cpp
     poly/string_tracker.cpp
     realtime_tuner.cpp
     tuner.cpp
-    mono/settling.cpp
-    mono/partial_motion.cpp
 )

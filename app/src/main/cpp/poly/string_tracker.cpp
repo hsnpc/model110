@@ -237,7 +237,7 @@ void StringTracker::analyse(const PeakFrame& frame, InputProfile inputProfile, N
                                  (resOdd  > floor * missMul && snrOdd  >= missSnr);
         if (!validRoot && !missingRoot) continue;
 
-        const double hz = estimateHz(fit, &residual);
+        const double hz = estimateHz(fit, residual);
         if (std::abs(cents(hz, target)) > 82.0) continue;
         if (i - begin == 1 && alreadyLit &&
             frame.bgNoiseRatio >= 0.26 && std::abs(cents(hz, smoothHz_[slot])) > 10.5) {

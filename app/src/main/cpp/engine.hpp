@@ -6,7 +6,8 @@
 
 namespace model110 {
 
-// Coordinates capture, shared onset detection and exactly one mode per hop.
+// Coordinates capture and exactly one mode per hop: MONO is one listener, POLY
+// follows the strings of a chord.
 class Tuner::Impl {
 public:
     explicit Impl(Config config);
@@ -20,6 +21,8 @@ public:
 
 private:
     Frame analyse(double rms, double peak, bool clipped);
+    void analyseStrings(Frame& result);
+    void forgetStrings();
 
     detail::AnalysisContext ctx_;
     detail::FrontEnd input_;
