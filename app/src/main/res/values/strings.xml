@@ -1,4 +1,361 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Instrument Tuner 110</string>
+
+    <!-- The row at the top. "Language" stays English in every language. -->
+    <string name="language" translatable="false">Language</string>
+    <string name="help">Help</string>
+    <string name="about">About</string>
+    <string name="basic" translatable="false">Basic</string>
+    <string name="pro" translatable="false">Pro</string>
+    <string name="mono" translatable="false">Mono</string>
+    <string name="poly" translatable="false">Poly</string>
+    <string name="mono_only">Mono only</string>
+
+    <!-- Around the meter -->
+    <string name="flat">Flat</string>
+    <string name="sharp">Sharp</string>
+    <string name="in_tune">In tune</string>
+    <string name="ready">Play a note</string>
+    <string name="poly_hint">Tap a string to tune it alone</string>
+    <string name="muted">Muted</string>
+    <string name="muted_hint">Not listening</string>
+    <string name="need_mic">The microphone is needed to tune</string>
+    <string name="allow_mic">Allow mic</string>
+    <string name="no_input">The audio input cannot be opened</string>
+    <string name="try_again">Try again</string>
+    <string name="bass_hint">Low bass strings are measured better in Mono</string>
+
+    <!-- Keys at the bottom -->
+    <string name="tuning">Tuning</string>
+    <string name="mute">Mute</string>
+    <string name="put_back">Reset</string>
+    <string name="settings">Settings</string>
+    <string name="semitone_down">Semitone down</string>
+    <string name="semitone_up">Semitone up</string>
+    <string name="put_back_long">Reset all strings and clear tuned marks</string>
+    <string name="choose_instrument">Instrument: %s</string>
+    <string name="string_n">String %1$d, %2$s</string>
+    <string name="key_n">Key %1$d, %2$s</string>
+
+    <string name="guitar">Guitar</string>
+    <string name="electric">Electric</string>
+    <string name="bass">Bass</string>
+    <string name="ukulele">Ukulele</string>
+    <string name="kalimba">Kalimba</string>
+    <string name="chromatic">Chromatic</string>
+
+    <!-- Settings -->
+    <string name="tab_display">Display</string>
+    <string name="tab_tuning">Tuning</string>
+    <string name="tab_notes">Notes</string>
+    <string name="tab_sound">Sound</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="look">Style</string>
+    <string name="look_smart">Smart</string>
+    <string name="look_oled">Clip OLED</string>
+    <string name="look_lcd">Clip LCD</string>
+    <string name="strobe">Strobe instead of needle</string>
+    <string name="strobe_not_lcd">not on the LCD</string>
+    <string name="idle_needle">Needle also when silent</string>
+    <string name="window">Counts as in tune</string>
+    <string name="snap">Pull needle to the middle when in tune</string>
+    <string name="green">Show tuned strings in green</string>
+    <string name="names">Note names</string>
+    <string name="signs">♯ / ♭</string>
+    <string name="signs_usual">Usual</string>
+    <string name="numbers">String and key numbers</string>
+    <string name="octaves">Octave numbers</string>
+    <string name="input">Audio input</string>
+    <string name="input_mic">Built-in mic</string>
+    <string name="input_external">External</string>
+    <string name="clicks">Key clicks</string>
+    <string name="volume">Click volume</string>
+    <string name="lcd_so">On the LCD, Sol is written So.</string>
+    <string name="defaults">Restore defaults</string>
+    <string name="defaults_ask">Put all Basic settings back to how they came?</string>
+    <string name="restore">Restore</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+    <string name="back">Back</string>
+
+    <!-- Short messages -->
+    <string name="say_pick_first">Tap a string first, then change its pitch.</string>
+    <string name="say_limit">Up to 12 semitones up or down.</string>
+    <string name="say_strings_back">All strings are back to their usual pitch.</string>
+    <string name="say_marks_cleared">Tuned marks cleared.</string>
+    <string name="say_defaults">Basic settings restored.</string>
+    <string name="say_mic">Tuning needs the microphone. Tap “Allow mic”.</string>
+    <string name="say_external">Now listening to the connected device.</string>
+    <string name="say_builtin">Now listening to the built-in microphone.</string>
+    <string name="say_unplugged">Device removed. Listening to the built-in microphone.</string>
+    <string name="say_remembered">Listening to %s, as last time.</string>
+
+    <!-- A device was plugged in -->
+    <string name="ext_title">Audio device connected</string>
+    <string name="ext_ask">What should the tuner listen to?</string>
+    <string name="ext_use">The connected device</string>
+    <string name="ext_use_sub">Pickup, audio interface or USB microphone</string>
+    <string name="ext_keep">The built-in microphone</string>
+    <string name="ext_keep_sub">For headphones, speakers and the like</string>
+    <string name="ext_remember">Do not ask again for this device</string>
+    <string name="ext_unknown">USB audio device</string>
+
+    <!-- Help -->
+    <string-array name="help_topics">
+        <item>Basic / Pro|Switch at the top. Basic shows a needle, Pro a strobe.</item>
+        <item>Mono / Poly|Mono for one string at a time, Poly to see all strings at once.</item>
+        <item>Needle and strobe|Left is too low, right is too high. In tune when the needle is in the middle or the pattern stands still.</item>
+        <item>Listen to one string|Tap a string to listen only to that one. Tap it again to find strings automatically.</item>
+        <item>♭ and ♯|Move the string you tapped down or up by a semitone.</item>
+        <item>Colours|Blue is too low, orange too high, green in tune. Violet is the string you tapped. Magenta letters belong to strings you moved: +2 means two semitones higher than usual.</item>
+        <item>Tuning / Mute|Tap to stop listening, tap again to go on.</item>
+    </string-array>
+    <string-array name="help_topics_pro">
+        <item>Strobe|The four rows are the harmonics 1f–4f of the sound. They run left when it is flat, to the right when it is sharp, and stand still when it is in tune.</item>
+        <item>Colours|Blue is flat, orange is sharp; close to 0 the colour fades away. With “Turns green within” in the settings it is green when in tune. Magenta belongs to strings you moved: +2 means two semitones higher than usual.</item>
+        <item>Holding a string|Tap a string to listen to it alone, tap it again to find strings automatically. Violet marks the string you hold.</item>
+        <item>− 6S +|Takes a string away or adds one. Tap the middle to change the side where that happens.</item>
+        <item>♭ ♯, Pitch…|♭ ♯ move the string you hold by a semitone. “Pitch…” moves it by several at once, or all strings together. The key with the round arrow brings back the original tuning.</item>
+        <item>Instruments|Choose an instrument and a tuning. Under “My own” you can make and copy tunings.</item>
+        <item>Chromatic|Listens for every note. “12 notes” lets you hold one of them. “Add string” lets you put strings together yourself; they are lost unless you save them.</item>
+        <item>Mono / Poly|Mono for one string at a time, Poly to see several at once. Poly works with 2 to 8 strings.</item>
+        <item>A4|The reference pitch. Tap it to change it.</item>
+        <item>Guide tone|Plays the note you are aiming at. Tap the number of the volume to silence it, tap it again to get it back.</item>
+        <item>Pure thirds|M3 marks the pure major third (−13.7¢), m3 the pure minor third (+15.6¢).</item>
+        <item>Tuning / Muted|Tap to stop listening, tap again to go on tuning.</item>
+    </string-array>
+
+    <!-- About -->
+    <string name="version">Version %s</string>
+    <string name="history">Version history</string>
+    <string name="privacy">Privacy policy</string>
+    <string name="licenses">Open source licenses</string>
+    <string-array name="history_items">
+        <item>0.2.0|New look\nKalimba and mute key in Basic\nSettings in tabs\nTwo looks for Pro: Smart and Handy</item>
+        <item>0.1.2|More accurate and quicker note detection\nWith a preset, strings far out of tune are shown too\nFixed crashes and small faults</item>
+        <item>0.1.1|Improved note detection in Chromatic mode\nImproved start screen and tuning indicators</item>
+        <item>0.1.0|First closed test launched</item>
+    </string-array>
+    <string name="privacy_text">Instrument Tuner 110 (\"the App\") does not collect, transmit, or share any personal or device data.\n\nData Collection &amp; Sharing: None. The App collects no personal information and contains no third-party analytics or advertising SDKs.\n\nMicrophone Access: Audio is processed entirely on your device for real-time pitch detection. No audio recordings are saved or transmitted.\n\nLocal Preferences: User settings and custom presets are stored on the device and are removed when the App is uninstalled. Android system backups may retain these settings.\n\nContact: https://github.com/hsnpc/model110/issues\n\nEffective Date: December 22, 2026</string>
+    <string name="license_font">Font</string>
+    <string name="license_audio">Sound input and output, C++ standard library</string>
+    <!-- Pro -->
+    <string name="sounds">Sounds</string>
+    <string name="strings_key">%dS</string>
+    <string name="keys_key">%d</string>
+    <string name="keys_n">%d keys</string>
+    <string name="capo_n">Capo %d</string>
+    <string name="every_short">All strings</string>
+    <string name="say_original">Back to the original tuning.</string>
+    <string name="target">Target</string>
+    <string name="measured">Measured</string>
+    <string name="low_note">Below 55 Hz</string>
+    <string name="low_note_hint">Line or pickup recommended</string>
+    <string name="add_string">Add a string</string>
+    <string name="add_string_short">Add string</string>
+    <string name="remove_string">Remove a string</string>
+    <string name="strings_n">%d str.</string>
+    <string name="edit_notes">Pitch…</string>
+    <string name="save_strings">Save these strings</string>
+    <string name="octave_n">Oct %d</string>
+    <string name="octave_down">Octave down</string>
+    <string name="octave_up">Octave up</string>
+    <string name="twelve_notes">12 notes</string>
+    <string name="presets">Instruments</string>
+    <string name="choose">Choose</string>
+    <string name="altered">Changed</string>
+    <string name="free_strings">My strings</string>
+    <string name="a4">Reference pitch (A4)</string>
+    <string name="guide">Guide tone</string>
+    <string name="volume_all">Guide tone and click volume</string>
+    <string name="all_back">Reset all</string>
+    <string name="done">Done</string>
+    <string name="this_string">This string</string>
+    <string name="every_string">All strings (%d)</string>
+    <string name="usual">usual</string>
+    <string name="not_applied">Not applied yet</string>
+    <string name="applied">In use</string>
+    <string name="group_guitar">Guitar</string>
+    <string name="group_bass">Bass</string>
+    <string name="group_bowed">Bowed</string>
+    <string name="group_plucked">Plucked, harp</string>
+    <string name="group_idiophone">Kalimba, drum</string>
+    <string name="group_own">My own</string>
+    <string name="chromatic_hint">C0–C8</string>
+    <string name="free_hint">To put strings together yourself, close this and press “Add string” in Chromatic. They are lost unless you save them.</string>
+    <string name="make_new">Make a new one</string>
+    <string name="change">Edit</string>
+    <string name="copy_text">Copy</string>
+    <string name="delete">Delete</string>
+    <string name="delete_ask">Delete “%s”?</string>
+    <string name="paste_text">Paste copied tuning</string>
+    <string name="own_reset">Back to the examples</string>
+    <string name="own_reset_ask">Delete all tunings you made and bring back the two examples?</string>
+    <string name="own_name">My tuning</string>
+    <string name="free_name">My %d strings</string>
+    <string name="name">Name</string>
+    <string name="save">Save</string>
+    <string name="alias">Label</string>
+    <string name="cents_off">Cents off the note</string>
+
+    <string name="look_handy">Handy</string>
+    <string name="size">Size</string>
+    <string name="size_view">Bigger view</string>
+    <string name="size_even">Normal</string>
+    <string name="size_keys">Bigger keys</string>
+    <string name="angle">Strobe angle</string>
+    <string name="bands">Strobe harmonics</string>
+    <string name="digits">Cents shown to</string>
+    <string name="digits_hint">0.01 needs a line signal</string>
+    <string name="scale">Cents scale</string>
+    <string name="scale_zoom">Zoom middle</string>
+    <string name="off">Off</string>
+    <string name="thirds">Marks for pure thirds</string>
+    <string name="thirds_hint">Shown with the cents scale</string>
+    <string name="foot">Foot switch and speaker</string>
+    <string name="green_range">Turns green within</string>
+    <string name="green_range_hint">± cents</string>
+    <string name="german">German</string>
+    <string name="white">White keys</string>
+    <string name="key">Transposing instrument</string>
+    <string name="key_hint">Chromatic only. B♭ trumpet, tenor sax; E♭ alto, baritone sax; F horn</string>
+    <string name="order">Order of strings</string>
+    <string name="order_last">Last first</string>
+    <string name="order_one">1 first</string>
+    <string name="add_at">Add and remove strings at</string>
+    <string name="at_last">Last string</string>
+    <string name="at_one">String 1</string>
+    <string name="cf">Colour C and F strings</string>
+    <string name="kind">Kind of input</string>
+    <string name="kind_mic">Microphone</string>
+    <string name="kind_line">Line, pickup</string>
+    <string name="noise">Noise suppression</string>
+    <string name="noise_normal">Normal</string>
+    <string name="noise_strong">Strong</string>
+    <string name="noise_line">Not needed with a line signal</string>
+    <string name="gate">Noise gate</string>
+    <string name="low_advice">Advise a line signal for low notes</string>
+    <string name="defaults_ask_pro">Put all Pro settings back to how they were at first? Tunings you made stay.</string>
+
+    <string name="say_far">The notes go from C0 to C8.</string>
+    <string name="say_added">Added: %s</string>
+    <string name="say_at_last">Strings are added and removed at the last string.</string>
+    <string name="say_at_one">Strings are added and removed at string 1.</string>
+    <string name="say_defaults_pro">Pro settings are back to the defaults.</string>
+    <string name="say_own_reset">The two examples are back.</string>
+    <string name="say_copied">Copied. You can paste it in another app or phone.</string>
+    <string name="say_no_text">There is no copied tuning.</string>
+    <string name="say_saved">Saved: %s</string>
+
+    <!-- Instruments and tunings of Pro: id|name -->
+    <string-array name="preset_names">
+        <item>gtr6|6-String Guitar</item>
+        <item>gtr6_std|Standard</item>
+        <item>gtr6_dropd|Drop D</item>
+        <item>gtr6_eb|E♭ Standard</item>
+        <item>gtr6_dstd|D Standard</item>
+        <item>gtr6_dadgad|DADGAD</item>
+        <item>gtr6_opend|Open D</item>
+        <item>gtr6_openg|Open G</item>
+        <item>gtr7|7-String Guitar</item>
+        <item>gtr7_std|Standard</item>
+        <item>gtr7_dropa|Drop A</item>
+        <item>gtr8|8-String Guitar</item>
+        <item>gtr8_std|Standard</item>
+        <item>gtr8_drope|Drop E</item>
+        <item>gtr9|9-String Guitar</item>
+        <item>gtr9_std|Standard</item>
+        <item>baritone|Baritone &amp; Bass VI</item>
+        <item>bari_b|B Standard</item>
+        <item>bari_a|A Standard</item>
+        <item>bass_vi|Bass VI</item>
+        <item>gtr12|12-String Guitar</item>
+        <item>gtr12_std|Standard 12-Str</item>
+        <item>bass4|4-String Bass</item>
+        <item>bass4_std|Standard</item>
+        <item>bass4_dropd|Drop D</item>
+        <item>bass5|5-String Bass</item>
+        <item>bass5_lowb|Low B</item>
+        <item>bass5_highc|High C</item>
+        <item>bass6|6-String Bass</item>
+        <item>bass6_std|Standard</item>
+        <item>violin|Violin Family</item>
+        <item>vln_4|4-Str Standard</item>
+        <item>vln_5|5-Str Violin</item>
+        <item>vln_6|6-Str Electric</item>
+        <item>vln_oct|Octave Violin</item>
+        <item>viola|Viola</item>
+        <item>vla_std|Standard</item>
+        <item>cello|Cello (4 &amp; 5-Str)</item>
+        <item>vc_4|4-Str Standard</item>
+        <item>vc_5e|5-Str High-E</item>
+        <item>vc_5f|5-Str Low-F</item>
+        <item>contrabass|Double Bass</item>
+        <item>db_4|Orchestral</item>
+        <item>db_solo|Solo</item>
+        <item>db_5b|5-Str Low-B</item>
+        <item>db_cext|Low-C Ext</item>
+        <item>gamba|Viola da Gamba</item>
+        <item>gamba_bass|6-Str Bass Viol</item>
+        <item>ukulele|Ukulele</item>
+        <item>uke_hg|High-G</item>
+        <item>uke_lg|Low-G</item>
+        <item>uke_bari|Baritone</item>
+        <item>mandolin|Mandolin</item>
+        <item>mando_std|Standard</item>
+        <item>banjo5|Banjo</item>
+        <item>banjo_og|5-Str Open G</item>
+        <item>banjo_dc|5-Str Double C</item>
+        <item>banjo_sawmill|5-Str Sawmill</item>
+        <item>banjo_tenor|4-Str Tenor Standard</item>
+        <item>banjo_irish|4-Str Irish Tenor</item>
+        <item>banjo_plectrum|4-Str Plectrum</item>
+        <item>banjo_chicago|4-Str Chicago</item>
+        <item>banjo_gtr6|6-Str Guitar Banjo</item>
+        <item>harp47|47-String Concert Harp</item>
+        <item>harp47_cmaj|C Major Standard</item>
+        <item>harp47_cbmaj|C♭ Major · all pedals ♭</item>
+        <item>harp47_ebmaj|E♭ Major Setting</item>
+        <item>harp_lever|34 &amp; 38-String Lever Harp</item>
+        <item>harp34_eb|34-Str E♭ Major</item>
+        <item>harp34_c|34-Str C Major</item>
+        <item>harp38_eb|38-Str E♭ Major</item>
+        <item>harp38_c|38-Str C Major</item>
+        <item>harp_lap|22 &amp; 26-String Lap Harp</item>
+        <item>harp26_c|26-Str C Major</item>
+        <item>harp26_eb|26-Str E♭ Major</item>
+        <item>harp22_c|22-Str C Major</item>
+        <item>harp22_g|22-Str G Major</item>
+        <item>lyre_harp|16 &amp; 19-String Lyre Harp</item>
+        <item>lyre16_c|16-Str C Major</item>
+        <item>lyre19_c|19-Str C Major</item>
+        <item>kalimba17|17-Key Kalimba</item>
+        <item>kal17_c_sym|C Major · Physical</item>
+        <item>kal17_c_seq|C Major · Scale</item>
+        <item>kal17_b_sym|B Major · Physical</item>
+        <item>kal17_g_sym|G Major · Physical</item>
+        <item>kalimba21|21-Key Kalimba</item>
+        <item>kal21_f_sym|F3–E6 · Physical</item>
+        <item>kal21_f_seq|F3–E6 · Scale</item>
+        <item>kalimba_mini|8 &amp; 10-Key Kalimba</item>
+        <item>kal10_c_sym|10-Key C Maj · Physical</item>
+        <item>kal10_c_seq|10-Key C Maj · Scale</item>
+        <item>kal8_c_sym|8-Key C Maj · Physical</item>
+        <item>kal8_c_seq|8-Key C Maj · Scale</item>
+        <item>tongue_drum|Steel Tongue Drum</item>
+        <item>tdrum_8c|8-Note C Major</item>
+        <item>tdrum_11c|11-Note C Major</item>
+        <item>tdrum_11d|11-Note D Major</item>
+        <item>tdrum_15c|15-Note C Major</item>
+        <item>handpan|Handpan (9 &amp; 10-Note)</item>
+        <item>hpan_dkurd9|D Kurd 9</item>
+        <item>hpan_dkurd10|D Kurd 10</item>
+        <item>hpan_amara9|D Amara / Celtic 9</item>
+        <item>gayageum25_std|25-String Gayageum · C Maj</item>
+        <item>custom_harp_cb|Concert Harp C♭ Maj</item>
+    </string-array>
 </resources>
