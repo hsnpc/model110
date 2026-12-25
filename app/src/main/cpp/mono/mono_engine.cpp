@@ -5,33 +5,22 @@ namespace model110::detail {
 // What the note should be: the only place that knows of note names and strings.
 bool MonoEngine::name(double hz) noexcept {
     const Config& c = ctx_.config_;
-    const std::size_t strings = c.stringCount;
-    const auto within = [&](double target, double more) { return c.monoSnapRangeCents <= 0.0 || std::abs(cents(hz, target)) <= c.monoSnapRangeCents + more; };
     if (c.lockedTargetHz > 0.0) {
-        string_ = -1;
-        for (std::size_t i = 0; i < strings && string_ < 0; ++i)
-            if (std::abs(cents(c.targetsHz[i], c.lockedTargetHz)) < 0.05) string_ = static_cast<int>(i);
         target_ = c.lockedTargetHz;
-        return within(target_, 0.0);
+        return true;
     }
-    if (strings > 0) {
-        std::size_t best = 0;
-        for (std::size_t i = 1; i < strings; ++i)
-            if (std::abs(cents(hz, c.targetsHz[i])) < std::abs(cents(hz, c.targetsHz[best])) - 1e-6) best = i;
-        const bool same = target_ > 0.0 && string_ == static_cast<int>(best);
-        string_ = static_cast<int>(best);
-        target_ = c.targetsHz[best];
-        return within(target_, same ? 12.0 : 0.0);
-    }
-    string_ = -1;
-    if (!insideChromaticRange(hz, c.referenceHz)) return false;
-    const auto semitone = [&](double at) {
+    if (c.stringCount == 0 && !insideChromaticRange(hz, c.referenceHz)) return false;
+    const auto apart = [](double a, double b) { return std::abs(cents(a, b)); };
+    // The string nearest to a pitch, however far, or without strings the semitone.
+    const auto nearest = [&](double at) {
+        if (c.stringCount > 0)
+            return *std::min_element(c.targetsHz.begin(), c.targetsHz.begin() + c.stringCount, [&](double a, double b) { return apart(at, a) < apart(at, b); });
         const double n = std::clamp(std::round(12.0 * std::log2(at / c.referenceHz)), firstChromaticMidi - 69.0, lastChromaticMidi - 69.0);
         return c.referenceHz * std::exp2(n / 12.0);
     };
-    // Between two names the note keeps the one it has.
-    const double kept = target_ > 0.0 ? semitone(target_) : 0.0;
-    target_ = kept > 0.0 && std::abs(cents(hz, kept)) <= chromaticMarginCents ? kept : semitone(hz);
+    // Between two names the note keeps the one it has until 56 % of the way.
+    const double best = nearest(hz), kept = target_ > 0.0 ? nearest(target_) : best;
+    target_ = apart(hz, kept) <= 0.56 * apart(best, kept) ? kept : best;
     return true;
 }
 
@@ -48,7 +37,8 @@ void MonoEngine::analyse(Frame& result) noexcept {
         return;
     }
     result.mono = tracked(hz, target_);
-    result.matchedString = string_;
+    for (std::size_t i = ctx_.config_.stringCount; i-- > 0;)
+        if (std::abs(cents(ctx_.config_.targetsHz[i], target_)) < 0.05) result.matchedString = static_cast<int>(i);
     const PitchMeter& meter = listener_.meter();
     result.windowSamples = meter.window() * input_.factor_;
     result.centerSample = input_.inputSamples_ - result.windowSamples / 2 - input_.groupDelay();

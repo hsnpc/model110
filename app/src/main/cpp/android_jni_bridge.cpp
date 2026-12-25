@@ -102,7 +102,6 @@ Config parseConfigJson(const std::string& json, const Config& base) {
     if (extractJsonNumber(json, "referenceHz", numVal)) next.referenceHz = numVal;
     if (extractJsonNumber(json, "gateDbfs", numVal)) next.gateDbfs = numVal;
     if (extractJsonNumber(json, "lockedTargetHz", numVal)) next.lockedTargetHz = std::max(0.0, numVal);
-    if (extractJsonNumber(json, "monoSnapRangeCents", numVal)) next.monoSnapRangeCents = std::max(0.0, numVal);
 
     std::vector<double> targets;
     if (extractJsonNumberArray(json, "targetsHz", targets)) {
@@ -491,13 +490,10 @@ public:
         preferredDeviceId_ = preferredDeviceId;
         selectedChannel_.store(std::max(0, selectedChannel), std::memory_order_relaxed);
 
-        if (running_.load(std::memory_order_acquire) && stream_) {
-            if (activeStreamDeviceId_ == preferredDeviceId_) {
-                return true;
-            }
-            stopStreamOnlyLocked();
-            return startStreamOnlyLocked(preferredDeviceId_);
+        if (running_.load(std::memory_order_acquire) && stream_ && activeStreamDeviceId_ == preferredDeviceId_) {
+            return true;
         }
+        stopLocked();  // also a worker left without a stream: a second one must not be started over it
         return startLocked();
     }
 
@@ -510,8 +506,9 @@ public:
     void updateConfigFromJson(const std::string& json) {
         std::lock_guard<std::mutex> lock(configMutex_);
         try {
-            currentConfig_ = parseConfigJson(json, currentConfig_);
-            realtime_.updateConfig(currentConfig_);
+            const Config next = parseConfigJson(json, currentConfig_);
+            realtime_.updateConfig(next);
+            currentConfig_ = next;  // What the engine refuses is not kept.
         } catch (...) {
         }
     }

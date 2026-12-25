@@ -16,12 +16,10 @@ inline constexpr std::size_t harmonicCount = 4;
 
 inline constexpr double minReferenceHz = 380.0;
 inline constexpr double maxReferenceHz = 500.0;
-// MONO includes C0 - 56c at A4 = 390 Hz and C8 + 56c at A4 = 490 Hz.
+// They include C0 - 56c at A4 = 390 Hz and C8 + 56c at A4 = 490 Hz.
 // These are physical limits. Automatic targets also follow the live reference.
 inline constexpr double minAnalysisHz = 13.5;
 inline constexpr double maxAnalysisHz = 4900.0;
-inline constexpr double minPolyAnalysisHz = 16.0;
-inline constexpr double maxPolyAnalysisHz = 4800.0;
 
 enum class Mode { mono, poly };
 enum class Detection { missing, tracked, ambiguous };
@@ -52,10 +50,8 @@ struct Config {
     double gateDbfs = -66.0;
     // Manual note/string lock target in Hz for MONO (0.0 = unlocked).
     double lockedTargetHz = 0.0;
-    // Maximum capture distance in cents when snapping MONO to targetsHz/lockedTargetHz (0.0 = unlimited).
-    double monoSnapRangeCents = 0.0;
     // Physical string order with A4, semitone shifts, and temperament/sweetener offsets applied.
-    // POLY requires 2..8 strings; MONO accepts 0 (chromatic) or 1..49 strings (preset snap).
+    // POLY requires 2..8 strings; MONO accepts 0 (chromatic) or 1..49 strings (the nearest one).
     std::array<double, maxMonoStrings> targetsHz{};
     std::size_t stringCount = 0;
 };

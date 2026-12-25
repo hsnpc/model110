@@ -7,8 +7,7 @@ Config validate(Config config) {
         !std::isfinite(config.referenceHz) ||
         config.referenceHz < minReferenceHz || config.referenceHz > maxReferenceHz ||
         !std::isfinite(config.gateDbfs) || config.gateDbfs > 0.0 || config.gateDbfs < -120.0 ||
-        !std::isfinite(config.lockedTargetHz) || config.lockedTargetHz < 0.0 ||
-        !std::isfinite(config.monoSnapRangeCents) || config.monoSnapRangeCents < 0.0) {
+        !std::isfinite(config.lockedTargetHz) || config.lockedTargetHz < 0.0) {
         throw std::invalid_argument("invalid sample rate, A4 reference, gate, or lock parameter");
     }
     if (config.mode == Mode::poly) {
@@ -19,15 +18,12 @@ Config validate(Config config) {
         throw std::invalid_argument("MONO supports at most 49 preset string targets");
     }
 
-    const double floor = config.mode == Mode::mono ? minAnalysisHz : minPolyAnalysisHz;
-    const double limit = analysisUpperHz(config.mode, config.sampleRate);
-    if (config.lockedTargetHz > 0.0 &&
-        (config.lockedTargetHz < floor || config.lockedTargetHz > limit)) {
+    const auto audible = [](double hz) { return hz >= minAnalysisHz && hz <= maxAnalysisHz; };
+    if (config.lockedTargetHz > 0.0 && !audible(config.lockedTargetHz)) {
         throw std::invalid_argument("locked target Hz is outside the supported input range");
     }
     for (std::size_t i = 0; i < config.stringCount; ++i) {
-        const double hz = config.targetsHz[i];
-        if (!std::isfinite(hz) || hz < floor || hz > limit) {
+        if (!audible(config.targetsHz[i])) {
             throw std::invalid_argument("string target is outside the supported input range");
         }
     }
@@ -42,11 +38,11 @@ bool computeLowPolyWindow(const Config& config) noexcept {
 }
 
 double computeEffectiveLowerHz(const Config& config) noexcept {
-    if (config.stringCount == 0) return minPolyAnalysisHz;
+    if (config.stringCount == 0) return minAnalysisHz;
     double lowest = config.targetsHz[0];
     for (std::size_t i = 1; i < config.stringCount; ++i)
         if (config.targetsHz[i] > 0.0) lowest = std::min(lowest, config.targetsHz[i]);
-    return lowest > 0.0 ? std::max(minPolyAnalysisHz, lowest * 0.74) : minPolyAnalysisHz;
+    return std::max(minAnalysisHz, lowest * 0.74);
 }
 
 }  // namespace model110::detail

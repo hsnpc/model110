@@ -175,6 +175,9 @@
       msgConfirmResetCustoms: 'Reset custom presets back to the 2 default starters?',
       btnConfirmResetExec: 'Reset Now',
       btnSaveCustom: 'Save',
+      changelog0102_1: 'More accurate and quicker note detection',
+      changelog0102_2: 'With a preset, strings far out of tune are shown too',
+      changelog0102_3: 'Fixed crashes and small faults',
       changelog0101_1: 'Improved note detection in Chromatic mode',
       changelog0101_2: 'Improved start screen and tuning indicators',
       changelog0100_1: 'First closed test launched',
@@ -557,6 +560,9 @@
       msgConfirmResetCustoms: '커스텀 목록을 초기 상태(기본 2종)로 되돌릴까요?',
       btnConfirmResetExec: '초기화 실행',
       btnSaveCustom: '저장',
+      changelog0102_1: '음 인식의 정확도와 반응 속도 개선',
+      changelog0102_2: '프리셋에서 많이 어긋난 줄도 표시',
+      changelog0102_3: '앱 꺼짐과 작은 오류 수정',
       changelog0101_1: '크로매틱 모드의 음 인식 개선',
       changelog0101_2: '첫 화면과 조율 표시 개선',
       changelog0100_1: '첫 비공개 테스트 시작',
@@ -1680,13 +1686,8 @@
     const bounds = getSemitoneBoundsForString(presetKey, typeof baseMidi === 'number' ? baseMidi : 60);
     const clamped = Math.max(bounds.min, Math.min(bounds.max, Math.round(nextShift)));
     const key = `${presetKey}:${idx}`;
-    const prevVal = state.semitoneOffsets[key] || 0;
     if (clamped === 0) delete state.semitoneOffsets[key];
     else state.semitoneOffsets[key] = clamped;
-    if (clamped !== prevVal && state.tunedStringsByPreset[presetKey]) {
-      delete state.tunedStringsByPreset[presetKey][idx];
-      lastTunedDomSig = '';
-    }
     scheduleSaveState();
     return clamped;
   }
@@ -1738,6 +1739,12 @@
 
   function midiToFreq(midi, a4, cents = 0) {
     return a4 * Math.pow(2, (midi - 69 + cents / 100) / 12);
+  }
+
+  // The pitch a string of the preset is to have now; 0 where there is no such string.
+  function stringHz(info, idx) {
+    const s = info.strings[idx];
+    return s ? midiToFreq(s.midi + getStringSemitoneShift(info.presetKey, idx), getEffectiveA4(), s.centsOffset || 0) : 0;
   }
 
   function formatNote(midi, alias = '', forceMode = null) {
@@ -2027,20 +2034,6 @@
     }
   }
 
-  function computeAutoSnapRangeCents(targets) {
-    if (!Array.isArray(targets) || targets.length === 0) return 0;
-    if (targets.length === 1) return 220;
-    const sorted = targets.filter(hz => typeof hz === 'number' && hz > 0).slice().sort((a, b) => a - b);
-    if (sorted.length < 2) return 220;
-    let minGap = Infinity;
-    for (let i = 1; i < sorted.length; i++) {
-      const gap = 1200 * Math.log2(sorted[i] / sorted[i - 1]);
-      if (gap >= 50 && gap < minGap) minGap = gap;
-    }
-    if (!Number.isFinite(minGap)) return 220;
-    return Math.max(120, Math.min(220, Math.round(minGap * 0.45)));
-  }
-
   function buildNativeTunerConfigJson() {
     const info = getActivePresetInfo();
     const a4 = getEffectiveA4();
@@ -2074,7 +2067,6 @@
       }
     }
 
-    const snapRange = (lockedHz > 0) ? 0 : computeAutoSnapRangeCents(targets);
     // Basic mode locks noise suppression to 'strong'; external LINE ('pickup') always bypasses to 'standard'.
     const effNoiseSupp = (profileStr === 'pickup')
       ? 'standard'
@@ -2087,7 +2079,6 @@
       referenceHz: Number(a4.toFixed(4)),
       gateDbfs: gateVal,
       lockedTargetHz: lockedHz,
-      monoSnapRangeCents: snapRange,
       targetsHz: targets
     });
   }
@@ -2199,11 +2190,15 @@
         }
       }
 
-      if (typeof f.mono.targetHz === 'number' && f.mono.targetHz > 0) {
+      // A target chosen by hand is the screen's: a frame made before the tap still aims at another.
+      const chosen = hasFixedTarget();
+      if (!chosen && typeof f.mono.targetHz === 'number' && f.mono.targetHz > 0) {
         state.targetFreq = f.mono.targetHz;
       }
+      const cents = chosen ? 1200 * Math.log2(f.mono.hz / state.targetFreq) : f.mono.cents;
       const highRestrike = (state.targetFreq > 1150 && (nowTs - prevTrackTs > 110));
-      const switchedTarget = !wasActive || Math.abs(state.targetFreq - prevTarget) > 0.05 || highRestrike;
+      const switchedTarget = !wasActive || Math.abs(state.targetFreq - prevTarget) > 0.05 || highRestrike ||
+        Math.abs(cents - state.centDiff) > 50;  // another note on the same string
       if (switchedTarget) {
         state.nativeNoteStreak = 1;
         state.lastTrackedNativeSeq = f.sequence;
@@ -2211,18 +2206,8 @@
         state.lastTrackedNativeSeq = f.sequence;
         state.nativeNoteStreak = (state.nativeNoteStreak || 1) + 1;
       }
-      if (typeof f.mono.cents === 'number') {
-        let maxDispC = 56;
-        if (hasFixedTarget()) {
-          maxDispC = 240;
-        } else if (info.strings.length > 0) {
-          const curTargets = info.strings.map((s, idx) => {
-            const sh = getStringSemitoneShift(info.presetKey, idx);
-            return midiToFreq(s.midi + sh, a4, s.centsOffset || 0);
-          });
-          maxDispC = computeAutoSnapRangeCents(curTargets);
-        }
-        const rawC = Math.max(-maxDispC, Math.min(maxDispC, f.mono.cents));
+      if (typeof cents === 'number') {
+        const rawC = cents;
         if (switchedTarget) {
           state.centDiff = rawC;
           state.displayCent = rawC;
@@ -2490,10 +2475,10 @@
     return (octave + 1) * 12 + pc + transSemi;
   }
 
-  function recalcPitch() {
-    const a4 = getEffectiveA4();
+  function recalcPitch(toneRatio) {
+    const a4 = getEffectiveA4(), aimedAt = state.targetFreq;
     const info = getActivePresetInfo();
-    dropTunedMarksOnPresetChange(info);
+    dropStaleTunedMarks(info);
     if (info.strings.length > 0) {
       state.selectedStrIdx = Math.max(0, Math.min(state.selectedStrIdx, info.strings.length - 1));
       if (info.strings.length === 1) state.pedScope = 'single';
@@ -2516,8 +2501,12 @@
     } else if (!state.nativeSignalActive) {
       state.centDiff = 0;
       state.detectedFreq = 0;
+    } else {  // The target moves, the sound that is heard does not.
+      const moved = 1200 * Math.log2(aimedAt / state.targetFreq);
+      for (const c of ['centDiff', 'displayCent', 'proReadoutCent']) state[c] += moved;
+      for (const h of state.nativeHarmonics) if (h) h.cents += moved;
     }
-    state.guideToneHz = state.targetFreq || getEffectiveA4();
+    state.guideToneHz = toneRatio ? toneRatio * a4 : state.targetFreq || getEffectiveA4();
     canvasDirty = true;
     updateDronePitch();
     syncNativeBridgeAll();  // the engine must aim at what the screen shows
@@ -2542,9 +2531,10 @@
 
   // Tuned marks belong to one sitting with one preset: choosing another preset, or adding,
   // removing or reordering strings, drops them. Basic and Pro remember their own preset,
-  // so a look at the other screen keeps them.
+  // so a look at the other screen keeps them. A mark holds the pitch its string was tuned
+  // to, and goes when the string is to have another one (A4, pitch of the string).
   const tunedPresetSeen = { basic: { key: '', strings: '' }, pro: { key: '', strings: '' } };
-  function dropTunedMarksOnPresetChange(info) {
+  function dropStaleTunedMarks(info) {
     const seen = tunedPresetSeen[state.appMode];
     const key = info.presetKey || '';
     const strings = info.strings.map(s => s.num).join(',');
@@ -2554,6 +2544,8 @@
     }
     seen.key = key;
     seen.strings = strings;
+    const marks = state.tunedStringsByPreset[key];
+    for (const i in marks) if (marks[i] !== stringHz(info, Number(i))) delete marks[i];
   }
 
   function hasTunedMarks(info) {
@@ -5114,7 +5106,7 @@
     const snapPullActive = (state.appMode === 'basic' && state.basicNeedleSnap && !state.basicStrobe && basicLocked);
     const snapTau = snapPullActive ? 0.036 : 0.042;
     const snapStep = 1 - Math.exp(-Math.max(0.004, dt) / snapTau);
-    const targetNeedleCent = snapPullActive ? 0 : (isNativeIdle ? 0 : state.displayCent);
+    const targetNeedleCent = (snapPullActive || isNativeIdle) ? 0 : Math.max(-50, Math.min(50, state.displayCent));
     state.basicNeedleCent += (targetNeedleCent - state.basicNeedleCent) * snapStep;
     state.basicSnapWeight += ((snapPullActive ? 1 : 0) - state.basicSnapWeight) * snapStep;
 
@@ -5157,11 +5149,11 @@
         }
         if (state.inTuneHoldSec >= 0.40 && info.presetKey && state.tunedPauseIdx < 0) {
           if (!state.tunedStringsByPreset[info.presetKey]) state.tunedStringsByPreset[info.presetKey] = {};
-          state.tunedStringsByPreset[info.presetKey][curIdx] = true;
+          state.tunedStringsByPreset[info.presetKey][curIdx] = stringHz(info, curIdx);
         }
       } else {
         state.inTuneHoldSec = 0;
-        if (absDispCent > activeModeThresh + 1.5 && info.presetKey &&
+        if (absDispCent > activeModeThresh + 1.5 && absDispCent < 150 && info.presetKey &&  // farther off it is another sound
             state.tunedStringsByPreset[info.presetKey] && state.tunedStringsByPreset[info.presetKey][curIdx]) {
           delete state.tunedStringsByPreset[info.presetKey][curIdx];
         }
@@ -5295,7 +5287,7 @@
     const basicIdle = isInputSilent();
     const showBasicNeedle = !basicIdle || Boolean(state.basicIdleNeedle);
     const clampedCent = Math.max(-50, Math.min(50, state.displayCent));
-    const needleCent = Math.max(-50, Math.min(50, state.basicNeedleSnap ? state.basicNeedleCent : state.displayCent));
+    const needleCent = state.basicNeedleSnap ? state.basicNeedleCent : clampedCent;
     const snapW = state.basicNeedleSnap ? Math.max(0, Math.min(1, state.basicSnapWeight || 0)) : 0;
 
     // Strobe Mode runs ONLY in Smart & Clip-OLED (never in Clip-LCD!)
@@ -7944,8 +7936,9 @@
   });
 
   function setProA4(val) {
+    const toneRatio = state.guideToneHz / getEffectiveA4();  // the guide tone keeps its note
     state.proA4 = Math.round(Math.max(390, Math.min(490, val)) * 10) / 10;
-    recalcPitch();
+    recalcPitch(toneRatio);
     syncUI();
   }
   document.querySelectorAll('[data-a4-quick]').forEach(btn => {
@@ -8962,12 +8955,12 @@
 
   // Hardware Back Intercept
   window.__tuner110HandleBack = function () {
-    if (confirmActionDlg && confirmActionDlg.open) {
-      closeConfirmActionDialog();
+    if (extAudioDlg.open) {  // it comes up by itself, over whatever is open
+      extAudioDlg.close();
       return true;
     }
-    if (extAudioDlg.open) {
-      extAudioDlg.close();
+    if (confirmActionDlg && confirmActionDlg.open) {
+      closeConfirmActionDialog();
       return true;
     }
     if (languageDlg.open) {
@@ -9027,10 +9020,10 @@
     return false;
   };
 
-  // Keep Android hardware back intercept synced whenever any <dialog> opens or closes
+  // Keep Android hardware back intercept synced whenever something opens or closes that Back can close
   const dlgObserver = new MutationObserver(() => syncNativeBridgeAll());
-  document.querySelectorAll('dialog').forEach(d => {
-    dlgObserver.observe(d, { attributes: true, attributeFilter: ['open'] });
+  document.querySelectorAll('dialog, #basicPresetPopover').forEach(d => {
+    dlgObserver.observe(d, { attributes: true, attributeFilter: ['open', 'hidden'] });
   });
   if (!state.backgroundUserSet && window.AndroidBridge && typeof window.AndroidBridge.isSystemDarkMode === 'function') {
     try {

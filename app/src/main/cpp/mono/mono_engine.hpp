@@ -26,7 +26,6 @@ private:
     Listener listener_{};
     double loud_ = 0.0;     // how loud it was of late
     double target_ = 0.0;   // hertz the shown note should have; 0: nothing shown
-    int string_ = -1;       // the preset string it belongs to
 };
 
 }  // namespace model110::detail

@@ -46,11 +46,6 @@ inline constexpr int firstChromaticMidi = 12;  // C0
 inline constexpr int lastChromaticMidi = 108;  // C8
 inline constexpr double chromaticMarginCents = 56.0;
 
-inline double analysisUpperHz(Mode mode, double rate) noexcept {
-    return mode == Mode::mono ? std::min(maxAnalysisHz, rate * 0.41)
-                              : std::min(maxPolyAnalysisHz, rate * 0.40);
-}
-
 inline bool insideChromaticRange(double hz, double referenceHz) noexcept {
     constexpr double margin = chromaticMarginCents / 100.0;
     return hz >= referenceHz * std::exp2((firstChromaticMidi - 69 - margin) / 12.0) &&

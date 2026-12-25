@@ -329,7 +329,7 @@ std::size_t Yardstick::propose(const Lines& x, std::array<Note, 16>& out) noexce
         for (int d = 1; d <= 20; ++d)
             for (const double stiff : {0.0, 1.5e-4}) {
                 const double c = x.hz[s] / (d * std::sqrt(1.0 + stiff * d * d));
-                if (c <= 15.0 || c >= 4500.0 || (d > 8 && c < 60.0) || (stiff > 0.0 && (d < 5 || c > 700.0))) break;
+                if (c < minAnalysisHz || c > maxAnalysisHz || (d > 8 && c < 60.0) || (stiff > 0.0 && (d < 5 || c > 700.0))) break;
                 offer(c, stiff);
             }
     const auto better = [](const Note& p, const Note& q) { return p.belief > q.belief; };
