@@ -246,10 +246,10 @@ final class Stage extends Board {
 
     // ---- the instrument ----
 
-    /** Side the string is off: -1 too low, 1 too high, 0 in tune, 2: nothing to say. */
+    /** Side the string is off: -1 too low, 1 too high, 0 in tune, 2: nothing to say, 3: it sounds, but how high is not known. */
     private int side(int i) {
         if (tuner.muted || !tuner.listening) return 2;
-        if (tuner.poly) return tuner.polyStatus[i] != Frame.TRACKED ? 2 : tuner.polyInTune[i] ? 0 : tuner.polyCents[i] < 0 ? -1 : 1;
+        if (tuner.poly) return tuner.polySide(i);
         if (!tuner.heard || i != tuner.sel) return 2;
         return tuner.inTune ? 0 : tuner.shown < 0 ? -1 : 1;
     }
@@ -268,7 +268,7 @@ final class Stage extends Board {
             if (tool.kalimba) { if (side != 2 || picked(i)) tine(c, i, side); continue; }
             if (side == 2 && !picked(i)) continue;
             Art.Line l = art.strings.get(i);
-            int tone = side == 2 ? theme.pick : side == 0 && !set.green ? theme.light ? 0xFF2F2D2A : 0xFFF1ECDD : tone(side);
+            int tone = side == 2 ? theme.pick : side == 3 || side == 0 && !set.green ? theme.light ? 0xFF2F2D2A : 0xFFF1ECDD : tone(side);
             float w = l.width + .4f;
             any = true;
             pen.halo(c, l.path, tone, w, w + 9, .055);
@@ -316,7 +316,7 @@ final class Stage extends Board {
     /** A key of the kalimba. Too low: shorten the swinging part, push the front end in. Too high: from the back. */
     private void tine(Canvas c, int i, int side) {
         Art.Key k = art.keys.get(i);
-        if (side == 2 || side == 0 && !set.green) {
+        if (side >= 2 || side == 0 && !set.green) {
             if (picked(i)) {
                 pen.halo(c, k.shape, theme.pick, 2, 12, .07);
                 k.shape.computeBounds(bounds, true);
@@ -361,7 +361,7 @@ final class Stage extends Board {
             int side = side(i), by = tuner.shift(i), ink = side == -1 || side == 1 ? theme.toneInk(side) : Theme.movedLetter(by);
             boolean long3 = n.base.length() > 2, sol = set.naming == Notes.SOLFEGE;
             if (tool.kalimba) {
-                boolean lit = side != 2 && (side != 0 || set.green);
+                boolean lit = side < 2 && (side != 0 || set.green);
                 ink = lit ? theme.toneInk(side) : by != 0 && picked(i) ? 0xFF7A0833 : Theme.movedLetter(by);
                 int quiet = lit ? ink : 0xFF565B63;
                 float size = sol ? long3 ? 9.6f : 11.5f : 14.6f;
@@ -384,7 +384,7 @@ final class Stage extends Board {
                 }
                 continue;
             }
-            boolean done = side == 0 && set.green || side == 2 && tuner.marked(i), up = done || side == -1 || side == 1;
+            boolean done = side == 0 && set.green || side >= 2 && tuner.marked(i), up = done || side == -1 || side == 1;
             float size = (sol ? 18.5f : 22) * (set.octaves ? .84f : 1), most = tuner.preset.id.equals(Preset.ELECTRIC) ? 33 : 37;
             size *= Math.min(1, most / pen.width(n, Pen.BOLD, size, set.octaves ? size * .62f : 0));
             at(c, f, k.x, k.y);
@@ -559,16 +559,14 @@ final class Stage extends Board {
             c.drawLine(x, top, x, bottom, pen.line(glass || l == null ? Theme.fade(ink, .35) : l.color == 0xFFC79A62 ? l.color : theme.light ? 0xFF8E8A82 : 0xFFC9CDD2, w));      // wound strings keep their bronze
             int side = side(i), st = tuner.polyStatus[i];
             if (!tuner.muted && tuner.listening && st != Frame.MISSING) {
-                float y = zero - (float) Math.max(-50, Math.min(50, st == Frame.TRACKED ? tuner.polyCents[i] : 0)) * perCent;
-                y = Math.max(top + 12, Math.min(bottom - 12, y));
-                if (st == Frame.AMBIGUOUS) pen.ring(c, x, zero, 7, faint, 2);
+                float y = Math.max(top + 12, Math.min(bottom - 12, zero - (float) tuner.polyCents[i] * perCent));
+                Theme t = glass ? Theme.DARK : theme;
+                if (side == 3) c.drawLine(x, top, x, bottom, pen.line(Theme.fade(ink, .8), w + 1.6f));              // it sounds; that is all there is to say
+                else if (st == Frame.AMBIGUOUS) pen.ring(c, x, y, 8, set.look == Settings.LCD ? LCD_INK : t.tone(side), 3);     // one of several strings with this note
                 else if (set.look == Settings.LCD) {
                     c.drawCircle(x, y, 11.5f, pen.fill(LCD_INK));
                     if (side == 0) tick(c, x, y + .4f, 0xFFC6D1C3, 2); else arrow(c, x, y - side * 2.9f, 5, side, 0xFFC6D1C3);
-                } else {
-                    Theme t = glass ? Theme.DARK : theme;
-                    ball(c, x, y, zero, side, t, false);
-                }
+                } else ball(c, x, y, zero, side, t, false);
             }
             Notes.Name m = tuner.name(tuner.midi(i));
             float size = m.base.length() > 2 ? 16 : 19;

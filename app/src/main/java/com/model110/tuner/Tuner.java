@@ -303,14 +303,21 @@ class Tuner {
     private void polyReport(Frame f) {
         for (int i = 0; i < preset.strings.length; i++) {
             int st = i < f.strings ? f.stringStatus[i] : Frame.MISSING;
-            if (st == Frame.TRACKED || st != polyStatus[i]) fresh = true;
-            if (st == Frame.TRACKED) {
-                double from = polyStatus[i] == Frame.TRACKED ? polyCents[i] : f.stringCents[i];
-                polyCents[i] = from + (Math.max(-50, Math.min(50, f.stringCents[i])) - from) * .78;
-            } else if (st == Frame.AMBIGUOUS) polyCents[i] = 0;
+            boolean known = measured(i);
+            if (st != polyStatus[i]) fresh = true;
             polyStatus[i] = st;
+            if (!measured(i)) continue;
+            double to = Math.max(-50, Math.min(50, f.stringCents[i])), from = known ? polyCents[i] : to;
+            polyCents[i] = from + (to - from) * .78;
+            fresh = true;
         }
     }
+
+    /** Does the string sound, and is it known how high? */
+    boolean measured(int i) { return polyStatus[i] == Frame.TRACKED || polyStatus[i] == Frame.AMBIGUOUS; }
+
+    /** Side a string is off in POLY: -1 too low, 1 too high, 0 in tune; 2: it does not sound, 3: it does, but how high cannot be told. */
+    int polySide(int i) { return !measured(i) ? polyStatus[i] == Frame.UNMEASURED ? 3 : 2 : polyInTune[i] ? 0 : polyCents[i] < 0 ? -1 : 1; }
 
     /** Milliseconds a note may be missing before it counts as gone: high ones die away and come back. */
     private double patience() { return targetHz > 1150 ? streak >= 2 ? 950 : 280 : 360; }
@@ -332,7 +339,7 @@ class Tuner {
         lock(idle, dt);
         for (int i = 0; i < preset.strings.length; i++) {
             double a = Math.abs(polyCents[i]);
-            if (polyStatus[i] != Frame.TRACKED) polyInTune[i] = false;
+            if (!measured(i)) polyInTune[i] = false;
             else if (window() == 0) polyInTune[i] = false;
             else if (a <= window()) polyInTune[i] = true;
             else if (a > window() + polySlack()) polyInTune[i] = false;

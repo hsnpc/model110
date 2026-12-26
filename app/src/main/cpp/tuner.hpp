@@ -22,16 +22,17 @@ inline constexpr double minAnalysisHz = 13.5;
 inline constexpr double maxAnalysisHz = 4900.0;
 
 enum class Mode { mono, poly };
-enum class Detection { missing, tracked, ambiguous };
-enum class InputProfile {
-    mic,     // Phone or room mic. POLY: stronger missing-1f recovery + room-multipath damping.
-    pickup   // Piezo clip, magnetic pickup, or USB-C Hi-Z interface. POLY: tighter floor.
+enum class Detection {
+    missing,
+    tracked,        // it sounds, and this is how high
+    ambiguous,      // so does it, or another string with the same target; POLY only
+    unmeasured      // it sounds, but how high cannot be told now; POLY only
 };
+enum class InputProfile { mic, pickup };  // Read from the settings, used by neither mode.
 enum class NoiseSuppression {
     standard,  // MONO: a steady tone may be shown until something is played.
-               // POLY: adaptive per-bin stationary hum/fan whitening (auto-bypasses in quiet rooms / piezo).
     strong     // MONO: out of silence only a strike brings a note, never a hum that comes by itself.
-               // POLY: aggressive spectral whitening + +6 dB relative gate offset for loud fan/AC environments.
+               // POLY learns the room before anything is played and makes no difference.
 };
 enum class ResponseMode {  // Read from the settings, used by neither mode.
     fast,      // Direct response (~55 ms): raw vibrato, bends, and bridge saddle intonation.

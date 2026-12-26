@@ -30,10 +30,10 @@ final class Strings extends Board {
         if (s != drawn) { drawn = s; invalidate(); }
     }
 
-    /** Side the string is off: -1 too low, 1 too high, 0 in tune, 2: it does not sound. */
+    /** Side the string is off: -1 too low, 1 too high, 0 in tune, 2: it does not sound, 3: it does, but how high is not known. */
     private int side(int i) {
         if (tuner.muted || !tuner.listening) return 2;
-        if (tuner.poly) return tuner.polyStatus[i] != Frame.TRACKED ? 2 : tuner.polyInTune[i] ? 0 : tuner.polyCents[i] < 0 ? -1 : 1;
+        if (tuner.poly) return tuner.polySide(i);
         return tuner.heard && i == tuner.sel ? sounding() : 2;
     }
 
@@ -42,7 +42,7 @@ final class Strings extends Board {
     /** How far its colour has faded towards neutral, in eight steps. */
     private int shade(int i) { return (int) Math.round(8 * Meter.away(tuner, tuner.poly ? tuner.polyCents[i] : tuner.shown)); }
 
-    private int tone(int i, int side) { return Theme.mix(theme.light ? 0xFF33312E : 0xFFF1ECDD, theme.tone(side), side == 0 ? 1 : shade(i) / 8.); }
+    private int tone(int i, int side) { return Theme.mix(theme.light ? 0xFF33312E : 0xFFF1ECDD, theme.tone(side), side == 0 ? 1 : side == 3 ? 0 : shade(i) / 8.); }
 
     /** Light on a small key: even enough that small numbers on it can be read. Neither flat nor sharp it is simply on. */
     private int[] glow(int side, boolean neutral) { int[] k = theme.toneKey(side); return neutral ? theme.onKey : new int[] {Theme.mix(k[0], k[1], .55), k[1]}; }
@@ -159,7 +159,7 @@ final class Strings extends Board {
         Place.Box b = place.string(i, n);
         float u = place.u, high = b.h(), wide = b.w();
         int side = side(i), by = tuner.shift(i), midi = tuner.midi(i), cf = tuner.coloured(i);
-        boolean lit = side != 2, picked = picked(i), done = tuner.marked(i) && !lit, neutral = lit && side != 0 && shade(i) < 3, tine = place.kind == ProPlace.TINES;
+        boolean lit = side != 2, picked = picked(i), done = tuner.marked(i) && !lit, neutral = side == 3 || lit && side != 0 && shade(i) < 3, tine = place.kind == ProPlace.TINES;
         Path p = plate(c, b, i, n, lit ? glow(side, neutral) : null);
         int ink = lit ? neutral ? theme.onInk : theme.toneInk(side) : done ? theme.good : letter(by), quiet = lit ? ink : by != 0 ? ink : theme.faint;
         if (picked) { if (!lit) c.drawPath(p, pen.fill(Theme.fade(theme.pick, .2))); c.drawPath(p, pen.line(theme.pick, 2)); }

@@ -41,7 +41,7 @@ final class Meter extends Board {
         if (tuner.muted) return paused + ", " + pausedHint;
         if (tuner.poly) {
             StringBuilder s = new StringBuilder();
-            for (int i = 0; i < tuner.preset.strings.length; i++) if (tuner.polyStatus[i] == Frame.TRACKED) s.append(s.length() > 0 ? ", " : "").append(tuner.nameOf(i)).append(' ').append(tuner.cents(tuner.polyCents[i])).append('¢');
+            for (int i = 0; i < tuner.preset.strings.length; i++) if (tuner.measured(i)) s.append(s.length() > 0 ? ", " : "").append(tuner.nameOf(i)).append(' ').append(tuner.cents(tuner.polyCents[i])).append('¢');
             return s.length() > 0 ? s.toString() : waiting();
         }
         String n = tuner.shownName().full();
@@ -304,10 +304,11 @@ final class Meter extends Board {
             c.drawLine(x, top - 6 * k, x, bottom + (through ? 3 : 0), p);
             int st = tuner.polyStatus[i];
             if (!tuner.muted && tuner.listening && st != Frame.MISSING) {
-                double cents = Math.max(-50, Math.min(50, tuner.polyCents[i]));
+                double cents = tuner.polyCents[i];
                 float y = Math.max(top + 12, Math.min(bottom - 12, zero - (float) cents * per));
-                int side = tuner.polyInTune[i] ? 0 : cents < 0 ? -1 : 1;
-                if (st == Frame.AMBIGUOUS) pen.ring(c, x, zero, 7, theme.faint, 2);
+                int side = tuner.polySide(i);
+                if (side == 3) c.drawLine(x, top - 6 * k, x, bottom + (through ? 3 : 0), pen.line(Theme.fade(theme.ink, .8), 3 * k));       // it sounds; that is all there is to say
+                else if (st == Frame.AMBIGUOUS) pen.ring(c, x, y, 9 * k, theme.tone(side), 3 * k);                                        // one of several strings with this note
                 else ball(c, x, y, zero, side, theme, side != 0 && away(tuner, cents) < .3);
             }
             if (through) continue;

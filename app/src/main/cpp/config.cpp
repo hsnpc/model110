@@ -30,19 +30,4 @@ Config validate(Config config) {
     return config;
 }
 
-// The lowest strings need the long window.
-bool computeLowPolyWindow(const Config& config) noexcept {
-    for (std::size_t i = 0; i < std::min(config.stringCount, maxMonoStrings); ++i)
-        if (config.targetsHz[i] > 0.0 && config.targetsHz[i] < 61.0) return true;
-    return false;
-}
-
-double computeEffectiveLowerHz(const Config& config) noexcept {
-    if (config.stringCount == 0) return minAnalysisHz;
-    double lowest = config.targetsHz[0];
-    for (std::size_t i = 1; i < config.stringCount; ++i)
-        if (config.targetsHz[i] > 0.0) lowest = std::min(lowest, config.targetsHz[i]);
-    return std::max(minAnalysisHz, lowest * 0.74);
-}
-
 }  // namespace model110::detail

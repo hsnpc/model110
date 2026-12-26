@@ -2,7 +2,7 @@ package com.model110.tuner;
 
 /** One report of the engine. The text is read in place, sixty times a second, without making objects for its parts. */
 final class Frame {
-    static final int MISSING = 0, TRACKED = 1, AMBIGUOUS = 2;
+    static final int MISSING = 0, TRACKED = 1, AMBIGUOUS = 2, UNMEASURED = 3;       // POLY: this string or one with the same note; it sounds, but how high cannot be told
     static final int MAX_STRINGS = 64;
 
     boolean ok, muted, clipped, poly;
@@ -83,12 +83,12 @@ final class Frame {
                 }
             }
             if (harmonics && n < 4) { partial[n] = st; partialCents[n] = Double.isNaN(c) ? 0 : c; partialSure[n] = sure; }
-            else if (!harmonics && n < MAX_STRINGS) { stringStatus[n] = Double.isNaN(c) && st == TRACKED ? MISSING : st; stringCents[n] = c; }
+            else if (!harmonics && n < MAX_STRINGS) { stringStatus[n] = Double.isNaN(c) && st == TRACKED ? MISSING : Double.isNaN(c) && st == AMBIGUOUS ? UNMEASURED : st; stringCents[n] = c; }
         }
         if (!harmonics) strings = Math.min(n, MAX_STRINGS);
     }
 
-    private static int status(String t) { return "tracked".equals(t) ? TRACKED : "ambiguous".equals(t) ? AMBIGUOUS : MISSING; }
+    private static int status(String t) { return "tracked".equals(t) ? TRACKED : "ambiguous".equals(t) ? AMBIGUOUS : "unmeasured".equals(t) ? UNMEASURED : MISSING; }
 
     private void blank() { while (s.charAt(i) <= ' ') i++; }
     private boolean at(char c) { blank(); if (s.charAt(i) != c) return false; if (c == '}' || c == ']') i++; return true; }

@@ -170,8 +170,8 @@ struct StackJsonWriter {
 };
 
 void appendPitchJson(StackJsonWriter& w, const Pitch& p) noexcept {
-    const bool valid = (p.detection == Detection::tracked);
-    const char* st = valid ? "tracked" : (p.detection == Detection::ambiguous ? "ambiguous" : "missing");
+    const bool valid = p.hz > 0.0 && (p.detection == Detection::tracked || p.detection == Detection::ambiguous);
+    const char* st = p.detection == Detection::tracked ? "tracked" : p.detection == Detection::ambiguous ? "ambiguous" : p.detection == Detection::unmeasured ? "unmeasured" : "missing";
     w.appendRaw("{\"status\":\"");
     w.appendRaw(st);
     w.appendRaw("\",\"targetHz\":");

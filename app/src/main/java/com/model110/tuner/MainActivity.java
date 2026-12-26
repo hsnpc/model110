@@ -491,13 +491,13 @@ public class MainActivity extends Activity implements Tuner.Listener, Screen.Hos
     private long pretendedCount, reports;
     private String real = "";                                             // the engine's last report
 
-    /** play <cents of string or note> ...: "play 45 -12" is note 45 twelve cents flat; "play poly 1 -20 x" three strings, the last one silent; "play" ends it. */
+    /** play <cents of string or note> ...: "play 45 -12" is note 45 twelve cents flat; "play poly 1 -20 x 5= ?" five strings, the third one silent, one of twins, one that sounds without a height; "play" ends it. */
     private void pretend(String[] a, int i) {
         StringBuilder s = new StringBuilder("{\"sequence\":#,\"activeMode\":\"");
         if (a.length <= i) { pretended = null; return; }
         if (a[i].equals("poly")) {
             s.append("POLY\",\"strings\":[");
-            for (int k = i + 1; k < a.length; k++) s.append(k > i + 1 ? "," : "").append(a[k].equals("x") ? "{\"status\":\"missing\"}" : "{\"status\":\"tracked\",\"cents\":" + a[k] + "}");
+            for (int k = i + 1; k < a.length; k++) s.append(k > i + 1 ? "," : "").append(a[k].equals("x") ? "{\"status\":\"missing\"}" : a[k].equals("?") ? "{\"status\":\"unmeasured\",\"cents\":null}" : a[k].endsWith("=") ? "{\"status\":\"ambiguous\",\"cents\":" + a[k].replace("=", "") + "}" : "{\"status\":\"tracked\",\"cents\":" + a[k] + "}");
             pretended = s.append("]}").toString();
             return;
         }
