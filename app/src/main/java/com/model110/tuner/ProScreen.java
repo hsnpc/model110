@@ -171,15 +171,19 @@ final class ProScreen extends Screen {
 
     private void countFace(Canvas c, Pen p, RectF r, int ink, int quiet) {
         String s = tr.getString(tuner.base.up ? R.string.keys_key : R.string.strings_key, tuner.preset.strings.length);
-        float size = 14.5f, w = p.width(s, Pen.MEDIUM, size), room = r.width() - 24;
+        float size = 14.5f, w = p.width(s, Pen.MEDIUM, size), room = r.width() - 20, out = tuner.addsLeft() ? -1 : 1;
         if (w > room) { size *= room / w; w = room; }
-        p.text(c, s, r.centerX(), r.centerY() + size * .355f, .5f, Pen.MEDIUM, size, ink);
-        boolean left = tuner.addsLeft();
-        p.icon(c, LEFT, r.centerX() - w / 2 - 14.5f, r.centerY() - 7.5f, 15, 1.4f, Theme.fade(ink, left ? 1 : .28));
-        p.icon(c, RIGHT, r.centerX() + w / 2 - .5f, r.centerY() - 7.5f, 15, 1.4f, Theme.fade(ink, left ? .28 : 1));
+        float x = r.centerX() - out * 6;                                // one arrow only, to the side where strings come and go
+        p.text(c, s, x, r.centerY() + size * .355f, .5f, Pen.MEDIUM, size, ink);
+        Path a = new Path();
+        a.moveTo(x + out * (w / 2 + 4.5f), r.centerY() - 5.8f);
+        a.lineTo(x + out * (w / 2 + 4.5f), r.centerY() + 5.8f);
+        a.lineTo(x + out * (w / 2 + 12), r.centerY());
+        a.close();
+        c.drawPath(a, p.fill(ink));
     }
 
-    private static final Path LEFT = Shapes.path(Shapes.BACK), RIGHT = Shapes.path(Shapes.NEXT), DOWN = Shapes.path(Shapes.DOWN);
+    private static final Path DOWN = Shapes.path(Shapes.DOWN);
 
     private void presetFace(Canvas c, Pen p, RectF r, int ink, int quiet) {
         boolean chr = tuner.chromatic(), altered = tuner.altered();

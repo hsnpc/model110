@@ -118,8 +118,8 @@
         <item>Strobe|The four rows are the harmonics 1f–4f of the sound. They run left when it is flat, to the right when it is sharp, and stand still when it is in tune.</item>
         <item>Colours|Blue is flat, orange is sharp; close to 0 the colour fades away. With “Turns green within” in the settings it is green when in tune. Magenta belongs to strings you moved: +2 means two semitones higher than usual.</item>
         <item>Holding a string|Tap a string to listen to it alone, tap it again to find strings automatically. Violet marks the string you hold.</item>
-        <item>− 6S +|Takes a string away or adds one. Tap the middle to change the side where that happens.</item>
-        <item>♭ ♯, Pitch…|♭ ♯ move the string you hold by a semitone. “Pitch…” moves it by several at once, or all strings together. The key with the round arrow brings back the original tuning.</item>
+        <item>− 6S +|Takes a string away or adds one, on the side the arrow points to. Tap the middle to change the side.</item>
+        <item>♭ ♯, Pitch…|♭ ♯ move the string you hold by a semitone. In “Pitch…” slide the notes sideways or tap one to move by several at once, or all strings together. The key with the round arrow brings back the original tuning.</item>
         <item>Instruments|Choose an instrument and a tuning. Under “My own” you can make and copy tunings.</item>
         <item>Chromatic|Listens for every note. “12 notes” lets you hold one of them. “Add string” lets you put strings together yourself; they are lost unless you save them.</item>
         <item>Mono / Poly|Mono for one string at a time, Poly to see several at once. Poly works with 2 to 8 strings.</item>

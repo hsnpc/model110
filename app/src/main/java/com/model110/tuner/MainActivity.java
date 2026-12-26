@@ -87,6 +87,7 @@ public class MainActivity extends Activity implements Tuner.Listener, Screen.Hos
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         store = new Store(this);
+        if (FromWeb.needed(this, store)) { startActivity(new Intent(this, FromWeb.class)); finish(); return; }
         set = store.load();
         Pen.loadFonts(this);
         try (java.io.Reader r = new java.io.InputStreamReader(getAssets().open("pro.txt"), java.nio.charset.StandardCharsets.UTF_8)) { catalog = new Catalog(r); }
@@ -138,6 +139,7 @@ public class MainActivity extends Activity implements Tuner.Listener, Screen.Hos
     }
 
     @Override protected void onDestroy() {
+        if (audio == null) { super.onDestroy(); return; }                // it only passed on to FromWeb
         audio.unregisterAudioDeviceCallback(devices);
         takeBack(false);                                                 // the engine was stopped in onPause; by now a new screen may be using it
         if (BuildConfig.DEBUG) nativeTraceCommand(0);

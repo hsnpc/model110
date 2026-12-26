@@ -29,5 +29,10 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".FromWeb"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode" />
+
     </application>
 </manifest>

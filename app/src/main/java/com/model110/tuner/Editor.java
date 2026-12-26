@@ -9,8 +9,6 @@ import android.view.ViewGroup;
 
 /** The pitch editor: lies over the keys of Pro and moves one string or all of them by semitones, while strobe and strings stay in view. */
 final class Editor extends ViewGroup {
-    private static final int CELLS = 7;
-
     private final ProTuner tuner;
     private final Screen.Host host;
     private final Context tr;
@@ -18,7 +16,7 @@ final class Editor extends ViewGroup {
     private final float dp;
     private final Pen pen = new Pen();
     private final Key back, cancel, done, one, every, down, up;
-    private final Key[] cells = new Key[CELLS];
+    private final Ruler ruler;
     private final RectF title = new RectF();
     private float zoom = 1;
     private float barRight, barFoot;                               // what the system bars cover of it
@@ -37,11 +35,11 @@ final class Editor extends ViewGroup {
         done.on(true);
         one = add(new Key(tr).look(theme, Key.ON_SHEET, Key.WEAK, 12, 5, 5, 12).words(t(R.string.this_string), 14, Pen.MEDIUM).radio().does(null, () -> { host.click(false); tuner.editAll(false); }));
         every = add(new Key(tr).look(theme, Key.ON_SHEET, Key.WEAK, 5, 12, 12, 5).words(tr.getString(R.string.every_string, tuner.preset.strings.length), 14, Pen.MEDIUM).radio().does(null, () -> { host.click(false); tuner.editAll(true); }));
-        for (int i = 0; i < CELLS; i++) {
-            int by = i - CELLS / 2;
-            cells[i] = add(new Key(tr).look(theme, Key.ON_SHEET, by == 0 ? Key.MAIN : Key.WEAK, i == 0 ? 12 : 5, i == CELLS - 1 ? 12 : 5, i == CELLS - 1 ? 12 : 5, i == 0 ? 12 : 5).face((c, p, r, ink, quiet) -> cell(c, p, r, by, ink, quiet)).does(null, () -> step(by)));
-        }
-        cells[CELLS / 2].on(true);
+        addView(ruler = new Ruler(tr, theme, new Ruler.Does() {
+            @Override public boolean step(int by) { return Editor.this.step(by); }
+            @Override public int room(boolean up) { return tuner.room(up); }
+            @Override public void paint(Canvas c, Pen p, RectF r, int by, int ink, int quiet, boolean inWindow) { cell(c, p, r, by, ink, quiet, inWindow); }
+        }));
         down = add(new Key(tr).look(theme, Key.ON_SHEET, Key.MAIN, 13, 5, 5, 13).face((c, p, r, ink, quiet) -> big(c, p, r, false, ink)).does(t(R.string.semitone_down), () -> step(-1)));
         up = add(new Key(tr).look(theme, Key.ON_SHEET, Key.MAIN, 5, 13, 13, 5).face((c, p, r, ink, quiet) -> big(c, p, r, true, ink)).does(t(R.string.semitone_up), () -> step(1)));
     }
@@ -49,12 +47,13 @@ final class Editor extends ViewGroup {
     private String t(int id) { return tr.getString(id); }
     private Key add(Key k) { addView(k); return k; }
 
-    private void step(int by) {
-        if (by == 0) return;
-        if (tuner.room(by > 0) < Math.abs(by)) { host.click(false); host.say(R.string.say_far); return; }
-        int r = tuner.step(by);
+    private boolean step(int by) {
+        if (by == 0) return true;
+        if (tuner.room(by > 0) < Math.abs(by)) { host.click(false); host.say(R.string.say_far); return false; }
+        boolean ok = tuner.step(by) == Tuner.STEPPED;
         host.click(shift() == 0);
-        if (r == Tuner.STEPPED) host.changedSettings();
+        if (ok) host.changedSettings();
+        return ok;
     }
 
     /** How far the string, or all of them together, is moved now. */
@@ -71,17 +70,13 @@ final class Editor extends ViewGroup {
         one.on(!tuner.all); every.on(tuner.all);
         every.words(tr.getString(R.string.every_string, n), 14, Pen.MEDIUM).setContentDescription(tr.getString(R.string.every_string, n));
         every.dim(n < 2);
-        for (int i = 0; i < getChildCount(); i++) ((Key) getChildAt(i)).zoom(zoom);
-        for (int i = 0; i < CELLS; i++) {
-            int by = i - CELLS / 2, to = shift() + by;
-            cells[i].dim(tuner.room(by > 0) < Math.abs(by));
-            cells[i].setContentDescription((tuner.all ? t(R.string.every_short) : tuner.name(tuner.midi(tuner.sel) + by).full()) + (to == 0 ? ", " + t(R.string.usual) : ", " + Board.signed(to)));
-            cells[i].invalidate();
-        }
+        for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof Key) ((Key) getChildAt(i)).zoom(zoom);
+        ruler.shape(zoom, low ? 3 : 4);
+        ruler.show(tuner.all ? "all" : tuner.preset.strings[tuner.sel].num, shift(), (tuner.all ? t(R.string.every_short) : tuner.nameOf(tuner.sel).full()) + ", " + (shift() == 0 ? t(R.string.usual) : Board.signed(shift())));
         invalidate();
     }
 
-    private void cell(Canvas c, Pen p, RectF r, int by, int ink, int quiet) {
+    private void cell(Canvas c, Pen p, RectF r, int by, int ink, int quiet, boolean inWindow) {
         int m = tuner.midi(tuner.sel) + by, to = shift() + by;
         if (m < Tuner.LOW || m > Tuner.HIGH) return;
         if (tuner.all) {                                               // all strings: by how much, not whose note
@@ -99,7 +94,7 @@ final class Editor extends ViewGroup {
         size *= Math.min(1, (r.width() - 6) / p.width(n, Pen.MEDIUM, size, size * .62f));
         small *= Math.min(1, (r.width() - 4) / p.width(s, Pen.MEDIUM, small));
         p.name(c, n, r.centerX(), r.centerY() + size * .02f, Pen.MEDIUM, size, ink, size * .62f, quiet);
-        p.text(c, s, r.centerX(), r.centerY() + size * .02f + small * 1.45f, .5f, Pen.MEDIUM, small, to == 0 || by == 0 ? quiet : Theme.mix(quiet, theme.movedText, .75));
+        p.text(c, s, r.centerX(), r.centerY() + size * .02f + small * 1.45f, .5f, Pen.MEDIUM, small, to == 0 || inWindow ? quiet : Theme.mix(quiet, theme.movedText, .75));
     }
 
     private void big(Canvas c, Pen p, RectF r, boolean sharp, int ink) {
@@ -124,9 +119,8 @@ final class Editor extends ViewGroup {
             float sw = Math.min(78, (inner - bw - 122) * .3f);
             at(every, x + inner - 118 - sw, top, sw, a); at(one, x + inner - 121 - 2 * sw, top, sw, a);
             title.set(x + bw + 6, top, x + inner - 126 - 2 * sw, top + a);
-            float cw = (inner - 2 * small - (CELLS + 1) * 3) / CELLS;
             at(down, x, y2, small, h2); at(up, x + inner - small, y2, small, h2);
-            for (int i = 0; i < CELLS; i++) at(cells[i], x + small + 3 + i * (cw + 3), y2, cw, h2);
+            at(ruler, x + small + 3, y2, inner - 2 * small - 6, h2);
             return;
         }
         back.words(this.t(R.string.all_back), 13.5f, Pen.MEDIUM);
@@ -136,8 +130,7 @@ final class Editor extends ViewGroup {
         y += 38 * k + gap;
         at(one, x, y, inner / 2 - 2, 36 * k); at(every, x + inner / 2 + 2, y, inner / 2 - 2, 36 * k);
         y += 36 * k + gap;
-        float cw = (inner - (CELLS - 1) * 4) / CELLS;
-        for (int i = 0; i < CELLS; i++) at(cells[i], x + i * (cw + 4), y, cw, 54 * k);
+        at(ruler, x, y, inner, 54 * k);
         y += 54 * k + gap;
         at(down, x, y, inner / 2 - 2, 48 * k); at(up, x + inner / 2 + 2, y, inner / 2 - 2, 48 * k);
     }

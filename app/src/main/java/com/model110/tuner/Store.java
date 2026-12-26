@@ -16,6 +16,9 @@ final class Store {
 
     Store(Context c) { p = c.getSharedPreferences("settings", Context.MODE_PRIVATE); }
 
+    /** Nothing was ever kept here. */
+    boolean fresh() { return p.getAll().isEmpty(); }
+
     Settings load() {
         Settings s = new Settings();
         s.lang = p.getString("lang", s.lang);
