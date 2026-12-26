@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shown for the moment until the first picture -->
+    <color name="start">#E4E8EC</color>
+    <color name="accent">#8F6BE8</color>
+</resources>

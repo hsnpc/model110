@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 412 1010">
+<defs>
+<radialGradient id="ball" cx="0.36" cy="0.28" r="0.85">
+<stop offset="0" stop-color="#C9D4EA" />
+<stop offset="0.45" stop-color="#74839F" />
+<stop offset="1" stop-color="#2A3550" />
+</radialGradient>
+<linearGradient id="bodyEdge" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#93A5C6" />
+<stop offset="0.05" stop-color="#4E5F81" />
+<stop offset="0.5" stop-color="#2C3A57" />
+<stop offset="1" stop-color="#0C1220" />
+</linearGradient>
+<linearGradient id="curve" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0" stop-color="#000000" stop-opacity="0.2" />
+<stop offset="0.2" stop-color="#FFFFFF" stop-opacity="0.05" />
+<stop offset="0.4" stop-color="#FFFFFF" stop-opacity="0.16" />
+<stop offset="0.7" stop-color="#FFFFFF" stop-opacity="0" />
+<stop offset="1" stop-color="#000000" stop-opacity="0.2" />
+</linearGradient>
+<linearGradient id="metalH" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0" stop-color="#2A3550" />
+<stop offset="0.22" stop-color="#93A2C2" />
+<stop offset="0.5" stop-color="#566485" />
+<stop offset="0.8" stop-color="#74839F" />
+<stop offset="1" stop-color="#232D45" />
+</linearGradient>
+<linearGradient id="metalV" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#4E5D7F" />
+<stop offset="1" stop-color="#26324C" />
+</linearGradient>
+<linearGradient id="rubber" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#141A28" />
+<stop offset="1" stop-color="#090D16" />
+</linearGradient>
+<linearGradient id="shaft" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#F1F2F2" />
+<stop offset="0.45" stop-color="#B9BDC2" />
+<stop offset="1" stop-color="#6F757D" />
+</linearGradient>
+<linearGradient id="under" x1="0" y1="410" x2="0" y2="430" gradientUnits="userSpaceOnUse">
+<stop offset="0" stop-color="#000000" stop-opacity="0.42" />
+<stop offset="1" stop-color="#000000" stop-opacity="0" />
+</linearGradient>
+<linearGradient id="washer" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#FFFFFF" />
+<stop offset="0.5" stop-color="#BFC3C8" />
+<stop offset="1" stop-color="#7F858D" />
+</linearGradient>
+</defs>
+<g id="arm">
+<path d="M206 402L225 402C228 414 229 426 230 447L230.5 459L181.5 459L182 447C183 426 184 414 187 402L206 402Z" fill="url(#metalV)" />
+<path d="M206 402L225 402C228 414 229 426 230 447L230.5 459L181.5 459L182 447C183 426 184 414 187 402L206 402Z" fill="url(#curve)" />
+<path d="M206 402L225 402C228 414 229 426 230 447L230.5 459L181.5 459L182 447C183 426 184 414 187 402L206 402Z" fill="none" stroke="url(#bodyEdge)" stroke-width="0.9" />
+<path d="M206 402L225 402C228 414 229 426 230 447L230.5 459L181.5 459L182 447C183 426 184 414 187 402L206 402Z" fill="url(#under)" />
+</g>
+<g id="grip">
+<path d="M168.2 451.8H243.8A3.2 3.2 0 0 1 247 455V455A3.2 3.2 0 0 1 243.8 458.2H168.2A3.2 3.2 0 0 1 165 455V455A3.2 3.2 0 0 1 168.2 451.8Z" fill="url(#shaft)" />
+<path d="M233 449.2l1.5 11.6M235.7 449.2l1.5 11.6M238.4 449.2l1.5 11.6M241.1 449.2l1.5 11.6M179 449.2l1.5 11.6M176.3 449.2l1.5 11.6M173.6 449.2l1.5 11.6M170.9 449.2l1.5 11.6" stroke="#A4AAB2" stroke-width="1.5" stroke-linecap="round" fill="none" />
+<circle cx="165" cy="455" r="5" fill="url(#washer)" />
+<circle cx="247" cy="455" r="5" fill="url(#washer)" />
+<path d="M206 450.4L228 450.4C234 450.4 235.5 454.4 236 462.4L238.5 486.4C240 501.4 234 508.4 223 508.4L189 508.4C178 508.4 172 501.4 173.5 486.4L176 462.4C176.5 454.4 178 450.4 184 450.4L206 450.4Z" data-blur="8.00" data-dy="4" data-dark="0.541" />
+<path d="M206 450.4L228 450.4C234 450.4 235.5 454.4 236 462.4L238.5 486.4C240 501.4 234 508.4 223 508.4L189 508.4C178 508.4 172 501.4 173.5 486.4L176 462.4C176.5 454.4 178 450.4 184 450.4L206 450.4Z" fill="url(#rubber)" />
+<path d="M206 448L226 448C232 448 233.5 452 234 460L236.5 484C238 499 232 506 221 506L191 506C180 506 174 499 175.5 484L178 460C178.5 452 180 448 186 448L206 448Z" fill="url(#metalV)" />
+<path d="M206 448L226 448C232 448 233.5 452 234 460L236.5 484C238 499 232 506 221 506L191 506C180 506 174 499 175.5 484L178 460C178.5 452 180 448 186 448L206 448Z" fill="url(#curve)" />
+<path d="M206 448L226 448C232 448 233.5 452 234 460L236.5 484C238 499 232 506 221 506L191 506C180 506 174 499 175.5 484L178 460C178.5 452 180 448 186 448L206 448Z" fill="none" stroke="url(#bodyEdge)" stroke-width="1" />
+<path d="M193 480.9h26M193 485.9h26M193 490.9h26M193 495.9h26" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.5" stroke-linecap="round" />
+<path d="M193 480h26M193 485h26M193 490h26M193 495h26" stroke="#000000" stroke-opacity="0.45" stroke-width="1.5" stroke-linecap="round" />
+</g>
+<g id="joint">
+<path d="M191 408H221C221 408 221 408 221 408C221 408 221 408 221 408C221 408 221 408 221 408V411.15C221 412.69 221 413.46 220.74 414.29C220.41 415.2 219.7 415.91 218.79 416.24C217.96 416.5 217.19 416.5 215.65 416.5H196.35C194.81 416.5 194.04 416.5 193.21 416.24C192.3 415.91 191.59 415.2 191.26 414.29C191 413.46 191 412.69 191 411.15V408C191 408 191 408 191 408C191 408 191 408 191 408C191 408 191 408 191 408Z" fill="url(#metalH)" />
+<circle cx="206" cy="427.4" r="12.6" fill="#000" fill-opacity="0.28" />
+<circle cx="206" cy="426" r="12" fill="url(#ball)" />
+</g>
+<g id="collar">
+<path d="M194.5 431.5H217.5A5.5 5.5 0 0 1 223 437V439A5.5 5.5 0 0 1 217.5 444.5H194.5A5.5 5.5 0 0 1 189 439V437A5.5 5.5 0 0 1 194.5 431.5Z" fill="url(#metalH)" />
+<path d="M194.5 432H217.5A5 5 0 0 1 222.5 437V439A5 5 0 0 1 217.5 444H194.5A5 5 0 0 1 189.5 439V437A5 5 0 0 1 194.5 432Z" fill="none" stroke="url(#bodyEdge)" stroke-width="0.9" />
+</g>
+</svg>

@@ -1,4 +1,348 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">악기 튜너 110</string>
+
+    <string name="help">도움말</string>
+    <string name="about">정보</string>
+    <string name="mono_only">Mono 전용</string>
+
+    <string name="flat">Flat</string>
+    <string name="sharp">Sharp</string>
+    <string name="in_tune">In tune</string>
+    <string name="ready">음 입력 대기</string>
+    <string name="poly_hint">줄을 누르면 그 줄만 조율합니다</string>
+    <string name="muted">뮤트됨</string>
+    <string name="muted_hint">소리를 듣지 않는 중</string>
+    <string name="need_mic">마이크 권한이 필요합니다</string>
+    <string name="allow_mic">마이크 허용</string>
+    <string name="no_input">소리 입력을 열 수 없습니다</string>
+    <string name="try_again">다시 시도</string>
+    <string name="bass_hint">베이스의 낮은 줄은 Mono가 더 정확합니다</string>
+
+    <string name="tuning">튜닝</string>
+    <string name="mute">뮤트</string>
+    <string name="put_back">원래대로</string>
+    <string name="settings">설정</string>
+    <string name="semitone_down">반음 내림</string>
+    <string name="semitone_up">반음 올림</string>
+    <string name="put_back_long">모든 줄을 기본 음으로 되돌리고 조율 완료 표시 지우기</string>
+    <string name="choose_instrument">악기: %s</string>
+    <string name="string_n">%1$d번 줄 %2$s</string>
+    <string name="key_n">%1$d번 키 %2$s</string>
+
+    <string name="guitar">통기타</string>
+    <string name="electric">일렉기타</string>
+    <string name="bass">베이스</string>
+    <string name="ukulele">우쿨렐레</string>
+    <string name="kalimba">칼림바</string>
+    <string name="chromatic">크로매틱</string>
+
+    <string name="tab_display">화면</string>
+    <string name="tab_tuning">조율</string>
+    <string name="tab_notes">음·줄</string>
+    <string name="tab_sound">소리</string>
+    <string name="theme">테마</string>
+    <string name="theme_system">시스템</string>
+    <string name="theme_light">라이트</string>
+    <string name="theme_dark">다크</string>
+    <string name="look">외형</string>
+    <string name="look_smart">스마트</string>
+    <string name="look_oled">클립 OLED</string>
+    <string name="look_lcd">클립 LCD</string>
+    <string name="strobe">스트로브로 보기</string>
+    <string name="strobe_not_lcd">LCD에서는 안 됨</string>
+    <string name="idle_needle">소리가 없을 때도 바늘 표시</string>
+    <string name="window">맞은 걸로 보는 범위</string>
+    <string name="snap">맞으면 바늘을 가운데로</string>
+    <string name="green">조율 끝난 줄을 녹색으로</string>
+    <string name="names">음이름</string>
+    <string name="signs">♯ / ♭</string>
+    <string name="signs_usual">기본</string>
+    <string name="numbers">줄·키 번호</string>
+    <string name="octaves">옥타브 숫자</string>
+    <string name="input">오디오 입력</string>
+    <string name="input_mic">내장 마이크</string>
+    <string name="input_external">외부 입력</string>
+    <string name="clicks">조작음</string>
+    <string name="volume">조작음 볼륨</string>
+    <string name="lcd_so">LCD에서는 Sol이 So로 표시됩니다.</string>
+    <string name="defaults">설정 초기화</string>
+    <string name="defaults_ask">Basic 설정을 모두 처음 상태로 되돌릴까요?</string>
+    <string name="restore">초기화</string>
+    <string name="cancel">취소</string>
+    <string name="close">닫기</string>
+    <string name="back">뒤로</string>
+
+    <string name="say_pick_first">음을 옮길 줄을 먼저 눌러 주세요.</string>
+    <string name="say_limit">위아래로 반음 12개까지 옮길 수 있습니다.</string>
+    <string name="say_strings_back">모든 줄을 기본 음으로 되돌렸습니다.</string>
+    <string name="say_marks_cleared">조율 완료 표시를 지웠습니다.</string>
+    <string name="say_defaults">Basic 설정을 초기화했습니다.</string>
+    <string name="say_mic">조율하려면 마이크가 필요합니다. ‘마이크 허용’을 눌러 주세요.</string>
+    <string name="say_external">연결된 장치로 듣습니다.</string>
+    <string name="say_builtin">내장 마이크로 듣습니다.</string>
+    <string name="say_unplugged">장치가 빠져서 내장 마이크로 듣습니다.</string>
+    <string name="say_remembered">지난번처럼 %s(으)로 듣습니다.</string>
+
+    <string name="ext_title">오디오 장치 연결됨</string>
+    <string name="ext_ask">어느 쪽 소리로 조율할까요?</string>
+    <string name="ext_use">연결한 장치</string>
+    <string name="ext_use_sub">픽업, 오디오 인터페이스, USB 마이크</string>
+    <string name="ext_keep">내장 마이크</string>
+    <string name="ext_keep_sub">이어폰이나 스피커를 연결했을 때</string>
+    <string name="ext_remember">이 장치는 다음부터 묻지 않기</string>
+    <string name="ext_unknown">USB 오디오 장치</string>
+
+    <string-array name="help_topics">
+        <item>Basic / Pro|위 스위치로 바꿉니다. Basic은 바늘, Pro는 스트로브로 봅니다.</item>
+        <item>Mono / Poly|한 줄씩 맞출 때는 Mono, 여러 줄을 한 번에 볼 때는 Poly.</item>
+        <item>바늘과 스트로브|낮으면 왼쪽, 높으면 오른쪽으로 갑니다. 바늘이 가운데 오거나 무늬가 멈추면 맞은 것입니다.</item>
+        <item>줄 고정|줄 이름을 누르면 그 줄에 고정되고, 다시 누르면 자동으로 찾습니다.</item>
+        <item>♭ ♯ 버튼|고정한 줄의 음을 반음씩 내리거나 올립니다.</item>
+        <item>색|파랑은 낮음, 주황은 높음, 초록은 맞음입니다. 보라는 누른 줄입니다. 자홍색 글자는 음을 옮긴 줄이고, +2는 원래보다 반음 2개 높다는 뜻입니다.</item>
+        <item>튜닝 / 뮤트|누르면 소리를 듣지 않고, 다시 누르면 튜닝합니다.</item>
+    </string-array>
+    <string-array name="help_topics_pro">
+        <item>스트로브|네 단의 무늬는 소리의 배음 1f–4f입니다. 낮으면 왼쪽, 높으면 오른쪽으로 흐르고, 멈추면 맞은 것입니다.</item>
+        <item>색|파랑은 낮음, 주황은 높음이고 0에 가까워질수록 색이 사라집니다. 설정에서 ‘녹색으로 바뀌는 범위’를 켜면 맞았을 때 녹색이 됩니다. 자홍색은 음을 옮긴 줄이고, +2는 원래보다 반음 2개 높다는 뜻입니다.</item>
+        <item>줄 고정|줄을 누르면 그 줄에 고정되고, 다시 누르면 자동으로 찾습니다. 보라가 고정한 줄입니다.</item>
+        <item>− 6현 +|화살표가 가리키는 쪽에서 줄을 빼거나 더합니다. 가운데를 누르면 쪽이 바뀝니다.</item>
+        <item>♭ ♯, 음 편집|♭ ♯는 고정한 줄을 반음씩 옮깁니다. ‘음 편집’에서는 음을 좌우로 밀거나 눌러서 여러 반음을 한 번에, 또는 모든 줄을 함께 옮깁니다. 오른쪽 끝의 되돌리기 버튼을 누르면 처음 튜닝으로 돌아갑니다.</item>
+        <item>악기 프리셋|악기와 튜닝을 고릅니다. ‘커스텀’에서 직접 만들고 복사할 수 있습니다.</item>
+        <item>크로매틱|모든 음을 듣습니다. ‘12음’을 켜면 한 음에 고정할 수 있습니다. ‘줄 추가’를 누르면 줄을 직접 구성하는데, 저장 버튼을 누르지 않으면 사라집니다.</item>
+        <item>Mono / Poly|한 줄씩 맞출 때는 Mono, 여러 줄을 한 번에 볼 때는 Poly. Poly는 2–8현에서 됩니다.</item>
+        <item>A4|기준 피치입니다. 누르면 바꿀 수 있습니다.</item>
+        <item>가이드 음|목표 음을 소리로 들려줍니다. 볼륨 숫자를 누르면 소리가 꺼지고, 다시 누르면 켜집니다.</item>
+        <item>순정 3도 눈금|M3는 순정 장3도(−13.7¢), m3는 순정 단3도(+15.6¢)의 자리입니다.</item>
+        <item>튜닝 / 뮤트|누르면 소리를 듣지 않고, 다시 누르면 튜닝합니다.</item>
+    </string-array>
+
+    <string name="version">버전 %s</string>
+    <string name="history">버전별 변경사항</string>
+    <string name="privacy">개인정보처리방침</string>
+    <string name="licenses">오픈소스 라이선스</string>
+    <string-array name="history_items">
+        <item>0.2.0|새 화면\nBasic에 칼림바와 뮤트 버튼 추가\n설정을 탭으로 정리\nPro 외형 ‘스마트’와 ‘핸디’</item>
+        <item>0.1.2|음 인식의 정확도와 반응 속도 개선\n프리셋에서 많이 어긋난 줄도 표시\n앱 꺼짐과 작은 오류 수정</item>
+        <item>0.1.1|크로매틱 모드의 음 인식 개선\n첫 화면과 조율 표시 개선</item>
+        <item>0.1.0|첫 비공개 테스트 시작</item>
+    </string-array>
+    <string name="privacy_text">악기 튜너 110(이하 “앱”)은 개인정보나 기기 정보를 수집, 전송 또는 공유하지 않습니다.\n\n정보 수집 및 공유: 없음. 앱은 개인정보를 수집하지 않으며 제3자 분석 또는 광고 SDK를 포함하지 않습니다.\n\n마이크 접근: 실시간 음높이 감지를 위해 모든 오디오를 기기 내에서 처리합니다. 녹음 파일을 저장하거나 전송하지 않습니다.\n\n로컬 설정: 사용자 설정과 맞춤 프리셋은 기기 안에 저장되며 앱을 제거하면 삭제됩니다. Android 시스템 백업에는 이러한 설정이 남아 있을 수 있습니다.\n\n문의: https://github.com/hsnpc/model110/issues\n\n시행일: 2026년 12월 22일</string>
+    <string name="license_font">글꼴</string>
+    <string name="license_audio">소리 입출력, C++ 표준 라이브러리</string>
+    <!-- Pro -->
+    <string name="sounds">실음</string>
+    <string name="strings_key">%d현</string>
+    <string name="keys_key">%d음</string>
+    <string name="keys_n">%d음</string>
+    <string name="capo_n">카포 %d</string>
+    <string name="every_short">모든 줄</string>
+    <string name="say_original">처음 상태로 되돌렸습니다.</string>
+    <string name="target">목표</string>
+    <string name="measured">측정</string>
+    <string name="low_note">55 Hz 미만</string>
+    <string name="low_note_hint">라인·픽업 입력 권장</string>
+    <string name="add_string">줄 추가</string>
+    <string name="add_string_short">줄 추가</string>
+    <string name="remove_string">줄 빼기</string>
+    <string name="strings_n">%d현</string>
+    <string name="edit_notes">음 편집</string>
+    <string name="save_strings">이 구성을 저장</string>
+    <string name="octave_n">Oct %d</string>
+    <string name="octave_down">한 옥타브 아래</string>
+    <string name="octave_up">한 옥타브 위</string>
+    <string name="twelve_notes">12음</string>
+    <string name="presets">악기 프리셋</string>
+    <string name="choose">고르기</string>
+    <string name="altered">변경됨</string>
+    <string name="free_strings">직접 구성</string>
+    <string name="a4">기준 피치 (A4)</string>
+    <string name="guide">가이드 음</string>
+    <string name="volume_all">가이드 음·조작음 볼륨</string>
+    <string name="all_back">전체 원복</string>
+    <string name="done">완료</string>
+    <string name="this_string">이 줄만</string>
+    <string name="every_string">모든 줄 (%d)</string>
+    <string name="usual">기본</string>
+    <string name="not_applied">적용 전</string>
+    <string name="applied">사용 중</string>
+    <string name="group_guitar">기타·확장</string>
+    <string name="group_bass">베이스</string>
+    <string name="group_bowed">찰현</string>
+    <string name="group_plucked">발현·하프</string>
+    <string name="group_idiophone">특수·체명</string>
+    <string name="group_own">커스텀</string>
+    <string name="chromatic_hint">C0–C8</string>
+    <string name="free_hint">줄을 직접 구성하려면 이 창을 닫고 크로매틱에서 ‘줄 추가’를 누르세요. 저장하지 않으면 사라집니다.</string>
+    <string name="make_new">새로 만들기</string>
+    <string name="change">수정</string>
+    <string name="copy_text">복사</string>
+    <string name="delete">삭제</string>
+    <string name="delete_ask">‘%s’을(를) 삭제할까요?</string>
+    <string name="paste_text">복사한 튜닝 붙여넣기</string>
+    <string name="own_reset">처음 예제로 되돌리기</string>
+    <string name="own_reset_ask">직접 만든 튜닝을 모두 지우고 처음 있던 예제 2개로 되돌릴까요?</string>
+    <string name="own_name">나의 튜닝</string>
+    <string name="free_name">나의 %d현</string>
+    <string name="name">이름</string>
+    <string name="save">저장</string>
+    <string name="alias">별칭</string>
+    <string name="cents_off">음에서 벗어난 센트</string>
+
+    <string name="look_handy">핸디</string>
+    <string name="size">크기</string>
+    <string name="size_view">화면 크게</string>
+    <string name="size_even">보통</string>
+    <string name="size_keys">버튼 크게</string>
+    <string name="angle">스트로브 각도</string>
+    <string name="bands">스트로브 배음</string>
+    <string name="digits">센트 표시</string>
+    <string name="digits_hint">0.01은 라인·픽업에서만</string>
+    <string name="scale">센트 눈금</string>
+    <string name="scale_zoom">가운데 확대</string>
+    <string name="off">끔</string>
+    <string name="thirds">순정 3도 눈금</string>
+    <string name="thirds_hint">센트 눈금을 켜야 보입니다</string>
+    <string name="foot">풋스위치와 스피커</string>
+    <string name="green_range">녹색으로 바뀌는 범위</string>
+    <string name="green_range_hint">± 센트</string>
+    <string name="german">독일식</string>
+    <string name="white">흰건반 이명동음</string>
+    <string name="key">관악기 이조</string>
+    <string name="key_hint">크로매틱에서만. B♭ 트럼펫·테너, E♭ 알토·바리톤, F 호른</string>
+    <string name="order">줄 순서</string>
+    <string name="order_last">끝 줄부터</string>
+    <string name="order_one">1번부터</string>
+    <string name="add_at">줄 더하고 빼는 쪽</string>
+    <string name="at_last">끝 줄</string>
+    <string name="at_one">1번 줄</string>
+    <string name="cf">C·F 줄 색 표시</string>
+    <string name="kind">입력 종류</string>
+    <string name="kind_mic">마이크</string>
+    <string name="kind_line">라인·픽업</string>
+    <string name="noise">소음 억제</string>
+    <string name="noise_normal">표준</string>
+    <string name="noise_strong">강하게</string>
+    <string name="noise_line">라인 입력에는 필요 없음</string>
+    <string name="gate">노이즈 게이트</string>
+    <string name="low_advice">낮은 줄 외부 입력 안내</string>
+    <string name="defaults_ask_pro">Pro 설정을 모두 처음 상태로 되돌릴까요? 직접 만든 튜닝은 그대로 둡니다.</string>
+
+    <string name="say_far">C0부터 C8까지 옮길 수 있습니다.</string>
+    <string name="say_added">추가했습니다: %s</string>
+    <string name="say_at_last">끝 줄 쪽에서 줄을 더하고 뺍니다.</string>
+    <string name="say_at_one">1번 줄 쪽에서 줄을 더하고 뺍니다.</string>
+    <string name="say_defaults_pro">Pro 설정을 초기화했습니다.</string>
+    <string name="say_own_reset">처음 예제로 되돌렸습니다.</string>
+    <string name="say_copied">복사했습니다. 다른 앱이나 폰에 붙여넣을 수 있습니다.</string>
+    <string name="say_no_text">복사된 튜닝이 없습니다.</string>
+    <string name="say_saved">저장했습니다: %s</string>
+
+    <!-- Instruments and tunings of Pro: id|name -->
+    <string-array name="preset_names">
+        <item>gtr6|6현 기타</item>
+        <item>gtr6_std|Standard</item>
+        <item>gtr6_dropd|Drop D</item>
+        <item>gtr6_eb|Half-Step Down</item>
+        <item>gtr6_dstd|D Standard</item>
+        <item>gtr6_dadgad|DADGAD</item>
+        <item>gtr6_opend|Open D</item>
+        <item>gtr6_openg|Open G</item>
+        <item>gtr7|7현 기타</item>
+        <item>gtr7_std|Standard</item>
+        <item>gtr7_dropa|Drop A</item>
+        <item>gtr8|8현 기타</item>
+        <item>gtr8_std|Standard</item>
+        <item>gtr8_drope|Drop E</item>
+        <item>gtr9|9현 기타</item>
+        <item>gtr9_std|Standard</item>
+        <item>baritone|바리톤 기타 · Bass VI</item>
+        <item>bari_b|B Standard</item>
+        <item>bari_a|A Standard</item>
+        <item>bass_vi|Bass VI</item>
+        <item>gtr12|12현 기타</item>
+        <item>gtr12_std|Standard 12현</item>
+        <item>bass4|4현 베이스</item>
+        <item>bass4_std|Standard</item>
+        <item>bass4_dropd|Drop D</item>
+        <item>bass5|5현 베이스</item>
+        <item>bass5_lowb|Low B Standard</item>
+        <item>bass5_highc|Tenor High C</item>
+        <item>bass6|6현 베이스</item>
+        <item>bass6_std|Standard</item>
+        <item>violin|바이올린 (4·5·6현·옥타브)</item>
+        <item>vln_4|4현 Standard</item>
+        <item>vln_5|5현 바이올린</item>
+        <item>vln_6|6현 일렉 바이올린</item>
+        <item>vln_oct|옥타브 바이올린</item>
+        <item>viola|비올라</item>
+        <item>vla_std|Standard</item>
+        <item>cello|첼로 (4·5현)</item>
+        <item>vc_4|4현 Standard</item>
+        <item>vc_5e|5현 High-E</item>
+        <item>vc_5f|5현 Low-F</item>
+        <item>contrabass|콘트라베이스 (4·5현·Ext)</item>
+        <item>db_4|4현 오케스트라</item>
+        <item>db_solo|솔로 튜닝</item>
+        <item>db_5b|5현 Low-B</item>
+        <item>db_cext|Low-C 익스텐션</item>
+        <item>gamba|비올라 다 감바 (6현)</item>
+        <item>gamba_bass|6현 베이스 비올</item>
+        <item>ukulele|우쿨렐레</item>
+        <item>uke_hg|High-G</item>
+        <item>uke_lg|Low-G</item>
+        <item>uke_bari|Baritone</item>
+        <item>mandolin|만돌린</item>
+        <item>mando_std|Standard</item>
+        <item>banjo5|밴조</item>
+        <item>banjo_og|5현 Open G</item>
+        <item>banjo_dc|5현 Double C</item>
+        <item>banjo_sawmill|5현 Sawmill</item>
+        <item>banjo_tenor|4현 Tenor Standard</item>
+        <item>banjo_irish|4현 Irish Tenor</item>
+        <item>banjo_plectrum|4현 Plectrum</item>
+        <item>banjo_chicago|4현 Chicago</item>
+        <item>banjo_gtr6|6현 Guitar Banjo</item>
+        <item>harp47|47현 콘서트 페달 하프</item>
+        <item>harp47_cmaj|C장조 표준</item>
+        <item>harp47_cbmaj|C♭장조 · 페달 모두 ♭</item>
+        <item>harp47_ebmaj|E♭장조 세팅</item>
+        <item>harp_lever|34·38현 레버 하프</item>
+        <item>harp34_eb|34현 E♭장조 표준</item>
+        <item>harp34_c|34현 C장조</item>
+        <item>harp38_eb|38현 E♭장조</item>
+        <item>harp38_c|38현 C장조</item>
+        <item>harp_lap|22·26현 소형(랩) 하프</item>
+        <item>harp26_c|26현 C장조 표준</item>
+        <item>harp26_eb|26현 E♭장조</item>
+        <item>harp22_c|22현 C장조</item>
+        <item>harp22_g|22현 G장조</item>
+        <item>lyre_harp|16·19현 리라 하프</item>
+        <item>lyre16_c|16현 C장조 표준</item>
+        <item>lyre19_c|19현 C장조 표준</item>
+        <item>kalimba17|17음 칼림바</item>
+        <item>kal17_c_sym|C장조 · 실물 배열</item>
+        <item>kal17_c_seq|C장조 · 음계순</item>
+        <item>kal17_b_sym|B장조 · 실물 배열</item>
+        <item>kal17_g_sym|G장조 · 실물 배열</item>
+        <item>kalimba21|21음 칼림바</item>
+        <item>kal21_f_sym|F3 확장 · 실물 배열</item>
+        <item>kal21_f_seq|F3 확장 · 음계순</item>
+        <item>kalimba_mini|8·10음 미니 칼림바</item>
+        <item>kal10_c_sym|10음 C장조 · 실물 배열</item>
+        <item>kal10_c_seq|10음 C장조 · 음계순</item>
+        <item>kal8_c_sym|8음 C장조 · 실물 배열</item>
+        <item>kal8_c_seq|8음 C장조 · 음계순</item>
+        <item>tongue_drum|스틸 텅드럼 (8·11·15음)</item>
+        <item>tdrum_8c|8음 C장조 1옥타브</item>
+        <item>tdrum_11c|11음 C장조 표준</item>
+        <item>tdrum_11d|11음 D장조 표준</item>
+        <item>tdrum_15c|15음 C장조 2옥타브</item>
+        <item>handpan|핸드팬 (D Kurd · Amara)</item>
+        <item>hpan_dkurd9|D Kurd 9음</item>
+        <item>hpan_dkurd10|D Kurd 10음</item>
+        <item>hpan_amara9|D Amara / Celtic 9음</item>
+        <item>gayageum25_std|25현 개량 가야금 · C장조</item>
+        <item>custom_harp_cb|콘서트 하프 C♭장조</item>
+    </string-array>
 </resources>
