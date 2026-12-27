@@ -25,7 +25,7 @@ public:
     void strings(const double* targets, std::size_t count) noexcept;
     void reset() noexcept;
     // Once per hop. loud: whether it was loud enough of late for a string to begin.
-    void hear(const std::array<float, ringSize>& ring, std::uint64_t end, double rate, bool loud, bool strict = false) noexcept;
+    void hear(const std::array<float, ringSize>& ring, std::uint64_t end, double rate, bool loud) noexcept;
     const Heard& string(std::size_t i) const noexcept { return heard_[i]; }
     bool any() const noexcept;                                  // is any string shown?
     std::size_t window() const noexcept { return longWin_; }

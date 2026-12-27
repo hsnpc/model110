@@ -11,6 +11,7 @@
     <string name="in_tune">In tune</string>
     <string name="ready">음 입력 대기</string>
     <string name="poly_hint">줄을 누르면 그 줄만 조율합니다</string>
+    <string name="tones_hint">여린 음은 놓칠 수 있습니다.\n조율할 때는 악기를 고르면 더 정확합니다.</string>
     <string name="muted">뮤트됨</string>
     <string name="muted_hint">소리를 듣지 않는 중</string>
     <string name="need_mic">마이크 권한이 필요합니다</string>
@@ -71,6 +72,8 @@
     <string name="restore">초기화</string>
     <string name="cancel">취소</string>
     <string name="close">닫기</string>
+    <string name="larger">펼치기</string>
+    <string name="smaller">접기</string>
     <string name="back">뒤로</string>
 
     <string name="say_pick_first">음을 옮길 줄을 먼저 눌러 주세요.</string>
@@ -91,11 +94,12 @@
     <string name="ext_keep">내장 마이크</string>
     <string name="ext_keep_sub">이어폰이나 스피커를 연결했을 때</string>
     <string name="ext_remember">이 장치는 다음부터 묻지 않기</string>
+    <string name="ext_jack">이어폰 단자</string>
     <string name="ext_unknown">USB 오디오 장치</string>
 
     <string-array name="help_topics">
         <item>Basic / Pro|위 스위치로 바꿉니다. Basic은 바늘, Pro는 스트로브로 봅니다.</item>
-        <item>Mono / Poly|한 줄씩 맞출 때는 Mono, 여러 줄을 한 번에 볼 때는 Poly.</item>
+        <item>Mono / Poly|한 줄씩 맞출 때는 Mono, 여러 줄을 한 번에 볼 때는 Poly. 크로매틱에서는 들리는 음을 모두 보여 주며, 여린 음은 놓칠 수 있습니다.</item>
         <item>바늘과 스트로브|낮으면 왼쪽, 높으면 오른쪽으로 갑니다. 바늘이 가운데 오거나 무늬가 멈추면 맞은 것입니다.</item>
         <item>줄 고정|줄 이름을 누르면 그 줄에 고정되고, 다시 누르면 자동으로 찾습니다.</item>
         <item>♭ ♯ 버튼|고정한 줄의 음을 반음씩 내리거나 올립니다.</item>
@@ -110,7 +114,7 @@
         <item>♭ ♯, 음 편집|♭ ♯는 고정한 줄을 반음씩 옮깁니다. ‘음 편집’에서는 음을 좌우로 밀거나 눌러서 여러 반음을 한 번에, 또는 모든 줄을 함께 옮깁니다. 오른쪽 끝의 되돌리기 버튼을 누르면 처음 튜닝으로 돌아갑니다.</item>
         <item>악기 프리셋|악기와 튜닝을 고릅니다. ‘커스텀’에서 직접 만들고 복사할 수 있습니다.</item>
         <item>크로매틱|모든 음을 듣습니다. ‘12음’을 켜면 한 음에 고정할 수 있습니다. ‘줄 추가’를 누르면 줄을 직접 구성하는데, 저장 버튼을 누르지 않으면 사라집니다.</item>
-        <item>Mono / Poly|한 줄씩 맞출 때는 Mono, 여러 줄을 한 번에 볼 때는 Poly. Poly는 2–8현에서 됩니다.</item>
+        <item>Mono / Poly|한 줄씩 맞출 때는 Mono, 여러 줄을 한 번에 볼 때는 Poly. Poly는 2–8현에서 됩니다. 크로매틱에서는 들리는 음을 모두 보여 주며, 여린 음은 놓칠 수 있습니다.</item>
         <item>A4|기준 피치입니다. 누르면 바꿀 수 있습니다.</item>
         <item>가이드 음|목표 음을 소리로 들려줍니다. 볼륨 숫자를 누르면 소리가 꺼지고, 다시 누르면 켜집니다.</item>
         <item>순정 3도 눈금|M3는 순정 장3도(−13.7¢), m3는 순정 단3도(+15.6¢)의 자리입니다.</item>
@@ -127,7 +131,7 @@
         <item>0.1.1|크로매틱 모드의 음 인식 개선\n첫 화면과 조율 표시 개선</item>
         <item>0.1.0|첫 비공개 테스트 시작</item>
     </string-array>
-    <string name="privacy_text">악기 튜너 110(이하 “앱”)은 개인정보나 기기 정보를 수집, 전송 또는 공유하지 않습니다.\n\n정보 수집 및 공유: 없음. 앱은 개인정보를 수집하지 않으며 제3자 분석 또는 광고 SDK를 포함하지 않습니다.\n\n마이크 접근: 실시간 음높이 감지를 위해 모든 오디오를 기기 내에서 처리합니다. 녹음 파일을 저장하거나 전송하지 않습니다.\n\n로컬 설정: 사용자 설정과 맞춤 프리셋은 기기 안에 저장되며 앱을 제거하면 삭제됩니다. Android 시스템 백업에는 이러한 설정이 남아 있을 수 있습니다.\n\n문의: https://github.com/hsnpc/model110/issues\n\n시행일: 2026년 12월 22일</string>
+    <string name="privacy_text">악기 튜너 110(이하 “앱”)은 개인정보나 기기 정보를 수집, 전송 또는 공유하지 않습니다.\n\n정보 수집 및 공유: 없음. 앱은 개인정보를 수집하지 않으며 제3자 분석 또는 광고 SDK를 포함하지 않습니다.\n\n마이크 접근: 실시간 음높이 감지를 위해 모든 오디오를 기기 내에서 처리합니다. 녹음 파일을 저장하거나 전송하지 않습니다.\n\n로컬 설정: 사용자 설정과 맞춤 프리셋은 기기 안에 저장되며 앱을 제거하면 삭제됩니다. Android 시스템 백업에는 이러한 설정이 남아 있을 수 있습니다.\n\n문의: scrollsteel@gmail.com\n\n시행일: 2026년 12월 27일</string>
     <string name="license_font">글꼴</string>
     <string name="license_audio">소리 입출력, C++ 표준 라이브러리</string>
     <!-- Pro -->
@@ -206,6 +210,8 @@
     <string name="foot">풋스위치와 스피커</string>
     <string name="green_range">녹색으로 바뀌는 범위</string>
     <string name="green_range_hint">± 센트</string>
+    <string name="english">잉글리시</string>
+    <string name="solfege">솔페주</string>
     <string name="german">독일식</string>
     <string name="white">흰건반 이명동음</string>
     <string name="key">관악기 이조</string>

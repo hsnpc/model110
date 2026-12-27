@@ -9,6 +9,7 @@ namespace model110::detail {
 struct Score {
     static constexpr std::size_t most = 72;
     std::array<double, most> hz{}, size{}, novel{};     // novel: 1 where nothing was before the last strike
+    std::array<double, most> upHz{}, upSize{};          // in the order of their frequencies
     std::array<std::uint8_t, most> rising{};            // the same in the order of their frequencies
     std::size_t count = 0;
     double top = 0.0, total = 0.0, plain = 0.0;         // the strongest line; sums of power and of size
@@ -18,6 +19,7 @@ struct Score {
 
     void find(const std::vector<float>& now, const std::vector<float>& noise, const std::vector<float>& room,
               const std::vector<float>& before, double binHz, double seconds, double upperHz);
+    double glance(double at, double stiff) const noexcept;              // how much of a tone is there, without settling where exactly it lies
 
 private:
     std::vector<float> grown_;
@@ -35,18 +37,25 @@ struct Note {
 // How believable it is that a note sounds together with others that are already
 // accepted. Learned from passages of recorded notes with several of them at once.
 // It sees only what is relative to the note, so every pitch is measured alike.
+// Two listeners ask it, each with weights of its own: the chorus, which knows the
+// strings, and the crowd, which knows nothing beforehand and is told of rivals too.
 class Ear {
 public:
-    static constexpr std::size_t orders = 16, exact = 10, fresh = 8, halves = 8, extras = 26;
-    static constexpr std::size_t inputs = 4 * orders + exact + fresh + 2 * halves + extras;
+    static constexpr std::size_t orders = 16, exact = 10, fresh = 8, halves = 8, extras = 26, rivals = 4;
+    static constexpr std::size_t inputs = 4 * orders + exact + fresh + 2 * halves + rivals + extras;
+    static constexpr std::size_t general = inputs - extras;
     static constexpr std::size_t evidence = inputs - 4;                     // what the evidence says (four)
     using Input = std::array<float, inputs>;
     using Others = std::array<const Note*, 8>;
 
     static void claim(const Score& x, Note& n) noexcept;                    // finds its lines and settles on them
     static double rough(const Score& x, const Note& n) noexcept;            // how much of it is there, at a glance
+    static Note stiffened(const Score& x, const Note& n) noexcept;          // the same with the stiffness that suits its lines best
     static void describe(const Score& x, const Note& n, const Others& others, std::size_t count, Input& in) noexcept;
-    static double belief(const Input& in) noexcept;                         // log odds
+    // The rivals: how well the lines would suit another tone instead, an octave or a twelfth below or above.
+    static void compare(const Score& x, const Note& n, Input& in) noexcept;
+    static double belief(const Input& in) noexcept;                         // log odds, for the chorus: whatever is said of rivals counts nothing
+    static double beliefInCrowd(const Input& in) noexcept;                  // log odds, for the crowd
     // Are its lines still there, beyond noise and what the others sound at their places? Above 0: yes.
     static double remains(const Score& x, const Note& n, const Input& in, const std::vector<float>& now, const std::vector<float>& noise) noexcept;
 

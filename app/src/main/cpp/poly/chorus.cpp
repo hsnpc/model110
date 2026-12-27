@@ -327,7 +327,7 @@ void Chorus::settle(bool loud) noexcept {
     }
 }
 
-void Chorus::hear(const Ring& ring, std::uint64_t end, double rate, bool loud, bool) noexcept {
+void Chorus::hear(const Ring& ring, std::uint64_t end, double rate, bool loud) noexcept {
     if (rate != rate_) setRate(rate);
     // Not fed for a while, as in another mode: start afresh.
     if (first_ && (end < end_ || end - end_ > static_cast<std::uint64_t>(rate * 0.15))) reset();

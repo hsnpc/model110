@@ -13,9 +13,9 @@ final class Frame {
     double targetHz, hz, cents;
     final int[] partial = new int[4];                  // harmonics 1 to 4
     final double[] partialCents = new double[4], partialSure = new double[4];
-    int strings;
-    final int[] stringStatus = new int[MAX_STRINGS];
-    final double[] stringCents = new double[MAX_STRINGS];
+    int strings;                                       // of the preset, all of them; without strings the tones that sound, from low to high
+    final int[] stringStatus = new int[MAX_STRINGS], stringPlace = new int[MAX_STRINGS];        // place: a tone's own while it sounds, -1 for a string of a preset
+    final double[] stringCents = new double[MAX_STRINGS], stringTarget = new double[MAX_STRINGS];      // target: hertz of the note it goes by
 
     private String s;
     private int i;
@@ -34,6 +34,13 @@ final class Frame {
         } catch (RuntimeException broken) { ok = false; }
         s = null;
         return ok;
+    }
+
+    /** Where the report speaks of string i of the preset, or without strings of the tone that has place i; -1: nowhere. */
+    int find(int i, boolean tones) {
+        if (!tones) return i < strings && stringPlace[i] < 0 ? i : -1;
+        for (int n = 0; n < strings; n++) if (stringPlace[n] == i) return n;
+        return -1;
     }
 
     private void top(String k) {
@@ -71,19 +78,21 @@ final class Frame {
         int n = 0;
         for (boolean more = !at(']'); more; more = more(']'), n++) {
             if (at('n')) { skip(); continue; }
-            int st = MISSING;
-            double c = 0, sure = Double.NaN;
+            int st = MISSING, place = -1;
+            double c = 0, sure = Double.NaN, target = 0;
             expect('{');
             for (boolean m = !at('}'); m; m = more('}')) {
                 switch (key()) {
                     case "status": st = status(text()); break;
                     case "cents": c = number(); break;
                     case "confidence": sure = number(); break;
+                    case "targetHz": target = number(); break;
+                    case "place": place = (int) number(); break;
                     default: skip();
                 }
             }
             if (harmonics && n < 4) { partial[n] = st; partialCents[n] = Double.isNaN(c) ? 0 : c; partialSure[n] = sure; }
-            else if (!harmonics && n < MAX_STRINGS) { stringStatus[n] = Double.isNaN(c) && st == TRACKED ? MISSING : Double.isNaN(c) && st == AMBIGUOUS ? UNMEASURED : st; stringCents[n] = c; }
+            else if (!harmonics && n < MAX_STRINGS) { stringStatus[n] = Double.isNaN(c) && st == TRACKED ? MISSING : Double.isNaN(c) && st == AMBIGUOUS ? UNMEASURED : st; stringCents[n] = c; stringPlace[n] = place; stringTarget[n] = target; }
         }
         if (!harmonics) strings = Math.min(n, MAX_STRINGS);
     }

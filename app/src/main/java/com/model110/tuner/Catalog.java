@@ -15,7 +15,7 @@ final class Catalog {
     }
 
     static final int MOST = 49;                                   // strings of one instrument
-    static final Preset CHROMATIC = new Preset("chromatic", false, 0), FREE = new Preset("free", false, 0, new Preset.Str(1, 57));
+    static final Preset CHROMATIC = new Preset("chromatic", true, 0), FREE = new Preset("free", false, 0, new Preset.Str(1, 57));
 
     final List<String> groups = new ArrayList<>();
     final List<Instrument> instruments = new ArrayList<>();

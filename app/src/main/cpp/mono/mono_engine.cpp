@@ -12,15 +12,10 @@ bool MonoEngine::name(double hz) noexcept {
     if (c.stringCount == 0 && !insideChromaticRange(hz, c.referenceHz)) return false;
     const auto apart = [](double a, double b) { return std::abs(cents(a, b)); };
     // The string nearest to a pitch, however far, or without strings the semitone.
-    const auto nearest = [&](double at) {
-        if (c.stringCount > 0)
-            return *std::min_element(c.targetsHz.begin(), c.targetsHz.begin() + c.stringCount, [&](double a, double b) { return apart(at, a) < apart(at, b); });
-        const double n = std::clamp(std::round(12.0 * std::log2(at / c.referenceHz)), firstChromaticMidi - 69.0, lastChromaticMidi - 69.0);
-        return c.referenceHz * std::exp2(n / 12.0);
-    };
-    // Between two names the note keeps the one it has until 56 % of the way.
-    const double best = nearest(hz), kept = target_ > 0.0 ? nearest(target_) : best;
-    target_ = apart(hz, kept) <= 0.56 * apart(best, kept) ? kept : best;
+    target_ = nameFor(hz, target_, [&](double at) {
+        if (c.stringCount == 0) return nearestSemitone(at, c.referenceHz);
+        return *std::min_element(c.targetsHz.begin(), c.targetsHz.begin() + c.stringCount, [&](double a, double b) { return apart(at, a) < apart(at, b); });
+    });
     return true;
 }
 

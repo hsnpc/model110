@@ -13,7 +13,7 @@ final class Preset {
     }
 
     final String id;
-    final boolean poly;               // may all strings be measured at once
+    final boolean poly;               // may all strings be measured at once; without strings, every tone there is
     final Str[] strings;              // none: chromatic
     final int first;                  // shown before anything sounds
 
@@ -28,7 +28,7 @@ final class Preset {
     Preset with(String id, Str... s) {
         int first = 0;
         if (tines) for (int i = 0; i < s.length; i++) if (s[i].num == 1) first = i;
-        Preset p = new Preset(id, s.length > 1 && s.length < 9, first, s);
+        Preset p = new Preset(id, s.length == 0 ? poly : s.length > 1 && s.length < 9, first, s);
         p.instrument = instrument; p.name = name; p.signs = signs; p.white = white; p.cf = cf; p.up = up; p.tines = tines;
         return p;
     }
@@ -63,7 +63,7 @@ final class Preset {
         row(BASS, 28, 33, 38, 43),
         row(UKULELE, 67, 60, 64, 69),
         kalimba(KALIMBA, 60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84, 86, 88),
-        new Preset(CHROMATIC, false, 0),
+        new Preset(CHROMATIC, true, 0),
     };
 
     static Preset basic(String id) {

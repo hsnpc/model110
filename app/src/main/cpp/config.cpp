@@ -11,8 +11,8 @@ Config validate(Config config) {
         throw std::invalid_argument("invalid sample rate, A4 reference, gate, or lock parameter");
     }
     if (config.mode == Mode::poly) {
-        if (config.stringCount < 2 || config.stringCount > maxPolyStrings) {
-            throw std::invalid_argument("POLY requires two to eight strings");
+        if (config.stringCount == 1 || config.stringCount > maxPolyStrings) {
+            throw std::invalid_argument("POLY takes two to eight strings, or none for every tone");
         }
     } else if (config.stringCount > maxMonoStrings) {
         throw std::invalid_argument("MONO supports at most 49 preset string targets");

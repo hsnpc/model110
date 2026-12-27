@@ -43,7 +43,7 @@ struct Track {
     double p00 = 0.0, p01 = 0.0, p11 = 0.0;             // doubt of shift and stiffness
     double level = 0.0, doubt = 0.0;                    // what the next harmonic is expected to be
     double at = 0.0, spread = 1.0, bend = 1.0;          // where it lies; root of all doubt about its level; the shift as a factor
-    double lines = 0.0, power = 0.0;
+    double lines = 0.0;
     int k = 1;
     bool alive = true;
     double plain(double n) const noexcept { return hz * n * std::sqrt(1.0 + stiff * n * n); }
@@ -170,11 +170,11 @@ double Evidence::of(const String* s, std::size_t n, Reading* out) const noexcept
             const double u = doubt[q] + wayOff * wayOff, g = b * (near[q] / doubt[q] + away[q] / u) / (near[q] + away[q] + 1e-300), j = lean[q], h0 = a.p00 + j * a.p01, h1 = a.p01 + j * a.p11;
             a.shift += h0 * g * beside[q]; a.bend = std::exp(a.shift / perNat); a.stiff = std::clamp(a.stiff + h1 * g * beside[q], 0.0, 2e-2);
             a.p00 -= h0 * h0 * g; a.p01 -= h0 * h1 * g; a.p11 -= h1 * h1 * g;
-            a.lines += b; a.power += b * std::exp(0.2302585 * y);
+            a.lines += b;
             a.next();
         }
     }
-    if (out) for (std::size_t i = 0; i < n; ++i) { out[i].cents = t[i].shift + 0.5 * perNat * std::log((1.0 + t[i].stiff) / (1.0 + s[i].stiff)); out[i].unsure = std::sqrt(std::max(0.0, t[i].p00)); out[i].lines = t[i].lines; out[i].loud = 4.342945 * std::log(t[i].power + 1e-12); }
+    if (out) for (std::size_t i = 0; i < n; ++i) { out[i].cents = t[i].shift + 0.5 * perNat * std::log((1.0 + t[i].stiff) / (1.0 + s[i].stiff)); out[i].unsure = std::sqrt(std::max(0.0, t[i].p00)); out[i].lines = t[i].lines; }
     return sum;
 }
 

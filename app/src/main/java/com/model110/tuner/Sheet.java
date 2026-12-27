@@ -20,15 +20,20 @@ import android.widget.TextView;
 final class Sheet extends FrameLayout {
     private final Kit kit;
     private final boolean side, left;                                    // from the side; and that is the left one, in languages written from right to left
-    private final LinearLayout panel;
+    private final FrameLayout panel;                                     // the plate
+    private final LinearLayout column;                                   // what stands on it: title, what stays, what scrolls
     private final LinearLayout head;
     private final ScrollView scroll;
     private final LinearLayout middle;                                   // what stays at the side, and the content that scrolls
     private final Runnable closed;
     private final float tall;
-    private final int edge;                                              // of the system's bar at that side
+    private final int edge, away, top;                                   // of the system's bar at that side, at the other side, above
+    private boolean big;                                                 // drawn out
     private final int foot;                                              // room below the content
     private boolean leaving;
+    private View grip;
+    private int held;                                                    // as large as the finger holds it; 0: as large as it is
+    int least;                                                           // the content is at least so tall
     Runnable back;                                                       // what Back does on an inner page; null: close
 
     /** @param tall height in dp from below, or 0: as tall as needed */
@@ -39,12 +44,14 @@ final class Sheet extends FrameLayout {
         this.tall = tall;
         left = side && kit.c.getResources().getConfiguration().getLayoutDirection() == LAYOUT_DIRECTION_RTL;
         edge = !side ? 0 : left ? bars[0] : bars[2];
+        away = left ? bars[2] : bars[0];
+        top = bars[1];
         this.closed = closed;
         setClickable(true);
         setOnClickListener(v -> { if (!ownKeys) close(); });              // what has its own Cancel and Done is not lost by a tap beside it
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        panel = new LinearLayout(kit.c) {
+        panel = new FrameLayout(kit.c) {
             private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Path shape = new Path();
             @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
@@ -60,16 +67,17 @@ final class Sheet extends FrameLayout {
             }
         };
         panel.setWillNotDraw(false);
-        panel.setOrientation(LinearLayout.VERTICAL);
         panel.setOnTouchListener((v, e) -> true);                        // touches on it must not reach the ground behind, which closes
         panel.setElevation(kit.px(18));
         panel.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View v, Outline o) { int r = kit.px(28); if (side) o.setRoundRect(left ? -r : 0, 0, v.getWidth() + (left ? 0 : r), v.getHeight(), r); else o.setRoundRect(0, 0, v.getWidth(), v.getHeight() + r, r); }
         });
-        panel.setPadding(kit.px(24) + (side && !left ? 0 : bars[0]), kit.px(14) + (side ? bars[1] : 0), kit.px(24) + (left ? 0 : bars[2]), 0);
+        column = kit.column();
+        column.setPadding(kit.px(side && !left ? 32 : 24) + (side && !left ? 0 : bars[0]), kit.px(14) + (side ? bars[1] : 0), kit.px(left ? 32 : 24) + (left ? 0 : bars[2]), 0);      // more on the side where the arrow stands
+        panel.addView(column);
         head = new LinearLayout(kit.c);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        panel.addView(head, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, kit.px(44)));
+        column.addView(head, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, kit.px(44)));
         scroll = new ScrollView(kit.c);
         scroll.setVerticalFadingEdgeEnabled(true);
         scroll.setFadingEdgeLength(kit.px(26));
@@ -82,27 +90,111 @@ final class Sheet extends FrameLayout {
         right.setMarginEnd(-kit.px(16));
         middle.addView(scroll, right);
         middle.setClipChildren(false);
-        panel.setClipChildren(false);
-        panel.setClipToPadding(false);
-        panel.addView(middle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, tall > 0 || side ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT, tall > 0 || side ? 1 : 0));
-        LayoutParams at = side ? new LayoutParams(kit.px(400), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END) : new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, tall > 0 ? kit.px(tall) + bars[3] : ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-        addView(panel, at);
+        for (ViewGroup g : new ViewGroup[] {panel, column}) { g.setClipChildren(false); g.setClipToPadding(false); }
+        column.addView(middle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        addView(panel, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, side ? Gravity.END : Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
     }
 
-    /** A sheet is never wider than comfortable, nor taller than nine tenths of the window. */
+    /** A sheet is never wider than comfortable, nor taller than nine tenths of the window; drawn out it leaves only a strip of what is behind. */
     @Override protected void onMeasure(int ws, int hs) {
-        int w = MeasureSpec.getSize(ws), h = MeasureSpec.getSize(hs) - getPaddingBottom();
+        int w = MeasureSpec.getSize(ws), h = MeasureSpec.getSize(hs) - getPaddingBottom(), most = big ? h - top - kit.px(8) : h * 9 / 10;
+        boolean free = !side && (tall == 0 || big);                      // as tall as what is on it now
         LayoutParams p = (LayoutParams) panel.getLayoutParams();
-        if (side) p.width = Math.min(kit.px(400), w * 56 / 100) + edge;
-        else {
-            p.width = Math.min(w, kit.px(560));
-            p.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-            if (tall > 0) p.height = Math.min(kit.px(tall) + foot - kit.px(12), h * 9 / 10);           // measured anew each time: the keyboard comes and goes
-            panel.setMinimumHeight(0);
-        }
-        if (tall == 0 && !side) { p.height = ViewGroup.LayoutParams.WRAP_CONTENT; share(0); }           // as tall as what is on it now, not as the page before
+        p.width = side ? big ? w - away - kit.px(20) : Math.min(kit.px(400), w * 56 / 100) + edge : Math.min(w, kit.px(big ? 1000 : 560));
+        if (!side) p.height = free ? ViewGroup.LayoutParams.WRAP_CONTENT : Math.min(kit.px(tall) + foot - kit.px(12), most);      // measured anew each time: the keyboard comes and goes
+        if (held > 0) { if (side) p.width = held; else p.height = held; free = false; }
+        share(free ? 0 : 1);
         super.onMeasure(ws, hs);
-        if (!side && panel.getMeasuredHeight() > h * 9 / 10) { p.height = h * 9 / 10; share(1); super.onMeasure(ws, hs); }
+        if (!free) return;
+        int now = panel.getMeasuredHeight(), fit = Math.min(most, big ? Math.max(now, Math.min(kit.px(tall) + foot - kit.px(12), h * 9 / 10)) : now);      // drawn out it is never lower than before
+        if (big && fit > most - kit.px(40)) fit = most;                  // else a strip of the keys at the top peeps out above it
+        if (fit != now) { p.height = fit; share(1); super.onMeasure(ws, hs); }
+    }
+
+    /** Gives it a handle by which it is drawn out over nearly the whole window, and back. @param arrange puts what is on it in order for the new size */
+    void growable(boolean big, java.util.function.Consumer<Boolean> arrange) {
+        this.big = big;
+        grip = new Grip(arrange);
+        panel.addView(grip, side ? new LayoutParams(kit.px(30), kit.px(120), Gravity.START | Gravity.CENTER_VERTICAL) : new LayoutParams(kit.px(96), kit.px(44), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+    }
+
+    /** On a page that has nothing to draw out. */
+    void fixed() { if (grip != null) grip.setVisibility(GONE); }
+
+    /** An arrow at the edge towards the middle of the window: a tap, or a pull in its direction. */
+    private final class Grip extends View {
+        private final Pen pen = new Pen();
+        private final java.util.function.Consumer<Boolean> arrange;
+        private float from;
+        private int size;
+        private boolean pulls;
+
+        Grip(java.util.function.Consumer<Boolean> arrange) {
+            super(kit.c);
+            this.arrange = arrange;
+            setFocusable(true);
+            setOnClickListener(v -> grow(!big));
+            told();
+        }
+
+        private void told() { String s = kit.c.getString(big ? R.string.smaller : R.string.larger); setContentDescription(s); setTooltipText(s); }
+
+        private void glide() { android.transition.TransitionManager.beginDelayedTransition(Sheet.this, new android.transition.ChangeBounds().setDuration(200).addTarget(panel)); }
+
+        private void grow(boolean to) {
+            if (leaving) return;                                         // a tap that arrives while the sheet slides away
+            glide();
+            held = 0;
+            big = to;
+            told();
+            invalidate();
+            arrange.accept(to);
+        }
+
+        @Override public boolean onTouchEvent(android.view.MotionEvent e) {
+            float at = side ? left ? e.getRawX() : -e.getRawX() : -e.getRawY();      // more towards the middle of the window
+            int a = e.getActionMasked();
+            if (a == android.view.MotionEvent.ACTION_DOWN) { from = at; pulls = false; size = side ? panel.getWidth() : panel.getHeight(); }
+            if (!pulls && Math.abs(at - from) < kit.px(14)) return super.onTouchEvent(e);
+            if (!pulls) { pulls = true; cancelLongPress(); }
+            boolean far = Math.abs(at - from) >= kit.px(14) && a == android.view.MotionEvent.ACTION_UP;
+            if (a == android.view.MotionEvent.ACTION_MOVE) pull(Math.round(at - from));
+            else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
+                setPressed(false);
+                if (far && at < from && !big) { close(); return true; }
+                if (far && at > from != big) grow(!big); else { glide(); push(0); requestLayout(); }
+                held = 0;
+            }
+            return true;
+        }
+
+        /** It follows the finger: larger or smaller; the small one is pushed away as a whole. */
+        private void pull(int by) {
+            boolean away = !big && by < 0;
+            int most = side ? Sheet.this.getWidth() - Sheet.this.away - kit.px(20) : Sheet.this.getHeight() - Sheet.this.getPaddingBottom() - top - kit.px(8);
+            push(away ? -by : 0);
+            held = away ? size : Math.max(kit.px(160), Math.min(most, size + by));
+            Sheet.this.requestLayout();
+        }
+
+        private void push(int by) { if (side) panel.setTranslationX(left ? -by : by); else panel.setTranslationY(by); }
+
+        @Override protected void drawableStateChanged() { super.drawableStateChanged(); invalidate(); }
+
+        /** Drawn out it lies near the edge of the window, where a pull would otherwise mean Back. */
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) { if (side && android.os.Build.VERSION.SDK_INT >= 29) setSystemGestureExclusionRects(java.util.Collections.singletonList(new android.graphics.Rect(0, 0, w, h))); }
+
+        @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo i) { super.onInitializeAccessibilityNodeInfo(i); i.setClassName("android.widget.Button"); }
+
+        @Override protected void onDraw(Canvas c) {
+            c.scale(kit.dp, kit.dp);
+            float w = getWidth() / kit.dp, h = getHeight() / kit.dp;
+            if (side) { c.translate(left ? w : 0, h / 2); c.rotate(left ? 90 : -90); } else c.translate(w / 2, 0);      // now up is towards the middle of the window, the edge at y = 0
+            Path a = new Path();
+            float d = big ? -3.5f : 3.5f;
+            a.moveTo(-11, 11 + d); a.lineTo(0, 11 - d); a.lineTo(11, 11 + d);
+            c.drawPath(a, pen.line(isPressed() || isFocused() ? kit.theme.ink : kit.theme.faint, 2.6f));
+        }
     }
 
     /** 1: the content gets what is left below the title and scrolls in it, 0: as much as it needs. */
@@ -129,8 +221,8 @@ final class Sheet extends FrameLayout {
             head.addView(b, p);
         }
         if (!ownKeys) head.addView(square(Shapes.CLOSE, R.string.close, this::close), square(true));
-        if (panel.getChildCount() > 2) panel.removeViewAt(1);
-        if (fixed != null) panel.addView(fixed, 1);
+        if (column.getChildCount() > 2) column.removeViewAt(1);
+        if (fixed != null) column.addView(fixed, 1);
         rail(null);
         body(content);
         if (android.os.Build.VERSION.SDK_INT >= 28) panel.setAccessibilityPaneTitle(title);
@@ -150,12 +242,16 @@ final class Sheet extends FrameLayout {
     }
 
     /** The keyboard covers so much of the window. */
-    void keyboard(int px) { setPadding(0, 0, 0, px); }
+    void keyboard(int px) {
+        setPadding(0, 0, 0, px);
+        if (column.getChildCount() > 2) column.getChildAt(1).setVisibility(px > 0 && getHeight() - px < kit.px(250) ? GONE : VISIBLE);      // on a turned phone the tabs give their room to what is being written
+    }
 
     int at() { return scroll.getScrollY(); }
     void to(int y) { scroll.post(() -> scroll.scrollTo(0, y)); }
 
     void body(View content) {
+        content.setMinimumHeight(least + foot);
         content.setPaddingRelative(content.getPaddingStart(), content.getPaddingTop(), content.getPaddingEnd(), content.getPaddingBottom() + foot);
         scroll.removeAllViews();
         scroll.scrollTo(0, 0);

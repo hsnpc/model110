@@ -7,7 +7,7 @@
 namespace model110 {
 
 // Coordinates capture and exactly one mode per hop: MONO is one listener, POLY
-// hears all strings at once.
+// hears all strings at once, or without strings every tone there is.
 class Tuner::Impl {
 public:
     explicit Impl(Config config);

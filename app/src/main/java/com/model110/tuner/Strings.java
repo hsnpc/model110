@@ -26,7 +26,8 @@ final class Strings extends Board {
     void refresh() {
         int s = tuner.sel * 31 + (tuner.auto ? 1 : 0) + (tuner.chromatic() ? tuner.midi * 64 : 0);
         for (int i = 0; i < tuner.preset.strings.length; i++) { int side = side(i); if (side != 2) s = s * 31 + i * 64 + side * 16 + shade(i); }
-        if (tuner.chromatic()) s = s * 31 + sounding() * 16 + shade(0);
+        if (tuner.everyTone()) for (int pc = 0; pc < 12; pc++) { int i = tone(pc); s = s * 31 + (i < 0 ? 0 : side(i) * 16 + shade(i)); }
+        else if (tuner.chromatic()) s = s * 31 + sounding() * 16 + shade(0);
         if (s != drawn) { drawn = s; invalidate(); }
     }
 
@@ -35,6 +36,13 @@ final class Strings extends Board {
         if (tuner.muted || !tuner.listening) return 2;
         if (tuner.poly) return tuner.polySide(i);
         return tuner.heard && i == tuner.sel ? sounding() : 2;
+    }
+
+    /** Where the tuner has the lowest tone of this name, in whatever octave it sounds; -1: none. */
+    private int tone(int pc) {
+        int best = -1;
+        for (int i = 0; i < Tuner.TONES; i++) if (side(i) != 2 && Math.floorMod(tuner.toneMidi[i] - tuner.key() - pc, 12) == 0 && (best < 0 || tuner.toneMidi[i] < tuner.toneMidi[best])) best = i;
+        return best;
     }
 
     private int sounding() { return tuner.muted || !tuner.listening || !tuner.heard ? 2 : tuner.inTune ? 0 : tuner.shown < 0 ? -1 : 1; }
@@ -162,7 +170,7 @@ final class Strings extends Board {
         boolean lit = side != 2, picked = picked(i), done = tuner.marked(i) && !lit, neutral = side == 3 || lit && side != 0 && shade(i) < 3, tine = place.kind == ProPlace.TINES;
         Path p = plate(c, b, i, n, lit ? glow(side, neutral) : null);
         int ink = lit ? neutral ? theme.onInk : theme.toneInk(side) : done ? theme.good : letter(by), quiet = lit ? ink : by != 0 ? ink : theme.faint;
-        if (picked) { if (!lit) c.drawPath(p, pen.fill(Theme.fade(theme.pick, .2))); c.drawPath(p, pen.line(theme.pick, 2)); }
+        if (picked) c.drawPath(p, pen.line(theme.pick, 2));
         else if (done) c.drawPath(p, pen.line(theme.good, 1.6f));
         else if (tine && tuner.preset.strings[i].num == 1) c.drawPath(p, pen.line(Theme.fade(theme.ink, .5), 1.2f));
         float edge = 0;
@@ -178,14 +186,14 @@ final class Strings extends Board {
         float x = b.l + edge + (wide - edge) / 2, small = Math.min(11 * u, high * .3f), size = Math.min(20 * u, high * .48f), oct = wide < 26 * u ? 0 : .6f;      // in very small cells without the octave
         size *= Math.min(1, (wide - edge - 5) / pen.width(name, Pen.MEDIUM, size, size * oct));
         String num = String.valueOf(tuner.preset.strings[i].num);
-        if (tine) { pen.name(c, name, x, b.t + high * .47f, Pen.MEDIUM, size, ink, size * oct, quiet); pen.text(c, num, x, b.b - high * .14f, .5f, Pen.MEDIUM, small, quiet); }
+        if (tine) { pen.name(c, name, x, b.t + high * .47f, Pen.MEDIUM, size, ink, size * oct, quiet); String below = by == 0 ? num : num + "  " + signed(by); pen.text(c, below, x, b.b - high * .14f, .5f, Pen.MEDIUM, small * Math.min(1, (wide - 5) / pen.width(below, Pen.MEDIUM, small)), quiet); }
         else if (high < 25 * u) pen.name(c, name, x, (b.t + b.b) / 2 + size * .36f, Pen.MEDIUM, size, ink, size * oct, quiet);      // too low for the number
         else {
             float whole = small + size * .95f, top = b.t + (high - whole) / 2;
             pen.text(c, num, x - wide * .04f, top + small * .82f, .5f, Pen.MEDIUM, small, quiet);
             pen.name(c, name, x, top + small + size * .8f, Pen.MEDIUM, size, ink, size * oct, quiet);
         }
-        if (by != 0) moved(c, b.r - 11 * u, b.t + Math.min(9 * u, high * .24f), by, Math.min(10.5f * u, high * .28f), theme.moved);
+        if (by != 0 && !tine) moved(c, b.r - 11 * u, b.t + Math.min(9 * u, high * .24f), by, Math.min(10.5f * u, high * .28f), theme.moved);
         else if (done && wide > 40 * u) tick(c, b.r - 9 * u, b.t + Math.min(9 * u, high * .24f), theme.good, 1.8f);
     }
 
@@ -193,16 +201,16 @@ final class Strings extends Board {
     private void note(Canvas c, int pc) {
         Place.Box b = place.string(pc, 12);
         int m = tuner.note(pc);
-        boolean now = m >= 0 && m == tuner.midi, picked = now && tuner.picked(), lit = now && sounding() != 2;
-        int side = lit ? sounding() : 2;
-        boolean neutral = lit && side != 0 && shade(0) < 3;
+        boolean every = tuner.everyTone(), now = !every && m >= 0 && m == tuner.midi, picked = now && tuner.picked();
+        int tone = every ? tone(pc) : -1, side = every ? tone < 0 ? 2 : side(tone) : now ? sounding() : 2;
+        boolean lit = side != 2, neutral = lit && side != 0 && (side == 3 || shade(Math.max(0, tone)) < 3);
         Path p = plate(c, b, pc, 12, lit ? glow(side, neutral) : null);
-        if (picked) { if (!lit) c.drawPath(p, pen.fill(Theme.fade(theme.pick, .24))); c.drawPath(p, pen.line(theme.pick, 2)); }
+        if (picked) c.drawPath(p, pen.line(theme.pick, 2));
         float x = (b.l + b.r) / 2, size = Math.min(21 * place.u, b.h() * .36f), small = Math.min(12.5f * place.u, b.h() * .23f), y = (b.t + b.b) / 2;
         int written = (tuner.octave() + 1) * 12 + pc, ink = lit ? neutral ? theme.onInk : theme.toneInk(side) : m < 0 ? Theme.fade(theme.ink, .3) : theme.ink;
         Notes.Name n = tuner.name(written);
         size *= Math.min(1, (b.w() - 8) / pen.width(n.toString(), Pen.MEDIUM, size));
-        pen.text(c, n.toString(), x, y + size * .1f, .5f, Pen.MEDIUM, size, ink);
-        if (m >= 0) pen.text(c, String.format(java.util.Locale.ROOT, "%.1f", Notes.hz(m, tuner.a4(), 0)), x, y + size * .1f + small * 1.45f, .5f, Pen.MEDIUM, small, lit ? ink : theme.faint);
+        pen.text(c, n.toString(), x, y + size * (every ? .355f : .1f), .5f, Pen.MEDIUM, size, ink);
+        if (m >= 0 && !every) pen.text(c, String.format(java.util.Locale.ROOT, "%.1f", Notes.hz(m, tuner.a4(), 0)), x, y + size * .1f + small * 1.45f, .5f, Pen.MEDIUM, small, lit ? ink : theme.faint);
     }
 }

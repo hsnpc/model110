@@ -79,19 +79,66 @@ final class Sheets {
     // ---- settings ----
 
     private int tab;
+    private boolean big;                                                  // the settings are drawn out
 
     void settings(int which) {
         boolean again = sheet != null;
         tab = which;
-        Sheet s = fresh("settings" + which, app.settings().inPro ? Math.max(317, Math.min(470, .54f * tr.getResources().getConfiguration().screenHeightDp)) : 317);      // Pro has more to set; the note stays in view
+        Settings o = app.settings();
+        big = o.inPro ? o.pro.drawnOut : o.drawnOut;
+        Sheet s = fresh("settings" + which, o.inPro ? 290 : 317);         // as it is, Basic needs all of it; Pro is scrolled, and shows above it what the setting does
+        s.growable(big, v -> {
+            big = v;
+            if (o.inPro) o.pro.drawnOut = v; else o.drawnOut = v;
+            app.changedSettings();
+            app.click(false);
+            if (root.findFocus() instanceof android.widget.EditText) app.hideKeyboard();      // a reference pitch just written counts first, else the new rows show the old one
+            fill(s);
+        });
+        fill(s);
+        if (!again && !still) s.open();
+    }
+
+    /** Basic has little to set: drawn out, all of it stands there at once. */
+    private boolean whole() { return big && !app.settings().inPro; }
+
+    private void fill(Sheet s) {
+        s.least = 0;
+        if (big && !whole() && !wide()) for (int i = 0, w = View.MeasureSpec.makeMeasureSpec(kit.px(Math.min(tr.getResources().getConfiguration().screenWidthDp, 1000) - 48), View.MeasureSpec.EXACTLY); i < 4; i++) {
+            View v = content(i);                                          // as tall as the tallest tab, so that the tabs stay where they are
+            v.measure(w, 0);
+            s.least = Math.max(s.least, v.getMeasuredHeight());
+        }
+        s.show(tr.getString(R.string.settings), app.settings().inPro ? "Pro" : "Basic", whole() ? null : tabs(s), content(tab), s.square(Shapes.RESET, R.string.defaults, () -> { app.click(false); askDefaults(); }));
+    }
+
+    private View content(int which) {
+        LinearLayout l = whole() ? kit.column() : null;
+        if (l != null) for (int i = 0; i < 4; i++) {
+            LinearLayout g = kit.column();
+            TextView h = kit.text(tr.getString(TABS[i]), 13, Pen.BOLD, theme.faint);
+            h.setPadding(0, kit.px(3), 0, 0);
+            g.setPadding(0, 0, 0, kit.px(7));
+            if (android.os.Build.VERSION.SDK_INT >= 28) h.setAccessibilityHeading(true);
+            g.addView(h);
+            g.addView(rows(i));
+            l.addView(g);
+        }
+        int w = tr.getResources().getConfiguration().screenWidthDp;
+        if (l == null) l = rows(which);
+        return big && w >= 700 ? kit.halves(l, Math.min(w, 1000) - 80) : l;
+    }
+
+    private static final int[] TABS = {R.string.tab_display, R.string.tab_tuning, R.string.tab_notes, R.string.tab_sound};
+
+    private View tabs(Sheet s) {
         LinearLayout tabs = new LinearLayout(tr);
-        int[] names = {R.string.tab_display, R.string.tab_tuning, R.string.tab_notes, R.string.tab_sound};
         Key[] keys = new Key[4];
         for (int i = 0; i < 4; i++) {
             int n = i;
-            keys[i] = new Key(tr).look(theme, Key.ON_SHEET, Key.WEAK, i == 0 ? 14 : 5, i == 3 ? 14 : 5, i == 3 ? 14 : 5, i == 0 ? 14 : 5).words(tr.getString(names[i]), 15 * kit.grow, Pen.MEDIUM).pad(0, 4).radio();
-            keys[i].on(i == which);
-            keys[i].setOnClickListener(v -> { app.click(false); tab = n; page = "settings" + n; for (int j = 0; j < 4; j++) keys[j].on(j == n); s.body(rows(n)); });
+            keys[i] = new Key(tr).look(theme, Key.ON_SHEET, Key.WEAK, i == 0 ? 14 : 5, i == 3 ? 14 : 5, i == 3 ? 14 : 5, i == 0 ? 14 : 5).words(tr.getString(TABS[i]), 15 * kit.grow, Pen.MEDIUM).pad(0, 4).radio();
+            keys[i].on(i == tab);
+            keys[i].setOnClickListener(v -> { if (sheet != s) return; app.click(false); tab = n; page = "settings" + n; for (int j = 0; j < 4; j++) keys[j].on(j == n); s.body(content(n)); });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, kit.px(48), 1);
             if (i > 0) p.setMarginStart(kit.px(4));
             tabs.addView(keys[i], p);
@@ -99,16 +146,15 @@ final class Sheets {
         LinearLayout box = kit.column();
         box.setPadding(0, kit.px(4), 0, kit.px(2));
         box.addView(tabs);
-        s.show(tr.getString(R.string.settings), app.settings().inPro ? "Pro" : "Basic", box, rows(which), s.square(Shapes.RESET, R.string.defaults, () -> { app.click(false); askDefaults(); }));
-        if (!again && !still) s.open();
+        return box;
     }
 
     private String t(int id) { return tr.getString(id); }
 
     /** The same tab again, after a change that shows elsewhere on it. */
-    private void again() { Sheet s = sheet; if (s == null || page == null || !page.startsWith("settings")) return; int y = s.at(); s.body(rows(tab)); s.to(y); }
+    private void again() { Sheet s = sheet; if (s == null || page == null || !page.startsWith("settings")) return; int y = s.at(); s.body(content(tab)); s.to(y); }
 
-    private View rows(int which) {
+    private LinearLayout rows(int which) {
         Settings o = app.settings();
         if (o.inPro) return pro.rows(which, () -> root.post(this::again));
         LinearLayout l = kit.column();
@@ -154,6 +200,8 @@ final class Sheets {
         Sheet s = sheet;
         if (s == null) return;                                            // closed with another finger at the same moment
         page = "defaults";
+        s.least = 0;
+        s.fixed();
         LinearLayout l = kit.column();
         TextView q = kit.text(t(app.settings().inPro ? R.string.defaults_ask_pro : R.string.defaults_ask), 15, Pen.MEDIUM, theme.ink);
         q.setPadding(0, kit.px(14), 0, kit.px(18));
@@ -314,5 +362,5 @@ final class Sheets {
     }
 
     /** A device came or went: the question about it closes, the list of inputs shows what is true now. */
-    void deviceChanged() { if ("device".equals(page) && !app.devicePresent()) sheet.close(); else if ("settings3".equals(page)) sheet.body(rows(3)); }
+    void deviceChanged() { if ("device".equals(page) && !app.devicePresent()) sheet.close(); else if (tab != 1 || whole()) again(); }      // on the page with a field to write in nothing depends on it
 }

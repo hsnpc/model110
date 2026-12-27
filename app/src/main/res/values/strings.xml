@@ -18,6 +18,7 @@
     <string name="in_tune">In tune</string>
     <string name="ready">Play a note</string>
     <string name="poly_hint">Tap a string to tune it alone</string>
+    <string name="tones_hint">Soft notes may be missed.\nFor exact tuning, choose your instrument.</string>
     <string name="muted">Muted</string>
     <string name="muted_hint">Not listening</string>
     <string name="need_mic">The microphone is needed to tune</string>
@@ -80,6 +81,9 @@
     <string name="restore">Restore</string>
     <string name="cancel">Cancel</string>
     <string name="close">Close</string>
+    <!-- The arrow at the edge of the settings: draws the page out, and back -->
+    <string name="larger">Show more</string>
+    <string name="smaller">Show less</string>
     <string name="back">Back</string>
 
     <!-- Short messages -->
@@ -102,12 +106,13 @@
     <string name="ext_keep">The built-in microphone</string>
     <string name="ext_keep_sub">For headphones, speakers and the like</string>
     <string name="ext_remember">Do not ask again for this device</string>
+    <string name="ext_jack">Headphone jack</string>
     <string name="ext_unknown">USB audio device</string>
 
     <!-- Help -->
     <string-array name="help_topics">
         <item>Basic / Pro|Switch at the top. Basic shows a needle, Pro a strobe.</item>
-        <item>Mono / Poly|Mono for one string at a time, Poly to see all strings at once.</item>
+        <item>Mono / Poly|Mono for one string at a time, Poly to see all strings at once. In Chromatic it shows every note it hears; soft ones may be missed.</item>
         <item>Needle and strobe|Left is too low, right is too high. In tune when the needle is in the middle or the pattern stands still.</item>
         <item>Listen to one string|Tap a string to listen only to that one. Tap it again to find strings automatically.</item>
         <item>♭ and ♯|Move the string you tapped down or up by a semitone.</item>
@@ -122,7 +127,7 @@
         <item>♭ ♯, Pitch…|♭ ♯ move the string you hold by a semitone. In “Pitch…” slide the notes sideways or tap one to move by several at once, or all strings together. The key with the round arrow brings back the original tuning.</item>
         <item>Instruments|Choose an instrument and a tuning. Under “My own” you can make and copy tunings.</item>
         <item>Chromatic|Listens for every note. “12 notes” lets you hold one of them. “Add string” lets you put strings together yourself; they are lost unless you save them.</item>
-        <item>Mono / Poly|Mono for one string at a time, Poly to see several at once. Poly works with 2 to 8 strings.</item>
+        <item>Mono / Poly|Mono for one string at a time, Poly to see several at once. Poly works with 2 to 8 strings. In Chromatic it shows every note it hears; soft ones may be missed.</item>
         <item>A4|The reference pitch. Tap it to change it.</item>
         <item>Guide tone|Plays the note you are aiming at. Tap the number of the volume to silence it, tap it again to get it back.</item>
         <item>Pure thirds|M3 marks the pure major third (−13.7¢), m3 the pure minor third (+15.6¢).</item>
@@ -140,7 +145,7 @@
         <item>0.1.1|Improved note detection in Chromatic mode\nImproved start screen and tuning indicators</item>
         <item>0.1.0|First closed test launched</item>
     </string-array>
-    <string name="privacy_text">Instrument Tuner 110 (\"the App\") does not collect, transmit, or share any personal or device data.\n\nData Collection &amp; Sharing: None. The App collects no personal information and contains no third-party analytics or advertising SDKs.\n\nMicrophone Access: Audio is processed entirely on your device for real-time pitch detection. No audio recordings are saved or transmitted.\n\nLocal Preferences: User settings and custom presets are stored on the device and are removed when the App is uninstalled. Android system backups may retain these settings.\n\nContact: https://github.com/hsnpc/model110/issues\n\nEffective Date: December 22, 2026</string>
+    <string name="privacy_text">Instrument Tuner 110 (\"the App\") does not collect, transmit, or share any personal or device data.\n\nData Collection &amp; Sharing: None. The App collects no personal information and contains no third-party analytics or advertising SDKs.\n\nMicrophone Access: Audio is processed entirely on your device for real-time pitch detection. No audio recordings are saved or transmitted.\n\nLocal Preferences: User settings and custom presets are stored on the device and are removed when the App is uninstalled. Android system backups may retain these settings.\n\nContact: scrollsteel@gmail.com\n\nEffective Date: December 27, 2026</string>
     <string name="license_font">Font</string>
     <string name="license_audio">Sound input and output, C++ standard library</string>
     <!-- Pro -->
@@ -219,6 +224,9 @@
     <string name="foot">Foot switch and speaker</string>
     <string name="green_range">Turns green within</string>
     <string name="green_range_hint">± cents</string>
+    <!-- Note systems, not languages: C D E, Do Re Mi, and the German one with H -->
+    <string name="english">English</string>
+    <string name="solfege">Solfège</string>
     <string name="german">German</string>
     <string name="white">White keys</string>
     <string name="key">Transposing instrument</string>

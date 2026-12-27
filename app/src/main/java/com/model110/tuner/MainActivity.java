@@ -40,7 +40,7 @@ public class MainActivity extends Activity implements Tuner.Listener, Screen.Hos
     private static final int ASK_MIC = 1101;
 
     // Implemented in android_jni_bridge.cpp
-    private static native boolean nativeStart(int preferredDeviceId, int selectedChannel);
+    private static native boolean nativeStart(int deviceId, boolean external);
     private static native void nativeStop();
     private static native void nativeUpdateConfig(String configJson);
     private static native void nativeSetMuted(boolean muted);
@@ -292,36 +292,40 @@ public class MainActivity extends Activity implements Tuner.Listener, Screen.Hos
 
     private void listen() {
         if (!resumed || !allowed()) return;
-        int id = 0;
-        if (outside()) { AudioDeviceInfo d = device(); if (d != null) id = d.getId(); }
+        AudioDeviceInfo d = !devicePresent() ? null : outside() ? device() : builtIn();      // left to choose, Android takes what is plugged in, not its own microphone
+        int id = d == null ? 0 : d.getId();
         if (running && id == deviceId) return;
         deviceId = id;
         sentConfig = "";
         tell();
-        running = nativeStart(id, 0);
+        running = nativeStart(id, outside());
         tried = true;
         tuner.setListening(running);
         changed();
         trouble();
     }
 
-    /** The best plugged-in input: an audio interface before a headset or line adapter. */
+    /** The best plugged-in input: an audio interface before a headset, or an adapter on the headphone jack. */
     private AudioDeviceInfo device() {
         AudioDeviceInfo second = null;
         for (AudioDeviceInfo d : audio.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
             int t = d.getType();
             if (t == AudioDeviceInfo.TYPE_USB_DEVICE) return d;
-            if (second == null && (t == AudioDeviceInfo.TYPE_USB_HEADSET || t == AudioDeviceInfo.TYPE_LINE_ANALOG || t == AudioDeviceInfo.TYPE_AUX_LINE)) second = d;
+            if (second == null && (t == AudioDeviceInfo.TYPE_USB_HEADSET || t == AudioDeviceInfo.TYPE_WIRED_HEADSET || t == AudioDeviceInfo.TYPE_LINE_ANALOG || t == AudioDeviceInfo.TYPE_AUX_LINE)) second = d;
         }
         return second;
     }
 
+    private AudioDeviceInfo builtIn() { for (AudioDeviceInfo d : audio.getDevices(AudioManager.GET_DEVICES_INPUTS)) if (d.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC) return d; return null; }
+
+    private static final String JACK = AudioDeviceInfo.TYPE_WIRED_HEADSET + ":";      // what is plugged in there has no name
+
     boolean devicePresent() { return !deviceKey.isEmpty(); }
-    String deviceName() { return deviceName.isEmpty() ? tr.getString(R.string.ext_unknown) : deviceName; }
+    String deviceName() { return deviceName.isEmpty() ? tr.getString(deviceKey.equals(JACK) ? R.string.ext_jack : R.string.ext_unknown) : deviceName; }
 
     private void lookForDevice() {
         AudioDeviceInfo d = device();
-        String name = d == null || d.getProductName() == null ? "" : d.getProductName().toString().trim(), key = d == null ? "" : d.getType() + ":" + name;
+        String name = d == null || d.getProductName() == null || d.getType() == AudioDeviceInfo.TYPE_WIRED_HEADSET ? "" : d.getProductName().toString().trim(), key = d == null ? "" : d.getType() + ":" + name;
         if (key.equals(deviceKey)) { if (d != null && outside()) listen(); return; }
         boolean used = outside();
         deviceKey = key;
@@ -491,13 +495,19 @@ public class MainActivity extends Activity implements Tuner.Listener, Screen.Hos
     private long pretendedCount, reports;
     private String real = "";                                             // the engine's last report
 
-    /** play <cents of string or note> ...: "play 45 -12" is note 45 twelve cents flat; "play poly 1 -20 x 5= ?" five strings, the third one silent, one of twins, one that sounds without a height; "play" ends it. */
+    /** play <cents of string or note> ...: "play 45 -12" is note 45 twelve cents flat; "play poly 1 -20 x 5= ?" five strings, the third one silent, one of twins, one that sounds without a height; "play tones 45 -12 52 3?" two tones without strings, how high the second one is only about known; "play" ends it. */
     private void pretend(String[] a, int i) {
         StringBuilder s = new StringBuilder("{\"sequence\":#,\"activeMode\":\"");
         if (a.length <= i) { pretended = null; return; }
         if (a[i].equals("poly")) {
             s.append("POLY\",\"strings\":[");
             for (int k = i + 1; k < a.length; k++) s.append(k > i + 1 ? "," : "").append(a[k].equals("x") ? "{\"status\":\"missing\"}" : a[k].equals("?") ? "{\"status\":\"unmeasured\",\"cents\":null}" : a[k].endsWith("=") ? "{\"status\":\"ambiguous\",\"cents\":" + a[k].replace("=", "") + "}" : "{\"status\":\"tracked\",\"cents\":" + a[k] + "}");
+            pretended = s.append("]}").toString();
+            return;
+        }
+        if (a[i].equals("tones")) {
+            s.append("POLY\",\"strings\":[");
+            for (int k = i + 1; k + 1 < a.length; k += 2) s.append(k > i + 1 ? "," : "").append("{\"status\":\"").append(a[k + 1].endsWith("?") ? "unmeasured" : "tracked").append("\",\"targetHz\":").append(Notes.hz(Integer.parseInt(a[k]), tuner.a4(), 0)).append(",\"cents\":").append(a[k + 1].replace("?", "")).append(",\"place\":").append((k - i) / 2).append('}');
             pretended = s.append("]}").toString();
             return;
         }
@@ -543,6 +553,7 @@ public class MainActivity extends Activity implements Tuner.Listener, Screen.Hos
                 case "model110-edit": proTuner.edit(); backNeeded(); return;
                 case "model110-bars": for (int k = 0; k < 4; k++) bars[k] = Integer.parseInt(args[i + 1 + k]); build(); return;      // as if the system's bars were so thick, in pixels
                 case "model110-page": if (args[i + 1].equals("none")) { while (covered()) goBack(); } else { sheets.reopen(args[i + 1]); backNeeded(); } return;
+                case "model110-device": deviceName = args[i + 1].equals("none") ? "" : args[i + 1]; deviceKey = deviceName; set.external = !deviceKey.isEmpty(); listen(); changed(); sheets.deviceChanged(); return;      // as if it were plugged in
                 case "model110-report": out.println(reports + " reports, the last: " + real); return;
                 case "model110-start": out.print(nativeTraceCommand(1)); return;
                 case "model110-dump": out.print(nativeTraceCommand(2)); return;

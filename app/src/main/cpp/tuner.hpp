@@ -9,7 +9,7 @@
 
 namespace model110 {
 
-inline constexpr std::size_t maxPolyStrings = 8;
+inline constexpr std::size_t maxPolyStrings = 8;           // Of a preset; without strings so many tones at once.
 inline constexpr std::size_t maxStrings = maxPolyStrings;  // Alias kept for source compatibility.
 inline constexpr std::size_t maxMonoStrings = 49;          // Supports harp, gayageum, and custom presets in MONO.
 inline constexpr std::size_t harmonicCount = 4;
@@ -52,7 +52,8 @@ struct Config {
     // Manual note/string lock target in Hz for MONO (0.0 = unlocked).
     double lockedTargetHz = 0.0;
     // Physical string order with A4, semitone shifts, and temperament/sweetener offsets applied.
-    // POLY requires 2..8 strings; MONO accepts 0 (chromatic) or 1..49 strings (the nearest one).
+    // MONO accepts 0 (chromatic) or 1..49 strings (the nearest one). POLY takes 2..8 strings, or none:
+    // then it listens for every tone, whatever makes it.
     std::array<double, maxMonoStrings> targetsHz{};
     std::size_t stringCount = 0;
 };
@@ -62,6 +63,7 @@ struct Pitch {
     double targetHz = 0.0;
     double hz = 0.0;
     double cents = 0.0;
+    int place = -1;           // POLY without strings: 0..7, a tone's own as long as it sounds. Otherwise -1.
 };
 
 struct Harmonic {
@@ -74,6 +76,19 @@ struct Harmonic {
     double confidence = 0.0;  // How clearly it stands above noise and room, in [0.0, 1.0]
 };
 
+// What one hop has shown.
+//   MONO: `mono` is the note; its targetHz is the string or the semitone it goes by.
+//   POLY with strings: strings[0, stringCount) are the strings of the settings, in
+//   their order, those that do not sound being `missing`.
+//   POLY without strings: strings[0, stringCount) are the tones that sound now, from
+//   low to high, at most eight. targetHz is the nearest semitone at referenceHz, C0 to
+//   C8, and as in MONO a tone keeps that name until 56 % of the way to the next one.
+//   `tracked`: hz is right within about ten cents; `unmeasured`: hz and cents say only
+//   where about it lies. Beside its index, which is its rank, a tone has a `place`,
+//   which it keeps as long as it sounds.
+//   What is heard: MONO 16 to 4186 Hz (C0 to C8). POLY without strings 25 to 2650 Hz;
+//   above that, up to 4400 Hz, a single harmonic is left below 5300 Hz, where the
+//   analysis ends, and many tones are missed; below 25 Hz others are shown instead.
 struct Frame {
     std::uint64_t sequence = 0;      // Monotonic frame counter since construction or reset.
     // Positions count input PCM samples since this engine was constructed or reset.

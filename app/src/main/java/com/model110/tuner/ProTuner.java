@@ -62,6 +62,7 @@ final class ProTuner extends Tuner {
         return shift(i) == 0 && !a.isEmpty() ? Notes.written(a, midi(i) / 12 - 1) : name(midi(i));
     }
     @Override Notes.Name shownName() { return chromatic() ? name(midi - key()) : nameOf(sel); }
+    @Override Notes.Name toneName(int i) { return name(toneMidi[i] - key()); }
 
     /** From the written to the sounding note of a wind instrument. */
     int key() { return chromatic() ? Settings.Pro.KEYS[my().key] : 0; }
@@ -76,8 +77,8 @@ final class ProTuner extends Tuner {
     }
 
     boolean outside;                                                // a plugged-in device is listened to
-    boolean line() { return outside || my().line; }
-    @Override String config(boolean pickup) { return super.config(pickup || my().line); }
+    boolean line() { return outside && my().line; }
+    @Override String config(boolean outside) { return super.config(outside && my().line); }
     /** Hundredths of a cent can only be told on a line signal. */
     int digits() { return my().digits == 2 && !line() ? 1 : my().digits; }
 
@@ -91,6 +92,7 @@ final class ProTuner extends Tuner {
         arrange(0);
         poly = my().poly && preset.poly;
         keepPoly();
+        silence();
         release();
     }
 
@@ -278,11 +280,12 @@ final class ProTuner extends Tuner {
             if (midi + by < LOW || midi + by > HIGH) return AT_LIMIT;
             midi += by;
             auto = false;
+            leavePoly();
             aim();
             return STEPPED;
         }
         if (!canStep()) return PICK_FIRST;
-        if (poly) { poly = false; keepPoly(); }
+        leavePoly();
         if (editing && all) return stepAll(by);
         auto = false;
         if (!move(sel, by)) return AT_LIMIT;
@@ -328,10 +331,10 @@ final class ProTuner extends Tuner {
         moves = NONE;
         int num = number(), w = whole;
         boolean was = auto, p = poly;
-        undo = () -> { strings = s; goneLow = l; goneHigh = h; moves = m; whole = w; arrange(num); auto = was; poly = p && preset.poly; keepPoly(); };
+        undo = () -> { strings = s; goneLow = l; goneHigh = h; moves = m; whole = w; arrange(num); auto = was; poly = p && preset.poly; silence(); keepPoly(); };
         editing = true;
         all = false;
-        if (poly) { poly = false; keepPoly(); }
+        leavePoly();
         refresh();
     }
 
@@ -372,7 +375,7 @@ final class ProTuner extends Tuner {
     /** A tap on one of the twelve notes: only this one from now on; the same tap again: all of them. */
     void pickNote(int m) {
         if (!auto && midi == m) auto = true;
-        else { midi = m; auto = false; }
+        else { midi = m; auto = false; leavePoly(); }
         aim();
     }
 

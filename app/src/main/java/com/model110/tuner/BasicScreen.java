@@ -27,7 +27,7 @@ final class BasicScreen extends Screen {
         built = tuner.preset;
         stage = new Stage(tr, tuner);
         stage.flat = tr.getString(R.string.flat); stage.sharp = tr.getString(R.string.sharp); stage.good = tr.getString(R.string.in_tune);
-        stage.ready = tr.getString(R.string.ready); stage.hint = tr.getString(low() ? R.string.bass_hint : R.string.poly_hint); stage.paused = tr.getString(R.string.muted); stage.pausedHint = tr.getString(R.string.muted_hint);
+        stage.ready = tr.getString(R.string.ready); stage.hint = tr.getString(tuner.chromatic() ? R.string.tones_hint : low() ? R.string.bass_hint : R.string.poly_hint); stage.paused = tr.getString(R.string.muted); stage.pausedHint = tr.getString(R.string.muted_hint);
         int which = which();
         stage.toolName = tr.getString(INSTRUMENTS[which]);
         addView(stage);
@@ -121,7 +121,7 @@ final class BasicScreen extends Screen {
         int fw = r - l, fh = b - t;
         if (fw == 0 || fh == 0) return;
         float w = (fw - bars[0] - bars[2]) / dp, h = (fh - bars[1] - bars[3]) / dp;
-        Tool tool = Tool.of(tuner.preset, set.look);
+        Tool tool = Tool.of(tuner.preset, set.look, theme.light);
         place = Place.basic(w, h, set.look != Settings.SMART, tool == null ? 0 : tool.scale, tool == null ? 0 : tool.low, tool == null ? 0 : tool.middle, tool != null && tool.kalimba, mono == null ? 112 : 188);
         float u = place.u;
         row(place.barLeft, place.barRight, place.barTop, u, place.wide);
@@ -133,7 +133,7 @@ final class BasicScreen extends Screen {
         stage.show(theme, place, bars[0] / dp, bars[1] / dp);
         trays.layout(0, 0, fw, fh);
         trays.invalidate();                                    // it draws by the keys' places, not by its own size
-        if (set.look == Settings.SMART && tool != null && tool.kalimba) for (Key k : new Key[] {tile, down, up, kind, gear, reset}) k.ground(place.tool == null ? Key.ON_SCENE : place.wide ? Key.ON_EDGE : Key.ON_WOOD);
+        if (set.look == Settings.SMART && tool != null && tool.kalimba) for (Key k : new Key[] {tile, down, up, kind, gear, reset}) k.ground(place.tool == null ? Key.ON_SCENE : place.wide || place.tile.l < place.tool.x(14) ? Key.ON_EDGE : Key.ON_WOOD);
         halves(place.tier, basic, pro, 8, u);
         if (mono != null) halves(place.voices, mono, poly, 7, u); else at(only, place.voices.l, place.voices.t, place.voices.r, place.voices.b);
         at(tile, place.tile); at(down, place.down); at(up, place.up); at(kind, place.kind); at(gear, place.gear); at(reset, place.reset);

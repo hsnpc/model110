@@ -47,7 +47,7 @@ final class ProPages {
     // ---- settings ----
 
     /** @param again puts the same tab together anew, after a change that shows elsewhere on it */
-    View rows(int tab, Runnable again) {
+    LinearLayout rows(int tab, Runnable again) {
         LinearLayout l = kit.column();
         Settings.Pro o = my();
         if (tab == 0) display(l, o, again); else if (tab == 1) tuning(l, o); else if (tab == 2) notes(l, o, again); else sound(l, o, again);
@@ -59,7 +59,7 @@ final class ProPages {
         l.addView(kit.row(t(R.string.theme), null, kit.choice(s.theme, i -> { s.theme = i; sheets.later(); }, t(R.string.theme_system), t(R.string.theme_light), t(R.string.theme_dark))));
         l.addView(kit.row(t(R.string.look), null, kit.choice(o.look, i -> { o.look = i; sheets.later(); }, t(R.string.look_smart), t(R.string.look_handy))));
         l.addView(kit.row(t(R.string.size), null, kit.choice(o.size, i -> { o.size = i; app.relayout(); changed(); }, t(R.string.size_view), t(R.string.size_even), t(R.string.size_keys))));
-        l.addView(kit.row(t(R.string.angle), null, kit.slider(o.angle, 0, 360, 15, v -> v + "°", v -> { o.angle = v; app.relayout(); changed(); }, t(R.string.angle))));
+        l.addView(kit.row(t(R.string.angle), null, kit.slider(o.angle, 0, 360, 15, -1, v -> v + "°", v -> { o.angle = v; app.relayout(); changed(); }, t(R.string.angle))));
         l.addView(kit.row(t(R.string.bands), null, kit.choice(o.threeBands ? 1 : 0, i -> { o.threeBands = i == 1; changed(); }, "1f–4f", "1f·2f·4f")));
         boolean line = tuner.line();
         ViewGroup d = kit.choice(tuner.digits(), i -> { tuner.setDigits(i); changed(); }, "1", "0.1", "0.01");
@@ -94,8 +94,7 @@ final class ProPages {
         value.setOnFocusChangeListener((v, has) -> { if (!has) written.run(); });
         value.setOnEditorActionListener((v, action, e) -> { app.hideKeyboard(); return true; });      // that takes the focus away
         LinearLayout top = new LinearLayout(tr);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(kit.text(t(R.string.a4), 15, Pen.MEDIUM, theme.ink), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        top.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         Key less = new Key(tr).look(theme, Key.ON_SHEET, Key.MAIN, 12, 5, 5, 12).icon(Shapes.MINUS, 19).pad(0, 4), more = new Key(tr).look(theme, Key.ON_SHEET, Key.MAIN, 5, 12, 12, 5).icon(Shapes.PLUS, 19).pad(0, 4);
         less.does("−0.1 Hz", () -> { app.click(false); to.accept(o.a4 - .1); }).repeats(() -> to.accept(o.a4 - .1));
         more.does("+0.1 Hz", () -> { app.click(false); to.accept(o.a4 + .1); }).repeats(() -> to.accept(o.a4 + .1));
@@ -107,7 +106,7 @@ final class ProPages {
         hertz.setPadding(0, 0, kit.px(6), 0);
         top.addView(hertz);
         top.addView(more, new LinearLayout.LayoutParams(kit.px(48), kit.px(48)));
-        ref.addView(top);
+        ref.addView(new Named(kit.text(t(R.string.a4), 15, Pen.MEDIUM, theme.ink), top));
         ref.addView(ruler, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, kit.px(52)));
         for (int i = 0; i < REFERENCES.length; i++) {
             double v = REFERENCES[i];
@@ -127,9 +126,30 @@ final class ProPages {
         l.addView(kit.row(t(R.string.green), null, kit.toggle(o.green, v -> { o.green = v; changed(); }, t(R.string.green))));
     }
 
+    /** Words with keys behind them; the keys stand below where the longest word would have to be broken. */
+    private final class Named extends LinearLayout {
+        private final TextView words;
+        private final View keys;
+        Named(TextView words, View keys) { super(tr); this.words = words; this.keys = keys; addView(words); addView(keys); }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            keys.measure(0, 0);
+            float longest = 0;
+            for (String s : words.getText().toString().split(" ")) longest = Math.max(longest, words.getPaint().measureText(s));
+            boolean below = longest > MeasureSpec.getSize(ws) - keys.getMeasuredWidth();
+            setOrientation(below ? VERTICAL : HORIZONTAL);
+            LayoutParams a = new LayoutParams(below ? LayoutParams.MATCH_PARENT : 0, LayoutParams.WRAP_CONTENT, below ? 0 : 1), b = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            a.gravity = Gravity.CENTER_VERTICAL;
+            b.gravity = below ? Gravity.END : Gravity.CENTER_VERTICAL;
+            words.setLayoutParams(a);
+            keys.setLayoutParams(b);
+            super.onMeasure(ws, hs);
+        }
+    }
+
     private void notes(LinearLayout l, Settings.Pro o, Runnable again) {
         Preview p = new Preview(tr);
-        l.addView(kit.row(t(R.string.names), null, kit.choice(o.naming, i -> { o.naming = i; changed(); p.invalidate(); }, "C D E", "Do Re Mi", t(R.string.german))));
+        l.addView(kit.row(t(R.string.names), null, kit.choice(o.naming, i -> { o.naming = i; changed(); p.invalidate(); }, t(R.string.english), t(R.string.solfege), t(R.string.german))));
         l.addView(kit.row(t(R.string.signs), null, kit.choice(o.signs, i -> { o.signs = i; if (o.white != Notes.USUAL && o.white != i) { o.white = Notes.USUAL; again.run(); } changed(); p.invalidate(); }, t(R.string.signs_usual), "♯", "♭")));
         l.addView(kit.row(t(R.string.white), null, kit.choice(o.white, i -> { o.white = i; if (i != Notes.USUAL && o.signs != i) { o.signs = i; again.run(); } changed(); p.invalidate(); }, t(R.string.signs_usual), "E♯ B♯", "C♭ F♭")));
         l.addView(p, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, kit.px(46)));
@@ -143,14 +163,11 @@ final class ProPages {
     private void sound(LinearLayout l, Settings.Pro o, Runnable again) {
         Settings s = app.settings();
         l.addView(sheets.input());
-        boolean out = tuner.outside;
-        ViewGroup kind = kit.choice(tuner.line() ? 1 : 0, i -> { o.line = i == 1; changed(); again.run(); }, t(R.string.kind_mic), t(R.string.kind_line));
-        if (out) for (int i = 0; i < 2; i++) kind.getChildAt(i).setEnabled(false);
-        l.addView(kit.row(t(R.string.kind), null, kind));
+        if (tuner.outside) l.addView(kit.row(t(R.string.kind), null, kit.choice(o.line ? 1 : 0, i -> { o.line = i == 1; changed(); again.run(); }, t(R.string.kind_mic), t(R.string.kind_line))));
         ViewGroup noise = kit.choice(o.strong && !tuner.line() ? 1 : 0, i -> { o.strong = i == 1; changed(); }, t(R.string.noise_normal), t(R.string.noise_strong));
         if (tuner.line()) noise.getChildAt(1).setEnabled(false);
         l.addView(kit.row(t(R.string.noise), tuner.line() ? t(R.string.noise_line) : null, noise));
-        l.addView(kit.row(t(R.string.gate), null, kit.slider(o.gate, -75, -25, 1, v -> "−" + -v + " dB", v -> { o.gate = v; changed(); }, t(R.string.gate))));
+        l.addView(kit.row(t(R.string.gate), null, kit.slider(o.gate, -75, -25, 1, new Settings.Pro().gate, v -> "−" + -v + " dB", v -> { o.gate = v; changed(); }, t(R.string.gate))));
         l.addView(kit.row(t(R.string.low_advice), t(R.string.low_note), kit.toggle(o.lowNote, v -> { o.lowNote = v; changed(); }, t(R.string.low_advice))));
         l.addView(kit.row(t(R.string.clicks), null, kit.toggle(s.click, v -> { s.click = v; changed(); }, t(R.string.clicks))));
         l.addView(kit.row(t(R.string.volume_all), null, kit.slider(s.volume, v -> { s.volume = v; changed(); }, t(R.string.volume_all))));
@@ -160,14 +177,17 @@ final class ProPages {
     private final class Ruler extends View {
         private static final float STEP = 8;
         private final Pen pen = new Pen();
-        private float from;
+        private float from, high;
+        private boolean mine;                                              // it goes sideways; up and down scrolls the page
         private double start;
         java.util.function.DoubleConsumer moved;
         Ruler(Context c) { super(c); setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO); }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { from = e.getX(); start = my().a4; getParent().requestDisallowInterceptTouchEvent(true); }
-            else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) { double v = Math.max(390, Math.min(490, Math.round((start - (e.getX() - from) / kit.dp / STEP * .1) * 10) / 10.)); if (v != my().a4) moved.accept(v); }
+            float dx = Math.abs(e.getX() - from);
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { from = e.getX(); high = e.getY(); mine = false; }
+            else if (!mine && dx > kit.px(6) && dx > Math.abs(e.getY() - high)) { mine = true; from = e.getX(); start = my().a4; getParent().requestDisallowInterceptTouchEvent(true); }
+            else if (mine && e.getActionMasked() == MotionEvent.ACTION_MOVE) { double v = Math.max(390, Math.min(490, Math.round((start - (e.getX() - from) / kit.dp / STEP * .1) * 10) / 10.)); if (v != my().a4) moved.accept(v); }
             return true;
         }
 

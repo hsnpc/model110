@@ -13,6 +13,7 @@ class Tuner {
     static final int STEPPED = 0, PICK_FIRST = 1, AT_LIMIT = 2;    // answers of step()
     static final double SHOWN_IDLE = .22;                          // brightness left when nothing sounds
     static final int LOW = 12, HIGH = 108;                         // C0 to C8
+    static final int TONES = 8;                                    // so many at most when Poly listens for every tone, as the engine's maxPolyStrings
 
     /** Told when something besides needle and strobe changed: another string, a mark, a mode. */
     interface Listener { void changed(); }
@@ -32,15 +33,19 @@ class Tuner {
     boolean inTune;
     final double[] bars = new double[4], barGlow = {SHOWN_IDLE, SHOWN_IDLE, SHOWN_IDLE, SHOWN_IDLE};   // strobe: travelled bars (0 to 1) and brightness of each harmonic
 
+    // Of every string; without strings of the places 0 to TONES - 1, on which the tones that sound are shown. A tone keeps its place while it sounds.
     final int[] polyStatus = new int[Frame.MAX_STRINGS];
     final double[] polyCents = new double[Frame.MAX_STRINGS];
     final boolean[] polyInTune = new boolean[Frame.MAX_STRINGS];
+    final int[] toneMidi = new int[TONES];                         // the note the tone at each place goes by
+    private final double[] toneSince = new double[TONES], toneSeen = new double[TONES];      // when it came, and when it was last heard
+    private static final double HOLD = 300;                        // ms a tone may be gone before it leaves the screen, but no longer than it had been there: a real one comes back, a wrong one was short
 
     private double clarity;
     private final int[] partial = {-1, -1, -1, -1};                // -1: the engine reported none
     private final double[] partialCents = new double[4], partialSure = new double[4], partialShown = new double[4];
 
-    private double last = Double.NaN, lastHeard = -1e9;
+    private double last = Double.NaN, lastHeard = -1e9, lastPoly = -1e9;      // the last: when Poly had a report
     private long lastSequence;
     private int streak;
     private boolean fresh;                                         // a new report or a tap since the last tick
@@ -94,6 +99,15 @@ class Tuner {
 
     boolean chromatic() { return preset.strings.length == 0; }
 
+    /**
+     * Poly without strings: every tone that sounds is listened for, whatever makes it. A screen then asks for the places i from 0 to TONES - 1:
+     * polySide(i) is 2 where no tone is, 3 where one sounds but how high is only about known, else -1, 0, 1 for too low, in tune, too high;
+     * toneName(i) and toneMidi[i] are the note it goes by, polyCents[i] how far beside it (56 at most), toneHz(i) the frequency.
+     * A tone keeps its place while it sounds and finds it again within half a second. The places are in no order: sort by toneHz.
+     * As with strings nothing is told by heard, shown, needle and midi.
+     */
+    boolean everyTone() { return poly && chromatic(); }
+
     int shift(int i) { int[] s = steps.get(preset.id); return s == null ? 0 : s[i]; }
 
     int midi(int i) { return preset.strings[i].midi + shift(i); }
@@ -125,6 +139,7 @@ class Tuner {
         set.preset = p.id;
         poly = set.poly && p.poly;
         set.poly = poly;
+        silence();
         release();
     }
 
@@ -132,16 +147,22 @@ class Tuner {
         poly = on && preset.poly;
         keepPoly();
         if (poly) auto = true;
-        Arrays.fill(polyStatus, Frame.MISSING);
+        silence();
         aim();
     }
+
+    /** What Poly showed is no longer true: other strings, or none, are listened for. */
+    void silence() { Arrays.fill(polyStatus, Frame.MISSING); }
 
     /** A tap on a string: only this one from now on; the same tap again: all of them. */
     void pick(int i) {
         if (sel == i && !auto && !poly) auto = true;
-        else { sel = i; auto = false; if (poly) { poly = false; keepPoly(); } }
+        else { sel = i; auto = false; leavePoly(); }
         aim();
     }
+
+    /** One note was chosen by hand: only that one is listened for. */
+    void leavePoly() { if (poly) { poly = false; keepPoly(); } }
 
     /** Listens for every string again. */
     void letGo() { if (!auto) { auto = true; aim(); } }
@@ -183,7 +204,7 @@ class Tuner {
 
     void setMuted(boolean on) {
         muted = on;
-        if (on) quiet();
+        if (on) { quiet(); silence(); }
         fresh = true;
         listener.changed();
     }
@@ -192,7 +213,7 @@ class Tuner {
         listening = on;
         quiet();
         cents = shown = 0;
-        Arrays.fill(polyStatus, Frame.MISSING);
+        silence();
         fresh = true;
     }
 
@@ -259,8 +280,8 @@ class Tuner {
     // ---- what the engine reports ----
 
     void report(Frame f, double now) {
-        if (!f.ok || f.muted) return;
-        if (f.poly) { polyReport(f); return; }
+        if (!f.ok || f.muted || muted) return;                     // the last word: a report made just before the tap still speaks of sound
+        if (f.poly) { polyReport(f, now); return; }
         if (f.status != Frame.TRACKED || Double.isNaN(f.hz)) {
             if (now - lastHeard > patience()) quiet();
             return;
@@ -294,27 +315,46 @@ class Tuner {
             if (!fixed() && f.matched >= 0 && f.matched < preset.strings.length && f.matched != sel) { sel = f.matched; listener.changed(); }
             midi = midi(sel);
         } else if (!fixed()) {
-            double hz = f.targetHz > 0 ? f.targetHz : f.hz;
-            int m = (int) Math.max(LOW, Math.min(HIGH, Math.round(69 + 12 * Math.log(hz / a4()) / Math.log(2))));
+            int m = noteAt(f.targetHz > 0 ? f.targetHz : f.hz);
             if (m != midi) { midi = m; listener.changed(); }
         }
     }
 
-    private void polyReport(Frame f) {
-        for (int i = 0; i < preset.strings.length; i++) {
-            int st = i < f.strings ? f.stringStatus[i] : Frame.MISSING;
+    /** Strings of the preset, or places for tones. */
+    private int lanes() { return chromatic() ? TONES : preset.strings.length; }
+
+    private void polyReport(Frame f, double now) {
+        lastPoly = now;
+        for (int i = 0; i < lanes(); i++) {
+            int n = f.find(i, chromatic()), st = n < 0 ? Frame.MISSING : f.stringStatus[n];
+            if (chromatic()) {
+                if (st == Frame.MISSING && now - toneSeen[i] < Math.min(HOLD, toneSeen[i] - toneSince[i])) continue;
+                if (st != Frame.MISSING) { if (polyStatus[i] == Frame.MISSING) toneSince[i] = now; toneSeen[i] = now; }
+            }
             boolean known = measured(i);
             if (st != polyStatus[i]) fresh = true;
             polyStatus[i] = st;
-            if (!measured(i)) continue;
-            double to = Math.max(-50, Math.min(50, f.stringCents[i])), from = known ? polyCents[i] : to;
+            if (st == Frame.MISSING || Double.isNaN(f.stringCents[n])) continue;
+            double to = f.stringCents[n];
+            if (chromatic()) {
+                int m = noteAt(f.stringTarget[n]);
+                known &= m == toneMidi[i];                         // another note is written at once
+                toneMidi[i] = m;
+            } else to = Math.max(-50, Math.min(50, to));
+            double from = known ? polyCents[i] : to;
             polyCents[i] = from + (to - from) * .78;
             fresh = true;
         }
     }
 
+    private int noteAt(double hz) { return (int) Math.max(LOW, Math.min(HIGH, Math.round(69 + 12 * Math.log(hz / a4()) / Math.log(2)))); }
+
     /** Does the string sound, and is it known how high? */
     boolean measured(int i) { return polyStatus[i] == Frame.TRACKED || polyStatus[i] == Frame.AMBIGUOUS; }
+
+    /** Hertz of the tone at place i; while it is not measured only about right. */
+    double toneHz(int i) { return Notes.hz(toneMidi[i], a4(), polyCents[i]); }
+    Notes.Name toneName(int i) { return name(toneMidi[i]); }
 
     /** Side a string is off in POLY: -1 too low, 1 too high, 0 in tune; 2: it does not sound, 3: it does, but how high cannot be told. */
     int polySide(int i) { return !measured(i) ? polyStatus[i] == Frame.UNMEASURED ? 3 : 2 : polyInTune[i] ? 0 : polyCents[i] < 0 ? -1 : 1; }
@@ -329,6 +369,7 @@ class Tuner {
         double dt = Double.isNaN(last) ? 0 : Math.max(0, Math.min(.05, (now - last) / 1000)), f = dt * 60;    // the shares below were chosen at 60 pictures a second
         last = now;
         if (heard && now - lastHeard > patience()) { quiet(); fresh = true; }
+        if (poly && now - lastPoly > 500) { silence(); fresh = true; lastPoly = now; }       // the reports have stopped
         boolean idle = !(listening && heard), draw = fresh || !resting(idle);
         fresh = false;
 
@@ -337,7 +378,7 @@ class Tuner {
         shown += ((idle ? 0 : cents) - shown) * ease(idle ? .18 : .72, f);
         turnStrobe(idle, dt, f);
         lock(idle, dt);
-        for (int i = 0; i < preset.strings.length; i++) {
+        for (int i = 0; i < lanes(); i++) {
             double a = Math.abs(polyCents[i]);
             if (!measured(i)) polyInTune[i] = false;
             else if (window() == 0) polyInTune[i] = false;
