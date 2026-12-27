@@ -212,7 +212,7 @@ final class Kit {
         @Override protected void onDraw(Canvas c) {
             c.scale(dp, dp);
             float y = getHeight() / dp / 2, e = end(), unit = (e - 18) / at(most), x = 9 + unit * at(value), m = 9 + unit * at(usual);
-            if (usual >= least) c.drawLine(m, y - 12.5f, m, y + 12.5f, pen.line(theme.faint, 1.6f));
+            if (usual >= least) c.drawLine(m, y + 11.5f, m, y + 16, pen.line(theme.faint, 1.6f));      // below the track and the knob, touching neither
             c.drawRoundRect(pen.box(0, y - 1.7f, e, y + 1.7f), 1.7f, 1.7f, pen.fill(theme.track));
             c.drawRoundRect(pen.box(0, y - 1.7f, x, y + 1.7f), 1.7f, 1.7f, pen.fill(theme.ink));
             c.drawCircle(x, y, isFocused() ? 10.5f : 8.5f, pen.fill(theme.ink));
