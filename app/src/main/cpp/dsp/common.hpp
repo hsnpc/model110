@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
-#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -13,10 +12,6 @@ namespace model110::detail {
 inline constexpr double tau = 6.2831853071795864769;
 inline constexpr double minDbfs = -120.0;
 inline constexpr std::size_t ringSize = 16384;
-inline constexpr std::size_t shortSize = 1024;
-inline constexpr std::size_t middleSize = 2048;
-inline constexpr std::size_t longSize = 4096;
-inline constexpr std::size_t maxHarmonics = 20;
 
 inline double cents(double hz, double target) {
     return 1200.0 * std::log2(hz / target);
@@ -30,11 +25,6 @@ inline double linearToDbfs(double linear) {
 inline Pitch tracked(double hz, double target) {
     return {Detection::tracked, target, hz, cents(hz, target)};
 }
-
-struct FreezeMask {
-    std::array<double, maxPolyStrings> hz{};
-    std::size_t count = 0;
-};
 
 inline void populateEmptyHarmonics(std::array<Harmonic, harmonicCount>& h) noexcept {
     for (std::size_t i = 0; i < harmonicCount; ++i) {
@@ -52,8 +42,21 @@ inline bool insideChromaticRange(double hz, double referenceHz) noexcept {
            hz <= referenceHz * std::exp2((lastChromaticMidi - 69 + margin) / 12.0);
 }
 
+// The semitone nearest to a pitch, from C0 to C8.
+inline double nearestSemitone(double hz, double referenceHz) noexcept {
+    const double n = std::clamp(std::round(12.0 * std::log2(hz / referenceHz)), firstChromaticMidi - 69.0, lastChromaticMidi - 69.0);
+    return referenceHz * std::exp2(n / 12.0);
+}
+
+// What a pitch goes by: the nearest of the pitches that have a name. Between two
+// of them it keeps the one it had (0: none) until 56 % of the way.
+template <class Nearest>
+double nameFor(double hz, double had, const Nearest& nearest) noexcept {
+    const auto apart = [](double a, double b) { return std::abs(cents(a, b)); };
+    const double best = nearest(hz), kept = had > 0.0 ? nearest(had) : best;
+    return apart(hz, kept) <= 0.56 * apart(best, kept) ? kept : best;
+}
+
 Config validate(Config config);
-bool computeLowPolyWindow(const Config& config) noexcept;
-double computeEffectiveLowerHz(const Config& config) noexcept;
 
 }  // namespace model110::detail

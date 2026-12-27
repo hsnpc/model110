@@ -2,62 +2,57 @@
 
 namespace model110 {
 
-using detail::computeLowPolyWindow;
 using detail::validate;
 
 Tuner::Impl::Impl(Config config)
-    : ctx_(validate(config)),
-      input_(ctx_.config_.sampleRate),
-      mono_(ctx_, input_),
-      strings_(ctx_.config_),
-      useLowPolyWindow_(computeLowPolyWindow(ctx_.config_)) {}
+    : ctx_(validate(config)), input_(ctx_.config_.sampleRate), mono_(ctx_, input_), poly_(ctx_, input_) {}
 
 void Tuner::Impl::updateConfig(Config next) {
     next = validate(next);
     const bool rateChanged = next.sampleRate != ctx_.config_.sampleRate, modeChanged = next.mode != ctx_.config_.mode;
     if (rateChanged) input_.setSampleRate(next.sampleRate);
-    ctx_.config_ = next;
-    ctx_.gate_ = std::pow(10.0, next.gateDbfs / 20.0);
-    useLowPolyWindow_ = computeLowPolyWindow(next);
-    strings_.updateConfig(next);
+    ctx_.set(next);
+    poly_.configure();
     if (rateChanged) reset();
     else if (modeChanged) {  // neither mode hears what sounds in the other
         mono_.reset();
-        forgetStrings();
+        poly_.reset();
     }
 }
 
-void Tuner::Impl::setMuted(bool muted) noexcept {
-    if (muted && !muted_) {
-        strings_.lostSignal();
-        ctx_.attackBlankHops_ = 0;
-    }
-    muted_ = muted;
-}
-
-void Tuner::Impl::forgetStrings() {
-    strings_.reset();
-    ctx_.forget();
-    polyFreezeTailHops_ = idleSilenceHops_ = 0;
+Frame Tuner::Impl::analyse(const detail::Hop& hop) noexcept {
+    Frame result;
+    result.sequence = ++sequence_;
+    result.inputSamples = result.centerSample = input_.inputSamples_;
+    result.rms = hop.rms;
+    result.rmsDbfs = detail::linearToDbfs(hop.rms);
+    result.peakDbfs = detail::linearToDbfs(hop.peak);
+    result.clipped = hop.clipped;
+    result.muted = muted_;
+    result.mode = result.activeMode = ctx_.config_.mode;
+    detail::populateEmptyHarmonics(result.harmonics);
+    if (ctx_.config_.mode == Mode::mono) mono_.analyse(result);
+    else poly_.analyse(result);
+    return result;
 }
 
 void Tuner::Impl::push(const float* pcm, std::size_t count, const Receiver& receive) {
     if ((!pcm && count) || !receive) throw std::invalid_argument("PCM buffer and receiver required");
     detail::Hop hop{};
-    while (input_.consume(pcm, count, hop)) receive(analyse(hop.rms, hop.peak, hop.clipped));
+    while (input_.consume(pcm, count, hop)) receive(analyse(hop));
 }
 
 void Tuner::Impl::push(const float* pcm, std::size_t count, FrameCallback callback, void* userData) {
     if ((!pcm && count) || !callback) throw std::invalid_argument("PCM buffer and callback required");
     detail::Hop hop{};
-    while (input_.consume(pcm, count, hop)) callback(analyse(hop.rms, hop.peak, hop.clipped), userData);
+    while (input_.consume(pcm, count, hop)) callback(analyse(hop), userData);
 }
 
 void Tuner::Impl::reset() {
     input_.reset();
-    ctx_.sequence_ = 0;
+    sequence_ = 0;
     mono_.reset();
-    forgetStrings();
+    poly_.reset();
 }
 
 Tuner::Tuner(Config config) : impl_(std::make_unique<Impl>(config)) {}

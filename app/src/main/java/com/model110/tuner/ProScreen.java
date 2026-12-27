@@ -42,7 +42,7 @@ final class ProScreen extends Screen {
         addView(strings = new Strings(tr, tuner));
         addView(nut = new Nut(tr));
         addView(meter = new Meter(tr, tuner));
-        meter.flat = t(R.string.flat); meter.sharp = t(R.string.sharp); meter.good = t(R.string.in_tune); meter.ready = t(R.string.ready); meter.hint = t(R.string.poly_hint);
+        meter.flat = t(R.string.flat); meter.sharp = t(R.string.sharp); meter.good = t(R.string.in_tune); meter.ready = t(R.string.ready); meter.hint = t(R.string.poly_hint); meter.freeHint = t(R.string.tones_hint);
         meter.paused = t(R.string.muted); meter.pausedHint = t(R.string.muted_hint); meter.target = t(R.string.target); meter.measured = t(R.string.measured); meter.sounds = t(R.string.sounds); meter.low = t(R.string.low_note); meter.lowHint = t(R.string.low_note_hint);
         meter.setOnTouchListener((v, e) -> tapped(e));
         addTop();
@@ -223,9 +223,9 @@ final class ProScreen extends Screen {
         c.drawCircle(on ? x + sw - 7.8f : x + 7.8f, y, 5.6f, p.fill(on ? theme.onInk : handy ? theme.light ? 0xFFFFFFFF : 0xFF9AA6BD : ink));
     }
 
-    /** Mono only, and why: too many strings to be told apart, or none. */
+    /** Mono only, and why: too many strings to be told apart, or a single one. */
     private void onlyFace(Canvas c, Pen p, RectF r, int ink, int quiet) {
-        String a = t(R.string.mono_only), b = tuner.chromatic() ? t(R.string.chromatic) : count(tuner.preset.strings.length);
+        String a = t(R.string.mono_only), b = count(tuner.preset.strings.length);
         float big = 14 * Math.min(1, (r.width() - 8) / p.width(a, Pen.MEDIUM, 14)), small = Math.min(11.5f, r.height() * .28f), y = r.centerY();
         if (r.height() < 34) { p.text(c, a, r.centerX(), y + big * .355f, .5f, Pen.MEDIUM, big, ink); return; }
         p.text(c, a, r.centerX(), y - 1, .5f, Pen.MEDIUM, big, ink);
@@ -289,7 +289,7 @@ final class ProScreen extends Screen {
         chroma.invalidate();
         mono.on(!tuner.poly); poly.on(tuner.poly);
         mono.setVisibility(can ? VISIBLE : GONE); poly.setVisibility(can ? VISIBLE : GONE); only.setVisibility(can ? GONE : VISIBLE);
-        only.setContentDescription(t(R.string.mono_only) + ", " + (chr ? t(R.string.chromatic) : count(shown.strings.length)));
+        only.setContentDescription(t(R.string.mono_only) + ", " + count(shown.strings.length));
         only.invalidate();
         a4.setContentDescription(tr.getString(R.string.a4) + " " + String.format(Locale.ROOT, "%.1f Hz", set.pro.a4));
         a4.invalidate();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dsp/strikes.hpp"
 #include "mono/pitch_meter.hpp"
 #include "mono/yardstick.hpp"
 
@@ -31,8 +32,7 @@ public:
 
 private:
     using Ring = std::array<float, ringSize>;
-    static constexpr std::size_t bands = 8, history = 512, fftSize = 8192, bins = fftSize / 2;
-    using Levels = std::array<double, bands>;
+    static constexpr std::size_t fftSize = 8192, bins = fftSize / 2;
     using Magnitudes = std::vector<float>;
 
     double seconds(std::size_t samples) const noexcept { return static_cast<double>(samples) / rate_; }
@@ -40,9 +40,6 @@ private:
     double upper() const noexcept { return std::min(5300.0, rate_ * 0.44); }
     void setRate(double rate) noexcept;
 
-    // strikes: all bands rise together
-    void frame(const Ring& ring, std::uint64_t start) noexcept;
-    double rise(std::uint64_t i) const noexcept;
     void watch(const Ring& ring, std::uint64_t end) noexcept;
 
     // The spectrum of a stretch of sound, a steady tone reading the same whatever the length.
@@ -81,12 +78,10 @@ private:
     bool remains(const Ring& ring, std::uint64_t end) noexcept;
 
     double rate_ = 0.0;
-    std::size_t step_ = 60, shortWin_ = 360, least_ = 960, longWin_ = 4080;
-    RealFft quick_{1024}, fft_{fftSize};
-    std::vector<float> taper_, quickOut_, window_, longWindow_;     // smooth windows of the two usual lengths
-    std::uint64_t next_ = 0, frames_ = 0;
-    std::array<Levels, history> level_{};
-    std::array<double, history> rise_{};
+    std::size_t step_ = 60, least_ = 960, longWin_ = 4080;
+    RealFft fft_{fftSize};
+    std::vector<float> taper_, window_, longWindow_;     // smooth windows of the two usual lengths
+    Strikes strikes_{};
 
     std::uint64_t lastStrike_ = 0;
     double lastRise_ = 0.0;

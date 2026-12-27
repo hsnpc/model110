@@ -11,8 +11,8 @@ Config validate(Config config) {
         throw std::invalid_argument("invalid sample rate, A4 reference, gate, or lock parameter");
     }
     if (config.mode == Mode::poly) {
-        if (config.stringCount < 2 || config.stringCount > maxPolyStrings) {
-            throw std::invalid_argument("POLY requires two to eight strings");
+        if (config.stringCount == 1 || config.stringCount > maxPolyStrings) {
+            throw std::invalid_argument("POLY takes two to eight strings, or none for every tone");
         }
     } else if (config.stringCount > maxMonoStrings) {
         throw std::invalid_argument("MONO supports at most 49 preset string targets");
@@ -28,21 +28,6 @@ Config validate(Config config) {
         }
     }
     return config;
-}
-
-// The lowest strings need the long window.
-bool computeLowPolyWindow(const Config& config) noexcept {
-    for (std::size_t i = 0; i < std::min(config.stringCount, maxMonoStrings); ++i)
-        if (config.targetsHz[i] > 0.0 && config.targetsHz[i] < 61.0) return true;
-    return false;
-}
-
-double computeEffectiveLowerHz(const Config& config) noexcept {
-    if (config.stringCount == 0) return minAnalysisHz;
-    double lowest = config.targetsHz[0];
-    for (std::size_t i = 1; i < config.stringCount; ++i)
-        if (config.targetsHz[i] > 0.0) lowest = std::min(lowest, config.targetsHz[i]);
-    return std::max(minAnalysisHz, lowest * 0.74);
 }
 
 }  // namespace model110::detail

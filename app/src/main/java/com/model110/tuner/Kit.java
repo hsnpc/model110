@@ -65,6 +65,22 @@ final class Kit {
 
     LinearLayout column() { LinearLayout l = new LinearLayout(c); l.setOrientation(LinearLayout.VERTICAL); return l; }
 
+    /** What stands below each other in two columns instead, as equal in height as may be. @param wide room for both, in dp */
+    View halves(LinearLayout first, float wide) {
+        int n = first.getChildCount(), i = 0, all = 0, above = 0, gap = px(36), w = View.MeasureSpec.makeMeasureSpec((px(wide) - gap) / 2, View.MeasureSpec.EXACTLY);
+        int[] h = new int[n];
+        for (int k = 0; k < n; k++) { View v = first.getChildAt(k); int own = v.getLayoutParams().height; if (own <= 0) v.measure(w, 0); all += h[k] = own > 0 ? own : v.getMeasuredHeight(); }
+        while (above + h[i] / 2 < all / 2) above += h[i++];
+        if (i < n && h[i] <= px(2)) i++;                                       // a line does not begin a column
+        LinearLayout both = new LinearLayout(c), second = column();
+        while (first.getChildCount() > i) { View v = first.getChildAt(i); ViewGroup.LayoutParams p = v.getLayoutParams(); first.removeViewAt(i); second.addView(v, p); }
+        LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1), b = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        b.setMarginStart(gap);
+        both.addView(first, a);
+        both.addView(second, b);
+        return both;
+    }
+
     /** Name on the left, what can be set on the right; below each other where they do not fit side by side. */
     View row(CharSequence label, String note, View control) {
         Row r = new Row(c);
@@ -154,43 +170,49 @@ final class Kit {
     }
 
     /** 0 to 100, in steps of 5. */
-    View slider(int now, IntConsumer moved, CharSequence name) { return slider(now, 0, 100, 5, v -> v + "%", moved, name); }
+    View slider(int now, IntConsumer moved, CharSequence name) { return slider(now, 0, 100, 5, -1, v -> v + "%", moved, name); }
 
-    View slider(int now, int least, int most, int step, java.util.function.IntFunction<String> words, IntConsumer moved, CharSequence name) { return new Slider(c, now, least, most, step, words, moved, name); }
+    /** @param usual gets a mark, if it is one of the values, and a wider place than the others: easy to find, and its neighbours stay as easy to take as any value */
+    View slider(int now, int least, int most, int step, int usual, java.util.function.IntFunction<String> words, IntConsumer moved, CharSequence name) { return new Slider(c, now, least, most, step, usual, words, moved, name); }
 
     private final class Slider extends View {
         private int value;
         private float downX, downY;
         private boolean mine;
         private final int slop = android.view.ViewConfiguration.get(c).getScaledTouchSlop();
-        private final int least, most, step;
+        private final int least, most, step, usual;
+        private static final float WIDER = 3;                             // by so many steps
         private final java.util.function.IntFunction<String> words;
         private final Pen pen = new Pen();
         private final IntConsumer moved;
-        Slider(Context c, int now, int least, int most, int step, java.util.function.IntFunction<String> words, IntConsumer moved, CharSequence name) {
+        Slider(Context c, int now, int least, int most, int step, int usual, java.util.function.IntFunction<String> words, IntConsumer moved, CharSequence name) {
             super(c);
-            value = now; this.least = least; this.most = most; this.step = step; this.words = words; this.moved = moved;
+            value = now; this.least = least; this.most = most; this.step = step; this.usual = usual; this.words = words; this.moved = moved;
             setContentDescription(name);
             setFocusable(true);
         }
         @Override protected void onMeasure(int w, int h) { setMeasuredDimension(MeasureSpec.getSize(w), px(46)); }
         private float end() { return getWidth() / dp - 12 - Math.max(pen.width(words.apply(least), Pen.MEDIUM, 15), pen.width(words.apply(most), Pen.MEDIUM, 15)); }
+        /** Where a value stands, in steps from the beginning of the track; and the value that stands there. */
+        private float at(int v) { return (v - least) / (float) step + (usual < least || v < usual ? 0 : v == usual ? WIDER / 2 : WIDER); }
+        private int value(float at) { float u = usual < least ? Float.MAX_VALUE : (usual - least) / (float) step; return least + Math.round(at < u ? at : Math.max(u, at - WIDER)) * step; }
         private void set(int v) { v = Math.max(least, Math.min(most, v)); if (v == value) return; value = v; invalidate(); moved.accept(v); if (android.os.Build.VERSION.SDK_INT >= 30) setStateDescription(words.apply(v)); sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SELECTED); }
         @Override public boolean onTouchEvent(MotionEvent e) {
             // It follows the finger once that goes sideways, or on a tap: whoever wants to scroll the page must not change it, nor whoever taps on the number.
             int a = e.getActionMasked();
             if (a == MotionEvent.ACTION_DOWN) { downX = e.getX(); downY = e.getY(); mine = false; return downX / dp < end() + 10; }
-            float dx = Math.abs(e.getX() - downX);
-            if (!mine && a == MotionEvent.ACTION_MOVE && dx > slop && dx > Math.abs(e.getY() - downY)) { mine = true; getParent().requestDisallowInterceptTouchEvent(true); }
-            if (mine && a == MotionEvent.ACTION_MOVE || a == MotionEvent.ACTION_UP) {
-                set(least + Math.round((e.getX() / dp - 9) / (end() - 18) * (most - least) / step) * step);
+            float dx = Math.abs(e.getX() - downX), dy = Math.abs(e.getY() - downY);
+            if (!mine && a == MotionEvent.ACTION_MOVE && dx > slop && dx > dy) { mine = true; getParent().requestDisallowInterceptTouchEvent(true); }
+            if (mine && a == MotionEvent.ACTION_MOVE || a == MotionEvent.ACTION_UP && (mine || Math.max(dx, dy) <= slop)) {      // up and down on a page that need not be scrolled is no tap
+                set(value((e.getX() / dp - 9) / (end() - 18) * at(most)));
                 if (e.getActionMasked() == MotionEvent.ACTION_UP) click.run();
             }
             return true;
         }
         @Override protected void onDraw(Canvas c) {
             c.scale(dp, dp);
-            float y = getHeight() / dp / 2, e = end(), x = 9 + (e - 18) * (value - least) / (most - least);
+            float y = getHeight() / dp / 2, e = end(), unit = (e - 18) / at(most), x = 9 + unit * at(value), m = 9 + unit * at(usual);
+            if (usual >= least) c.drawLine(m, y + 11.5f, m, y + 16, pen.line(theme.faint, 1.6f));      // below the track and the knob, touching neither
             c.drawRoundRect(pen.box(0, y - 1.7f, e, y + 1.7f), 1.7f, 1.7f, pen.fill(theme.track));
             c.drawRoundRect(pen.box(0, y - 1.7f, x, y + 1.7f), 1.7f, 1.7f, pen.fill(theme.ink));
             c.drawCircle(x, y, isFocused() ? 10.5f : 8.5f, pen.fill(theme.ink));

@@ -12,7 +12,7 @@ final class Theme {
     int sharp, flat, good;                       // for text, needle and glow
     int[] sharpKey, flatKey, goodKey;            // for what lies on something bright
     int sharpInk, flatInk;
-    int pick; int[] pickKey;                     // the string chosen by hand: ring and line, and a kalimba key
+    int pick;                                    // the string chosen by hand: ring and line
     int moved, movedText;                        // a string whose note was moved by semitones: the plate with the number, and words on the background
     int[] shadow;                                // colour, and strength in percent of the dark one
     // things made of plastic: the body of the clip and the keys that go with it
@@ -30,7 +30,7 @@ final class Theme {
         t.sheet = new int[] {0xFF1A2437, 0xFF121A29}; t.sheetEdge = 0x29C9D6F2; t.sheetWeak = t.weak; t.sheetMain = t.main; t.line = 0x16C9D6F2; t.track = 0x38F1ECDD;
         t.sharp = 0xFFFFB85C; t.flat = 0xFF86B8FF; t.good = 0xFF7FE0A8;
         t.sharpKey = new int[] {0xFFFFC67C, 0xFFF39A3C}; t.flatKey = new int[] {0xFFA9CCFF, 0xFF6BA2F5}; t.goodKey = new int[] {0xFFA9F0C6, 0xFF62CC92}; t.sharpInk = 0xFF2A1A06; t.flatInk = 0xFF0B1A36;
-        t.pick = 0xFFAE8CFF; t.pickKey = new int[] {0xFF9F7BF5, 0xFFC9B3FF, 0xFFECE4FF}; t.moved = 0xFFCF2F6E; t.movedText = 0xFFFF8DB4;
+        t.pick = 0xFFAE8CFF; t.moved = 0xFFCF2F6E; t.movedText = 0xFFFF8DB4;
         t.shadow = new int[] {0xFF000000, 100};
         t.body = new int[] {0xFF24324F, 0xFF1D2A44, 0xFF141D31}; t.bodyEdge = new int[] {0xFF93A5C6, 0xFF4E5F81, 0xFF2C3A57, 0xFF0C1220}; t.sheen = 0x1FB4C6EA; t.bezel = new int[] {0xFF05080F, 0xFF0B111E};
         t.key = new int[] {0xFF2C3A57, 0xFF243049}; t.keyEdge = new int[] {0x30FFFFFF, 0x0DFFFFFF, 0x38000000}; t.soft = new int[] {0xFF1A2439, 0xFF172033}; t.softEdge = new int[] {0x1AFFFFFF, 0x08FFFFFF, 0x2E000000};
@@ -44,7 +44,7 @@ final class Theme {
         t.sheet = new int[] {0xFFFFFFFF, 0xFFF4F6F8}; t.sheetEdge = 0xE6FFFFFF; t.sheetWeak = 0x0F2A3038; t.sheetMain = 0x1D2A3038; t.line = 0x172A3038; t.track = 0x33242321;
         t.sharp = 0xFFAB4800; t.flat = 0xFF2459B0; t.good = 0xFF1B7F4E;
         t.sharpKey = new int[] {0xFFE06E10, 0xFFB95100}; t.flatKey = new int[] {0xFF4C86E0, 0xFF2A62BE}; t.goodKey = new int[] {0xFF2B9A62, 0xFF167546}; t.sharpInk = 0xFFFFF6EA; t.flatInk = 0xFFF3F8FF;
-        t.pick = 0xFF6E3FDB; t.pickKey = new int[] {0xFF8A5FEA, 0xFFBDA2FB, 0xFFE9DFFF}; t.moved = 0xFFC01F5E; t.movedText = 0xFFA8124B;
+        t.pick = 0xFF6E3FDB; t.moved = 0xFFC01F5E; t.movedText = 0xFFA8124B;
         t.shadow = new int[] {0xFF262B33, 40};
         t.body = new int[] {0xFFD8D5CF, 0xFFCECAC3, 0xFFB7B2A9}; t.bodyEdge = new int[] {0xFFFFFFFF, 0xFFF3F1EC, 0xFFD3CFC7, 0xFF8F8A80}; t.sheen = 0x66FFFFFF; t.bezel = new int[] {0xFF66625B, 0xFF837E75};
         t.key = new int[] {0xFFF1EFEA, 0xFFE1DED7}; t.keyEdge = new int[] {0xF2FFFFFF, 0x40FFFFFF, 0x598C877D}; t.soft = new int[] {0xFFD2CEC6, 0xFFC9C4BB}; t.softEdge = new int[] {0x80FFFFFF, 0x1FFFFFFF, 0x407C776D};

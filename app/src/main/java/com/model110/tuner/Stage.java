@@ -19,7 +19,7 @@ import android.view.View;
 final class Stage extends Board {
     private static final float TURN = 43.5f / 50, LCD_TURN = 45f / 50;             // degrees for a cent
     private static final float CX = 206;
-    private static final int LCD_INK = 0xFF18211D, PICKED_EDGE = 0xFF5F35C9;
+    private static final int LCD_INK = 0xFF18211D, PICKED_EDGE = 0xFF5F35C9, TUNED_EDGE = 0xFF157A48, BRASS = 583;                      // BRASS: the rod from which the keys of the kalimba swing
 
     private final Tuner tuner;
     private final Settings set;
@@ -43,10 +43,11 @@ final class Stage extends Board {
     /** What the picture says, for a screen reader. */
     String words() {
         if (tuner.muted) return paused + ", " + pausedHint;
-        if (tuner.poly && !tuner.chromatic()) {
+        if (tuner.poly) {
             StringBuilder s = new StringBuilder();
-            for (int i = 0; i < tuner.preset.strings.length; i++) if (side(i) != 2) s.append(s.length() > 0 ? ", " : "").append(tuner.name(tuner.midi(i))).append(' ').append(side(i) == 0 ? good : side(i) < 0 ? flat : sharp);
-            return s.length() > 0 ? s.toString() : waiting();
+            boolean free = tuner.chromatic();
+            for (int k = 0, n = free ? tones.count : tuner.preset.strings.length, i; k < n; k++) if (side(i = free ? tones.place[k] : k) < 2) s.append(s.length() > 0 ? ", " : "").append(free ? tuner.toneName(i).full() : tuner.name(tuner.midi(i)).toString()).append(' ').append(side(i) == 0 ? good : side(i) < 0 ? flat : sharp);
+            return s.length() > 0 ? s.toString() : free && notice.isEmpty() ? waiting() + ". " + hint : waiting();
         }
         if (idle()) return shownShift() != 0 && notice.isEmpty() ? waiting() + ", " + ready : waiting();
         Notes.Name n = tuner.name(tuner.midi);
@@ -55,7 +56,7 @@ final class Stage extends Board {
 
     void show(Theme theme, Place place, float offX, float offY) {
         this.theme = theme; this.place = place; this.offX = offX; this.offY = offY;
-        tool = Tool.of(tuner.preset, set.look);
+        tool = Tool.of(tuner.preset, set.look, theme.light);
         art = tool == null || place.tool == null ? null : Art.load(getContext(), tool.art);
         if (art != null) {
             Place.Fit f = place.tool;
@@ -69,13 +70,14 @@ final class Stage extends Board {
         if (art == null) return null;
         Art.Key k = art.keys.get(i);
         Place.Fit f = place.tool;
-        float y = tool.kalimba ? k.y - 38 : k.y;
-        return new float[] {f.x(k.x), f.y(y), (tool.kalimba ? 21.2f : 46) * f.s, (tool.kalimba ? 150 : 50) * f.s};
+        if (!tool.kalimba) return new float[] {f.x(k.x), f.y(k.y), 46 * f.s, 50 * f.s};
+        k.shape.computeBounds(bounds, true);                                               // the whole key, up to its number
+        return new float[] {f.x(k.x), f.y(bounds.centerY()), 21.2f * f.s, (bounds.height() + 6) * f.s};
     }
 
     /** The string whose lane of the poly graph is at this point of the window, or -1. */
     int laneAt(float x, float y) {
-        if (!tuner.poly || place == null) return -1;
+        if (!tuner.poly || place == null || tuner.chromatic()) return -1;
         int n = tuner.preset.strings.length;
         float s = place.meter.s, ax = (x / dp - offX - place.meter.dx) / s, ay = (y / dp - offY - place.meter.dy) / s, step = lane(n);
         int i = Math.round((ax - CX) / step + (n - 1) / 2f);
@@ -128,8 +130,7 @@ final class Stage extends Board {
             c.save();
             c.concat(toolAt);
             art.draw(c, theme, "under");
-            if (tool.kalimba) { art.draw(c, theme, "tines"); art.draw(c, theme, "rod"); }
-            else {
+            if (!tool.kalimba) {
                 for (int i = 0; i < tuner.preset.strings.length; i++) string(c, i, 0x38000000, true, 1);
                 for (int i = 0; i < tuner.preset.strings.length; i++) string(c, i, art.strings.get(i).color, false, 1);
                 art.draw(c, theme, "caps");
@@ -148,6 +149,9 @@ final class Stage extends Board {
             c.restore();
         }
         if (clip()) body(c);
+        if (art == null || !tool.kalimba) return;
+        c.concat(toolAt);                                                                 // its keys reach over the clamp
+        art.draw(c, theme, "tines", "rod");
     }
 
     private void string(Canvas c, int i, int color, boolean shade, float wider) {
@@ -246,10 +250,10 @@ final class Stage extends Board {
 
     // ---- the instrument ----
 
-    /** Side the string is off: -1 too low, 1 too high, 0 in tune, 2: nothing to say. */
+    /** Side the string is off: -1 too low, 1 too high, 0 in tune, 2: nothing to say, 3: it sounds, but how high is not known. */
     private int side(int i) {
         if (tuner.muted || !tuner.listening) return 2;
-        if (tuner.poly) return tuner.polyStatus[i] != Frame.TRACKED ? 2 : tuner.polyInTune[i] ? 0 : tuner.polyCents[i] < 0 ? -1 : 1;
+        if (tuner.poly) return tuner.polySide(i);
         if (!tuner.heard || i != tuner.sel) return 2;
         return tuner.inTune ? 0 : tuner.shown < 0 ? -1 : 1;
     }
@@ -264,18 +268,19 @@ final class Stage extends Board {
         c.concat(toolAt);
         for (int i = 0; i < n; i++) {
             int side = side(i);
-            boolean mark = side == 0 && set.green;
-            if (tool.kalimba) { if (side != 2 || picked(i)) tine(c, i, side); continue; }
-            if (side == 2 && !picked(i)) continue;
-            Art.Line l = art.strings.get(i);
-            int tone = side == 2 ? theme.pick : side == 0 && !set.green ? theme.light ? 0xFF2F2D2A : 0xFFF1ECDD : tone(side);
-            float w = l.width + .4f;
+            boolean done = tool.kalimba && tuner.marked(i);                      // a peg shows it by itself, further below
+            if (side == 2 && !picked(i) && !done) continue;
             any = true;
+            if (side == 2 && !picked(i)) { c.drawPath(art.keys.get(i).shape, pen.line(TUNED_EDGE, 2.8f)); c.drawPath(art.keys.get(i).shape, pen.line(theme.good, 1.6f)); continue; }
+            if (tool.kalimba) { tine(c, i, side); continue; }
+            Art.Line l = art.strings.get(i);
+            int tone = side == 2 ? theme.pick : side == 3 || side == 0 && !set.green ? theme.light ? 0xFF2F2D2A : 0xFFF1ECDD : tone(side);
+            float w = l.width + .4f;
             pen.halo(c, l.path, tone, w, w + 9, .055);
             if (side != 2) swing(c, l, tone); else c.drawPath(l.path, pen.line(tone, w));
             if (side != 2) c.drawLine(l.at[0], l.at[1], l.at[2], l.at[3], pen.line(tone, w));
         }
-        if (any) art.draw(c, theme, "caps");                                    // over the lit string; without one they are in the still picture
+        if (any) art.draw(c, theme, tool.kalimba ? "rod" : "caps");             // over the lit string or key; without one they are in the still picture
         for (int i = 0; i < n && !tool.kalimba; i++) {
             int side = side(i);
             Art.Key k = art.keys.get(i);
@@ -316,32 +321,24 @@ final class Stage extends Board {
     /** A key of the kalimba. Too low: shorten the swinging part, push the front end in. Too high: from the back. */
     private void tine(Canvas c, int i, int side) {
         Art.Key k = art.keys.get(i);
-        if (side == 2 || side == 0 && !set.green) {
-            if (picked(i)) {
-                pen.halo(c, k.shape, theme.pick, 2, 12, .07);
-                k.shape.computeBounds(bounds, true);
-                Paint p = pen.fill(0xFF000000);
-                p.setShader(Pen.down(bounds.top, bounds.bottom, theme.pickKey, 0, .75f, 1));                  // pale at the end where the name stands
-                c.drawPath(k.shape, p);
-                p.setShader(null);
-            }
-            c.drawPath(k.shape, pen.line(picked(i) ? PICKED_EDGE : 0xFF2F2D2A, 2));
+        if (side >= 2 || side == 0 && !set.green) {
+            if (picked(i)) ring(c, k.shape); else c.drawPath(k.shape, pen.line(0xFF2F2D2A, 2));
             return;
         }
         float tip = k.y + 35, x = k.x;
         path.rewind();
-        path.moveTo(x - 6.2f, 519);
-        path.cubicTo(x - 6.2f, 519 + (tip - 519) * .41f, x - 11.5f, 519 + (tip - 519) * .6f, x - 14.6f, tip - 12.5f);
+        path.moveTo(x - 6.2f, BRASS);
+        path.cubicTo(x - 6.2f, BRASS + (tip - BRASS) * .41f, x - 11.5f, BRASS + (tip - BRASS) * .6f, x - 14.6f, tip - 12.5f);
         path.quadTo(x - 14.6f, tip, x, tip);
         path.quadTo(x + 14.6f, tip, x + 14.6f, tip - 12.5f);
-        path.cubicTo(x + 11.5f, 519 + (tip - 519) * .6f, x + 6.2f, 519 + (tip - 519) * .41f, x + 6.2f, 519);
+        path.cubicTo(x + 11.5f, BRASS + (tip - BRASS) * .6f, x + 6.2f, BRASS + (tip - BRASS) * .41f, x + 6.2f, BRASS);
         path.close();
         int tone = side == 0 ? 0xFF7FE0A8 : side < 0 ? 0xFF86B8FF : 0xFFFFB85C;                       // on wood the bright ones in both themes
         pen.halo(c, path, tone, 1, 13, .05);
         c.drawPath(path, pen.fill(Theme.fade(tone, .36)));
         c.drawPath(path, pen.line(tone, 1.1f));
         lit(c, k.shape, theme.toneKey(side));
-        if (picked(i)) c.drawPath(k.shape, pen.line(theme.pick, 2.2f));
+        if (picked(i)) ring(c, k.shape);
         if (side == 0) return;
         k.shape.computeBounds(bounds, true);
         float y = side < 0 ? tip + 16.5f : bounds.top - 13;
@@ -350,6 +347,17 @@ final class Stage extends Board {
         dot.addCircle(x, y, 8.8f, Path.Direction.CW);
         lit(c, dot, theme.toneKey(side));
         arrow(c, x, y + (side < 0 ? 2.6f : -2.6f), 4.2f, side, theme.toneInk(side));
+    }
+
+    /** Around a key of the kalimba chosen by hand: violet between dark edges, to be seen on steel and on wood. */
+    private void ring(Canvas c, Path key) {
+        key.computeBounds(bounds, true);
+        c.save();
+        c.scale(1 + 2.4f / bounds.width(), 1 + 2.4f / bounds.height(), bounds.centerX(), bounds.centerY());       // a little outside, to leave the key to its name
+        pen.halo(c, key, theme.pick, 2, 11, .06);
+        c.drawPath(key, pen.line(PICKED_EDGE, 4.2f));
+        c.drawPath(key, pen.line(theme.pick, 2.6f));
+        c.restore();
     }
 
     /** Names on the keys. */
@@ -361,14 +369,15 @@ final class Stage extends Board {
             int side = side(i), by = tuner.shift(i), ink = side == -1 || side == 1 ? theme.toneInk(side) : Theme.movedLetter(by);
             boolean long3 = n.base.length() > 2, sol = set.naming == Notes.SOLFEGE;
             if (tool.kalimba) {
-                boolean lit = side != 2 && (side != 0 || set.green);
-                ink = lit ? theme.toneInk(side) : by != 0 && picked(i) ? 0xFF7A0833 : Theme.movedLetter(by);
+                boolean lit = side < 2 && (side != 0 || set.green);
+                ink = lit ? theme.toneInk(side) : Theme.movedLetter(by);
                 int quiet = lit ? ink : 0xFF565B63;
                 float size = sol ? long3 ? 9.6f : 11.5f : 14.6f;
-                size *= Math.min(1, 15.6f / pen.width(n.toString(), Pen.BOLD, size));                       // inside the key, sign included
+                float room = picked(i) ? 14.4f : 15.6f;
+                size *= Math.min(1, room / pen.width(n.toString(), Pen.BOLD, size));                        // inside the key, sign included
                 if (by != 0) {
                     at(c, f, k.x, k.y - 6);
-                    pen.text(c, signed(by), 0, 4.2f, .5f, Pen.BOLD, 12 * Math.min(1, 15.6f / pen.width(signed(by), Pen.BOLD, 12)), ink);
+                    pen.text(c, signed(by), 0, 4.2f, .5f, Pen.BOLD, 12 * Math.min(1, room / pen.width(signed(by), Pen.BOLD, 12)), ink);
                     c.restore();
                 }
                 if (set.octaves) {
@@ -378,13 +387,14 @@ final class Stage extends Board {
                     c.restore();
                 } else label(c, f, k.x, k.y + 17.3f, n, size, ink);
                 if (set.numbers) {
-                    at(c, f, k.x, 534);
-                    pen.text(c, String.valueOf(tuner.preset.strings[i].num), 0, 3.4f, .5f, Pen.BOLD, 9.8f, lit ? ink : 0xFF3A3E45);
+                    at(c, f, k.x, 508);
+                    String num = String.valueOf(tuner.preset.strings[i].num);
+                    pen.text(c, num, 0, 3.4f, .5f, Pen.BOLD, 9.8f * Math.min(1, (picked(i) ? 9.8f : 11) / pen.width(num, Pen.BOLD, 9.8f)), lit ? ink : 0xFF3A3E45);
                     c.restore();
                 }
                 continue;
             }
-            boolean done = side == 0 && set.green || side == 2 && tuner.marked(i), up = done || side == -1 || side == 1;
+            boolean done = side == 0 && set.green || side >= 2 && tuner.marked(i), up = done || side == -1 || side == 1;
             float size = (sol ? 18.5f : 22) * (set.octaves ? .84f : 1), most = tuner.preset.id.equals(Preset.ELECTRIC) ? 33 : 37;
             size *= Math.min(1, most / pen.width(n, Pen.BOLD, size, set.octaves ? size * .62f : 0));
             at(c, f, k.x, k.y);
@@ -432,7 +442,7 @@ final class Stage extends Board {
     private int side() { return tuner.inTune ? 0 : tuner.shown < 0 ? -1 : 1; }
 
     private void bare(Canvas c) {
-        if (tuner.poly && !tuner.chromatic()) { poly(c, 157, 381, 269, 2.06f, 405, 149, theme.ink, theme.faint, false); return; }
+        if (tuner.poly) { float up = tuner.chromatic() ? 5 : 0; poly(c, 157, 381 - up, 269 - up / 2, 2.06f, 405 - up, 149, theme.ink, theme.faint, false); return; }      // larger names stand a little higher
         double dim = tuner.muted ? .4 : 1;
         int tone = theme.light ? theme.toneKey(side())[0] : theme.tone(side());
         if (set.showsStrobe()) strobe(c, CX, 402, new float[] {250, 226, 220.5f, 200.5f}, 43.5f, theme.light);
@@ -496,6 +506,8 @@ final class Stage extends Board {
         int tone = idle() ? faint : theme.tone(side());
         if (set.look == Settings.OLED) tone = idle() ? faint : Theme.DARK.tone(side());
         float r = Math.max(9.5f, size * .08f), rx = x - size * .02f - r, ry = y - size * .7f + r;
+        boolean oled = set.look == Settings.OLED;
+        if (set.showsStrobe()) ry = beside(ry, y - r * 1.2f, CX - rx, oled ? 266 + place.bodyTop : 402, (oled ? 173 : 200.5f) - r - 4);
         pen.ring(c, rx, ry, r, Theme.fade(tone, b), 1.5f);
         pen.text(c, String.valueOf(tuner.preset.strings[tuner.sel].num), rx, ry + r * .43f, .5f, Pen.MEDIUM, r * 1.24f, Theme.fade(tone, b));
     }
@@ -524,52 +536,45 @@ final class Stage extends Board {
         p.setShader(null);
     }
 
-    private static final int[][] TONES = {                                                              // first and second harmonic: flat, in tune, sharp, idle
-        {0xFFB3D2FF, 0xFF93BEFB}, {0xFFB4F4CE, 0xFF93EBB7}, {0xFFFFCB87, 0xFFFFB962}, {0xFF6C7890, 0xFF5E6A83},
-        {0xFF2459B0, 0xFF3269C2}, {0xFF167546, 0xFF23905A}, {0xFFD45F00, 0xFFDC6E0C}, {0xFF8F97A3, 0xFF9AA2AD}};
-
-    /** Two rows of bars that run along with the beat between the string and its goal; behind fast ones trails a shadow. */
+    /** Two rows of bars, for the first and the second harmonic, that run along with the beat between the string and its goal. */
     private void strobe(Canvas c, float x, float y, float[] r, float half, boolean light) {
-        int row = (light ? 4 : 0) + (idle() ? 3 : side() + 1);
+        int[] row = (light ? ON_LIGHT : ON_DARK)[idle() ? 3 : side() + 1];
         for (int k = 0; k < 2; k++) {
-            float out = r[2 * k], in = r[2 * k + 1], mid = (out + in) / 2, step = (float) Math.toDegrees((k == 0 ? 30 : 22) / mid), solid = step * .46f;
-            double alpha = tuner.muted ? .3 : tuner.inTune ? tuner.glow : Math.max(.22, tuner.glow * tuner.barGlow[k]);
-            c.drawArc(pen.box(x - in + 1, y - in + 1, x + in - 1, y + in - 1), -90 - half * 1.1f, half * 2.2f, false, pen.line(Theme.fade(theme.light && set.look == Settings.SMART ? 0xFF242321 : 0xFFC9D6F2, .16), .7f));
-            float speed = idle() ? 0 : (float) Math.max(-13.5, Math.min(13.5, tuner.shown * .22 * (k + 1))), tail = Math.min(step * .4f, Math.abs(speed) * step * .05f);
-            for (float a = -half - step + (float) tuner.bars[k] * step + step * (float) (Math.ceil(half / step) - half / step); a < half; a += step) {
-                double f = fades(Math.abs(a + solid / 2) / half);
-                if (f <= 0) continue;
-                bar(c, x, y, in, out, a, solid, Theme.fade(TONES[row][k], alpha * f));
-                for (int j = 0; j < 4 && tail > .15f; j++) bar(c, x, y, in, out, speed > 0 ? a - tail * (j + 1) / 4 : a + solid + tail * j / 4, tail / 4 + .05f, Theme.fade(TONES[row][k], alpha * f * .55 * Math.pow(1 - (j + .5) / 4, 1.5)));
-            }
+            float out = r[2 * k], in = r[2 * k + 1], mid = (out + in) / 2, step = (float) Math.toDegrees((k == 0 ? 30 : 22) / mid);
+            c.drawArc(pen.box(x - in + 1, y - in + 1, x + in - 1, y + in - 1), -90 - half, half * 2, false, pen.line(Theme.fade(theme.light && set.look == Settings.SMART ? 0xFF242321 : 0xFFC9D6F2, .16), .7f));
+            ring(c, x, y, in, out, step, tuner.bars[k], half, Theme.fade(row[k], strength(tuner, k)));
         }
     }
 
-    /** All strings at once: a ball on every string, up when it is too high; a line for every ten cents. */
+    /** All strings at once, or without an instrument all tones that sound: a ball on each, up when it is too high; a line for every ten cents. */
     private void poly(Canvas c, float top, float bottom, float zero, float perCent, float nameY, float hintY, int ink, int faint, boolean glass) {
-        int n = tuner.preset.strings.length;
-        float step = lane(n), x0 = CX - step * (n - 1) / 2;
-        if (hintY > 0) pen.text(c, notice.isEmpty() ? hint : notice, CX, hintY, .5f, Pen.MEDIUM, 12.5f, faint);
+        boolean free = tuner.chromatic();
+        float step = free ? tones.put(tuner, CX, glass ? 324 : 346, 66) : lane(tuner.preset.strings.length);
+        int n = free ? tones.count : tuner.preset.strings.length;
+        boolean silent = free && n == 0;
+        float x0 = CX - step * (n - 1) / 2, big = free ? fit(tuner, Math.min(25, step * .4f), step) : 0;
+        if (silent && !tuner.muted) nothing(c, CX, zero - 14, 1, glass ? 300 : 346, notice.isEmpty() ? ready : notice, notice.isEmpty() ? hint : "", ink, faint);
+        else if (hintY > 0 && !free) pen.text(c, notice.isEmpty() ? hint : notice, CX, hintY, .5f, Pen.MEDIUM, 12.5f, faint);
         Paint p = pen.line(Theme.fade(ink, .13), 1);
-        for (int k = -5; k <= 5; k++) { float y = zero + k * 10 * perCent; if (k != 0 && y > top && y < bottom) c.drawLine(glass ? 48 : 35.7f, y, glass ? 364 : 376.3f, y, p); }
-        c.drawLine(glass ? 44 : 29.7f, zero, glass ? 368 : 382.3f, zero, pen.line(Theme.fade(ink, .85), 1.8f));
-        for (int i = 0; i < n; i++) {
-            float x = x0 + step * i, w = glass ? 1.4f : 3.4f - 2.2f * i / Math.max(1, n - 1);
+        for (int k = -5; k <= 5 && !silent; k++) { float y = zero + k * 10 * perCent; if (k != 0 && y > top && y < bottom) c.drawLine(glass ? 48 : 35.7f, y, glass ? 364 : 376.3f, y, p); }
+        if (!silent) c.drawLine(glass ? 44 : 29.7f, zero, glass ? 368 : 382.3f, zero, pen.line(Theme.fade(ink, .85), 1.8f));
+        for (int k = 0; k < n; k++) {
+            int i = free ? tones.place[k] : k;
+            float x = free ? tones.x(i) : x0 + step * k, w = glass || free ? 1.4f : 3.4f - 2.2f * k / Math.max(1, n - 1);
             Art.Line l = art == null || tool.kalimba ? null : art.strings.get(i);
             c.drawLine(x, top, x, bottom, pen.line(glass || l == null ? Theme.fade(ink, .35) : l.color == 0xFFC79A62 ? l.color : theme.light ? 0xFF8E8A82 : 0xFFC9CDD2, w));      // wound strings keep their bronze
             int side = side(i), st = tuner.polyStatus[i];
             if (!tuner.muted && tuner.listening && st != Frame.MISSING) {
-                float y = zero - (float) Math.max(-50, Math.min(50, st == Frame.TRACKED ? tuner.polyCents[i] : 0)) * perCent;
-                y = Math.max(top + 12, Math.min(bottom - 12, y));
-                if (st == Frame.AMBIGUOUS) pen.ring(c, x, zero, 7, faint, 2);
+                float y = Math.max(top + 12, Math.min(bottom - 12, zero - (float) tuner.polyCents[i] * perCent));
+                Theme t = glass ? Theme.DARK : theme;
+                if (side == 3) c.drawLine(x, top, x, bottom, pen.line(Theme.fade(ink, .8), w + 1.6f));              // it sounds; that is all there is to say
+                else if (st == Frame.AMBIGUOUS) pen.ring(c, x, y, 8, set.look == Settings.LCD ? LCD_INK : t.tone(side), 3);     // one of several strings with this note
                 else if (set.look == Settings.LCD) {
                     c.drawCircle(x, y, 11.5f, pen.fill(LCD_INK));
                     if (side == 0) tick(c, x, y + .4f, 0xFFC6D1C3, 2); else arrow(c, x, y - side * 2.9f, 5, side, 0xFFC6D1C3);
-                } else {
-                    Theme t = glass ? Theme.DARK : theme;
-                    ball(c, x, y, zero, side, t, false);
-                }
+                } else ball(c, x, y, zero, side, t, false);
             }
+            if (free) { heard(c, x, nameY, tuner.toneName(i), big, ink, faint); continue; }
             Notes.Name m = tuner.name(tuner.midi(i));
             float size = m.base.length() > 2 ? 16 : 19;
             if (set.numbers) pen.text(c, String.valueOf(tuner.preset.strings[i].num), x - pen.width(m, Pen.MEDIUM, size, set.octaves ? 11 : 0) / 2 - 4, nameY, 1, Pen.MEDIUM, 11.5f, faint);
@@ -577,6 +582,9 @@ final class Stage extends Board {
         }
         if (tuner.muted) pausedText(c, zero, ink, faint);
     }
+
+    /** The same on the screen of the clip. */
+    private void behindGlass(Canvas c, float d, float tall, int ink, int faint) { poly(c, 194 + d, 338 + d + tall, 266 + d + tall / 2, 1.36f * (1 + tall / 144), 363 + d + tall, 0, ink, faint, true); }
 
     // ---- the OLED screen ----
 
@@ -589,7 +597,7 @@ final class Stage extends Board {
     private void oled(Canvas c) {
         float d = place.bodyTop - 138, tall = place.bodyBottom - 410 - d;                                  // taller without an instrument
         head(c, 0xFF9AA6BD);
-        if (tuner.poly && !tuner.chromatic()) { poly(c, 194, 338 + tall, 266 + tall / 2, 1.36f * (1 + tall / 144), 363 + tall, 0, 0xFFF1ECDD, 0xFF9AA6BD, true); return; }
+        if (tuner.poly) { behindGlass(c, d, tall, 0xFFF1ECDD, 0xFF9AA6BD); return; }
         float cy = 404 + d;
         Theme t = Theme.DARK;
         int side = side(), tone = t.tone(side);
@@ -622,7 +630,7 @@ final class Stage extends Board {
     private void lcd(Canvas c) {
         float d = place.bodyTop - 138, tall = place.bodyBottom - 410 - d, cy = 399 + d;
         head(c, Theme.fade(LCD_INK, .9));
-        if (tuner.poly && !tuner.chromatic()) { poly(c, 194, 338 + tall, 266 + tall / 2, 1.36f * (1 + tall / 144), 363 + tall, 0, LCD_INK, Theme.fade(LCD_INK, .6), true); return; }
+        if (tuner.poly) { behindGlass(c, d, tall, LCD_INK, Theme.fade(LCD_INK, .6)); return; }
         boolean idle = idle();
         Paint p = pen.line(Theme.fade(LCD_INK, .9), 1.5f);
         p.setStrokeCap(Paint.Cap.BUTT);

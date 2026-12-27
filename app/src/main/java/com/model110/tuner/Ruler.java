@@ -3,8 +3,11 @@ package com.model110.tuner;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -14,30 +17,31 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.DecelerateInterpolator;
 
-/** Values side by side that turn behind a window in the middle. They follow the finger; the one nearest to the window is taken at once and comes to rest in it. */
+/** A wheel with values and marks on its rim that turns below a pointer. It follows the finger; the value nearest to the pointer is taken at once and comes to rest there. */
 final class Ruler extends View {
     interface Does {
         /** Moves on by so many; false if that is too far. */
         boolean step(int by);
         /** How many are left on this side. */
         int room(boolean up);
-        /** What stands on the cell so many beside the middle one. */
-        void paint(Canvas c, Pen pen, RectF r, int by, int ink, int quiet, boolean inWindow);
+        /** What stands on the wheel so many beside the middle one, within r. */
+        void paint(Canvas c, Pen pen, RectF r, int by, int ink, int quiet);
     }
 
-    private static final int CELLS = 7;
-    private static final float ROUND = 5, END = 12;                // corners of a cell, of the whole row
+    private static final int CELLS = 7;                            // values in sight
+    private static final double RIM = 1.25;                        // so far round one sees the wheel to each side, in radians
+    private static final float ENDS = 18;                          // room for the arrows at both ends
     private static final float OVER = .55f;                        // a little more than half way, so that a finger resting on the border does not make it jump to and fro
-    private static final int REST = 135;                           // ms until it has come to rest
+    private static final int REST = 135, SHOWN = 420;              // ms until it has come to rest; when it appears it turns in slowly, to show that it can be turned
 
     private final Pen pen = new Pen();
     private final Theme theme;
     private final Does does;
     private final float dp, slop;
-    private float zoom = 1, gap = 4;
+    private float zoom = 1;
     private Object of;                                             // whose value it is
     private int value;
-    private float off;                                             // how far right of the window the value stands, in cells
+    private float off;                                             // how far right of the pointer the value stands, in cells
     private float lastX;
     private boolean down, turns;                                   // a finger is on it, and turns it
     private int touched = NONE;                                    // the cell under a finger that does not turn it
@@ -53,12 +57,12 @@ final class Ruler extends View {
         setDefaultFocusHighlightEnabled(false);
     }
 
-    void shape(float zoom, float gap) { if (this.zoom != zoom || this.gap != gap) { this.zoom = zoom; this.gap = gap; invalidate(); } }
+    void zoom(float z) { if (zoom != z) { zoom = z; invalidate(); } }
 
-    /** Told at every change. A value that was changed elsewhere rolls into the window, another string's is simply there. */
+    /** Told at every change. A value that was changed elsewhere rolls to the pointer, another string's is simply there. */
     void show(Object of, int now, String words) {
-        if (!of.equals(this.of)) { this.of = of; value = now; still(); down = turns = false; off = 0; }
-        else if (now != value) { off += now - value; value = now; if (!turns) rest(); }
+        if (!of.equals(this.of)) { boolean appears = this.of == null; this.of = of; value = now; still(); down = turns = false; off = appears ? 1 : 0; if (appears) rest(SHOWN); }
+        else if (now != value) { off += now - value; value = now; if (!turns) rest(REST); }
         setContentDescription(words);
         invalidate();
     }
@@ -66,8 +70,9 @@ final class Ruler extends View {
     /** Opened again it does not roll from where it was last time. */
     @Override public void onVisibilityAggregated(boolean visible) { super.onVisibilityAggregated(visible); if (!visible) of = null; }
 
-    private float cell() { return (getWidth() / dp / zoom - (CELLS - 1) * gap) / CELLS; }
-    private float pitch() { return (cell() + gap) * dp * zoom; }  // in pixels
+    private float radius() { return (getWidth() / dp / zoom / 2 - ENDS) / (float) Math.sin(RIM); }
+    private float cell() { return 2 * (float) RIM * radius() / CELLS; }                     // from value to value along the rim
+    private float pitch() { return cell() * dp * zoom; }                                    // the same in pixels, as it looks in the middle
 
     private boolean take(int by) {
         value += by; off += by;                                    // first, as the step tells of the change while it is made
@@ -78,16 +83,20 @@ final class Ruler extends View {
 
     private void still() { if (roll != null) { roll.cancel(); roll = null; } }
 
-    private void rest() {
+    private void rest(int ms) {
         still();
         roll = ValueAnimator.ofFloat(off, 0);
-        roll.setDuration(REST + Math.round(20 * Math.min(5, Math.abs(off))));
+        roll.setDuration(ms + Math.round(20 * Math.min(5, Math.abs(off))));
         roll.setInterpolator(new DecelerateInterpolator(1.5f));
         roll.addUpdateListener(a -> { off = (float) a.getAnimatedValue(); invalidate(); });
         roll.start();
     }
 
-    private int under(float x) { return Math.round((x - getWidth() / 2f) / pitch() - off); }
+    /** The value under x, so many beside the middle one; on an arrow at the end: the next one. */
+    private int under(float x) {
+        double a = (x - getWidth() / 2f) / dp / zoom / radius();
+        return Math.abs(a) > Math.sin(RIM) ? a > 0 ? 1 : -1 : (int) Math.round(Math.asin(a) * radius() / cell() - off);
+    }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
         float x = e.getX();
@@ -114,7 +123,7 @@ final class Ruler extends View {
                 if (down && !turns) take(under(x));
                 // fall through
             case MotionEvent.ACTION_CANCEL:
-                if (down) { down = turns = false; touched = NONE; rest(); }
+                if (down) { down = turns = false; touched = NONE; rest(REST); }
                 break;
             case MotionEvent.ACTION_POINTER_UP:
                 if (e.getActionIndex() == 0) lastX = e.getX(1);    // the other finger goes on from where it is
@@ -134,38 +143,44 @@ final class Ruler extends View {
     }
 
     @Override protected void onDraw(Canvas c) {
-        float z = dp * zoom, w = getWidth() / z, h = getHeight() / z, cell = cell(), pitch = cell + gap;
+        float z = dp * zoom, w = getWidth() / z, h = getHeight() / z, mid = w / 2, radius = radius(), cell = cell(), marks = Math.min(11, h * .2f);
         c.scale(z, z);
-        RectF all = new RectF(0, 0, w, h), r = new RectF();
-        Path ends = Shapes.box(all, new float[] {END});
+        RectF all = new RectF(0, 0, w, h), r = new RectF(-cell / 2, 0, cell / 2, h - marks);
+        Path plate = Shapes.box(all, 12);
+        Paint p = pen.fill(0xFF000000);                            // lighter where the wheel comes nearest
+        p.setShader(new LinearGradient(0, 0, w, 0, theme.light ? new int[] {theme.sheetMain, Theme.fade(theme.sheetMain, .3), theme.sheetMain} : new int[] {Theme.fade(theme.sheetMain, .3), theme.sheetMain, Theme.fade(theme.sheetMain, .3)}, null, Shader.TileMode.CLAMP));
+        c.drawPath(plate, p);
+        p.setShader(null);
+        if (down) c.drawPath(plate, pen.fill(Theme.fade(theme.ink, .06)));
         int middle = Math.round(-off);
         for (int i = middle - CELLS / 2 - 1; i <= middle + CELLS / 2 + 1; i++) {
-            float x = w / 2 + (i + off) * pitch - cell / 2;
-            if (x + cell <= 0 || x >= w) continue;
-            r.set(x, 0, x + cell, h);
-            Path plate = Shapes.box(r, new float[] {ROUND});
-            if (x < END || x + cell > w - END) plate.op(ends, Path.Op.INTERSECT);
-            c.drawPath(plate, pen.fill(theme.sheetWeak));
-            if (i == touched) c.drawPath(plate, pen.fill(Theme.fade(theme.faint, .14)));
-            int ink = Theme.fade(theme.faint, does.room(i > 0) < Math.abs(i) ? .4 : 1);
-            does.paint(c, pen, r, i, ink, ink, false);
+            if (does.room(i > 0) < Math.abs(i)) continue;
+            double a = (i + off) * cell / radius, near = Math.max(0, 1 - Math.abs(i + off));
+            if (Math.abs(a) > RIM) continue;
+            float x = mid + radius * (float) Math.sin(a), size = .9f + .2f * (float) near;
+            c.drawLine(x, 3, x, marks, pen.line(Theme.fade(theme.ink, .85 * Math.cos(a)), 1.6f));      // one for each value there is, none between: nothing finer can be set
+            int ink = Theme.fade(Theme.mix(theme.faint, theme.ink, i == touched ? 1 : near), Math.min(1, 1.25 * Math.cos(a)));
+            c.save();
+            c.translate(x, marks - 1);
+            c.scale(size * (float) Math.cos(a), size, 0, r.centerY());
+            does.paint(c, pen, r, i, ink, Theme.fade(theme.faint, Math.min(1, 1.25 * Math.cos(a))));
+            c.restore();
         }
-        RectF window = new RectF(w / 2 - cell / 2, 0, w / 2 + cell / 2, h);
-        c.drawPath(Shapes.box(window, new float[] {ROUND}), pen.fill(theme.on));
-        c.save();
-        c.clipRect(window);
-        for (int i = middle - 1; i <= middle + 1; i++) {
-            float x = w / 2 + (i + off) * pitch - cell / 2;
-            r.set(x, 0, x + cell, h);
-            if (does.room(i > 0) >= Math.abs(i)) does.paint(c, pen, r, i, theme.onInk, theme.onInk, true);
+        c.drawLine(mid, 2, mid, marks + 1.5f, pen.line(theme.sharp, 2.4f));
+        for (int s = -1; s <= 1; s += 2) {                                                  // it goes this way and that
+            float x = mid + s * (w / 2 - 9), y = h / 2, d = Math.min(6, h * .12f);
+            Path arrow = new Path();
+            arrow.moveTo(x - s * d * .5f, y - d);
+            arrow.lineTo(x + s * d * .5f, y);
+            arrow.lineTo(x - s * d * .5f, y + d);
+            c.drawPath(arrow, pen.line(Theme.fade(theme.faint, does.room(s > 0) > 0 ? 1 : .3), 1.9f));
         }
-        c.restore();
-        if (isFocused()) { all.inset(.8f, .8f); c.drawPath(Shapes.box(all, new float[] {END}), pen.line(theme.ink, 1.6f)); }
+        if (isFocused()) { all.inset(.8f, .8f); c.drawPath(Shapes.box(all, 12), pen.line(theme.ink, 1.6f)); }
     }
 
     private boolean nudge(int by) {
         if (!take(by)) return false;
-        rest();
+        rest(REST);
         sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SELECTED);
         return true;
     }

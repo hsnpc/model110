@@ -3,10 +3,7 @@
 namespace model110::detail {
 
 namespace {
-constexpr std::array<double, 9> bandEdgesHz{0.0, 100.0, 200.0, 350.0, 600.0, 1000.0, 1700.0, 3000.0, 6000.0};
-
 // How much the energy of all bands rises together (mean of the logarithms).
-constexpr double strikeRise = 0.20;     // from here on it may be a strike; beats and room noise mostly stay below
 constexpr double pluckRise = 1.00;      // what a pluck exceeds and a swelling note does not
 
 // How sure to be of a note, as a probability.
@@ -26,7 +23,7 @@ constexpr double sameNote = 60.0, sameIdea = 35.0;  // cents
 constexpr unsigned patience = 8;        // hops of silence that end a note; a fading string sinks into the noise for moments
 }
 
-Listener::Listener() : taper_(fftSize), quickOut_(512), base_(bins), room_(bins), before_(bins), was_(bins), long_(bins) {
+Listener::Listener() : taper_(fftSize), base_(bins), room_(bins), before_(bins), was_(bins), long_(bins) {
     now_.level.assign(bins, 0.0f);
     since_.level.assign(bins, 0.0f);
     for (auto& p : past_) p.level.assign(bins, 0.0f);
@@ -36,14 +33,14 @@ void Listener::setRate(double rate) noexcept {
     const auto samples = [&](double seconds) { return static_cast<std::size_t>(std::lround(rate * seconds)); };
     rate_ = rate;
     step_ = samples(0.005);
-    shortWin_ = samples(0.030);
     least_ = samples(0.080);
     longWin_ = samples(0.340);
+    strikes_.setRate(rate);
     reset();
 }
 
 void Listener::reset() noexcept {
-    next_ = frames_ = 0;
+    strikes_.reset();
     lastStrike_ = 0;
     lastRise_ = 0.0;
     trying_ = false;
@@ -58,58 +55,9 @@ void Listener::reset() noexcept {
     hops_ = 0;
 }
 
-// Energy of one short frame in eight bands.
-void Listener::frame(const Ring& ring, std::uint64_t start) noexcept {
-    std::fill(taper_.begin(), taper_.begin() + 1024, 0.0f);
-    for (std::size_t i = 0; i < shortWin_; ++i)
-        taper_[i] = static_cast<float>(ring[(start + i) & (ringSize - 1)] * (0.5 - 0.5 * std::cos(tau * i / (shortWin_ - 1.0))));
-    quick_.magnitudes(taper_.data(), quickOut_.data());
-    const double wide = rate_ / 1024.0;
-    Levels e{};
-    std::size_t b = 0;
-    for (std::size_t k = 1; k < quickOut_.size(); ++k) {
-        while (b + 1 < bands && k * wide > bandEdgesHz[b + 1]) ++b;
-        e[b] += static_cast<double>(quickOut_[k]) * quickOut_[k];
-    }
-    level_[frames_ % history] = e;
-}
-
-// How much all bands rose together against 30 to 70 ms earlier.
-double Listener::rise(std::uint64_t i) const noexcept {
-    if (i < 14) return 0.0;
-    const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(i + 1, history - 40));
-    double sum = 0.0;
-    for (std::size_t b = 0; b < bands; ++b) {
-        double top = 0.0;
-        std::array<double, history> v;
-        for (std::size_t k = 0; k < n; ++k) { v[k] = level_[(i - k) % history][b]; top = std::max(top, v[k]); }
-        const std::size_t q = n / 20;
-        std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(q), v.begin() + static_cast<std::ptrdiff_t>(n));
-        const double floor = top * 1e-4 + v[q] * 2.0 + 1e-14;
-        double past = 0.0;
-        for (std::uint64_t d : {6u, 8u, 10u, 12u, 14u}) past = std::max(past, level_[(i - d) % history][b]);
-        sum += std::max(0.0, std::log((level_[i % history][b] + floor) / (past + floor)));
-    }
-    return sum / bands;
-}
-
 void Listener::watch(const Ring& ring, std::uint64_t end) noexcept {
-    while (next_ + shortWin_ <= end) {
-        frame(ring, next_);
-        rise_[frames_ % history] = rise(frames_);
-        ++frames_;
-        next_ += step_;
-        // The top of a rise, known as soon as three later frames are lower. A
-        // higher one soon after takes its place. Of the very first moments
-        // nobody knows what was there before.
-        if (frames_ < 18 + longWin_ / step_) continue;
-        const std::uint64_t i = frames_ - 4;
-        const double d = rise_[i % history];
-        if (d <= strikeRise) continue;
-        bool top = true;
-        for (std::uint64_t k = i - 14; k < frames_ && top; ++k) top = rise_[k % history] <= d;
-        if (!top) continue;
-        const std::uint64_t at = next_ - 6 * step_ + shortWin_ / 2;
+    std::uint64_t at = 0;
+    for (double d = 0.0; strikes_.next(ring, end, at, d);) {
         // A weaker rise right after a strike is that strike settling.
         if (at < lastStrike_ + 40 * step_ && d < 0.5 * lastRise_) continue;
         waiting_ = at + 2 * step_ + 2 * longWin_;
@@ -267,7 +215,7 @@ double Listener::weigh(const Lines& x, const View& now) const noexcept {
 // struck again is no old sound, though it may be no louder than before.
 void Listener::earlier(const Ring& ring, std::size_t length, Magnitudes& out) noexcept {
     const std::uint64_t until = lastStrike_ - step_;
-    if (next_ + shortWin_ > until - length + ringSize) return;  // too long ago: it stays as last seen
+    if (strikes_.heard() > until - length + ringSize) return;  // too long ago: it stays as last seen
     look(ring, until - length, length, out);
     if (trial_.at != lastStrike_) {
         trial_ = {};
@@ -388,9 +336,9 @@ void Listener::follow(const Ring& ring, std::uint64_t end) noexcept {
 void Listener::hear(const Ring& ring, std::uint64_t end, double rate, bool loud, bool strict) noexcept {
     if (rate != rate_) setRate(rate);
     // Not fed for a while, as in another mode: start afresh.
-    if (end < next_ || end - next_ > static_cast<std::uint64_t>(rate * 0.15)) {
+    if (end < strikes_.from() || end - strikes_.from() > static_cast<std::uint64_t>(rate * 0.15)) {
         reset();
-        next_ = end;
+        strikes_.reset(end);
     }
     // From now on nothing begins by itself, and what did has to go.
     if (strict && !strict_ && !note_.plucked) {

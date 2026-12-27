@@ -10,9 +10,6 @@ import android.graphics.Shader;
 final class Meter extends Board {
     private static final float[][] BAND = {{24, 30}, {20, 22.5f}, {16.5f, 17}, {13.5f, 13}};      // each harmonic: height, and way from bar to bar
     private static final float GAP = 5.5f;
-    /** Rows of flat, in tune, sharp, silent and neither; the third harmonic keeps a tone of its own. */
-    private static final int[][] DARK = {{0xFFB3D2FF, 0xFF93BEFB, 0xFFC6A8FF, 0xFF6BA2F5}, {0xFFB4F4CE, 0xFF93EBB7, 0xFFD9EC8C, 0xFF5BCB8B}, {0xFFFFCB87, 0xFFFFB962, 0xFFF3E07C, 0xFFF2953D}, {0xFF6C7890, 0xFF5E6A83, 0xFF6E6A7C, 0xFF525E77}, {0xFFF1ECDD, 0xFFDDD7C7, 0xFFCFC9DE, 0xFFBDB7A9}};
-    private static final int[][] LIGHT = {{0xFF2459B0, 0xFF3269C2, 0xFF7A4FC4, 0xFF5B8FE0}, {0xFF167546, 0xFF23905A, 0xFF8A9A12, 0xFF4FB581}, {0xFFD45F00, 0xFFDC6E0C, 0xFFC99700, 0xFFEA903C}, {0xFF8F97A3, 0xFF9AA2AD, 0xFFA79FAE, 0xFFA8AFB9}, {0xFF33312E, 0xFF4B4945, 0xFF5F586F, 0xFF75726C}};
 
     private final ProTuner tuner;
     private final Settings set;
@@ -22,7 +19,7 @@ final class Meter extends Board {
     private Shader bloom;
     private int bloomOf;
     private final Path mic = Shapes.path(Shapes.MIC), plug = Shapes.path(Shapes.PLUG), warn = Shapes.path(Shapes.WARN);
-    String flat = "", sharp = "", good = "", ready = "", hint = "", paused = "", pausedHint = "", target = "", measured = "", low = "", lowHint = "", notice = "", keys = "", sounds = "";
+    String flat = "", sharp = "", good = "", ready = "", hint = "", freeHint = "", paused = "", pausedHint = "", target = "", measured = "", low = "", lowHint = "", notice = "", keys = "", sounds = "";
 
     Meter(Context c, ProTuner tuner) { super(c); this.tuner = tuner; set = tuner.set; setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES); }
 
@@ -41,8 +38,9 @@ final class Meter extends Board {
         if (tuner.muted) return paused + ", " + pausedHint;
         if (tuner.poly) {
             StringBuilder s = new StringBuilder();
-            for (int i = 0; i < tuner.preset.strings.length; i++) if (tuner.polyStatus[i] == Frame.TRACKED) s.append(s.length() > 0 ? ", " : "").append(tuner.nameOf(i)).append(' ').append(tuner.cents(tuner.polyCents[i])).append('¢');
-            return s.length() > 0 ? s.toString() : waiting();
+            boolean free = tuner.chromatic();
+            for (int k = 0, n = free ? tones.count : tuner.preset.strings.length, i; k < n; k++) if (tuner.measured(i = free ? tones.place[k] : k)) s.append(s.length() > 0 ? ", " : "").append(free ? tuner.toneName(i).full() : tuner.nameOf(i).toString()).append(' ').append(tuner.cents(tuner.polyCents[i])).append('¢');
+            return s.length() > 0 ? s.toString() : free && notice.isEmpty() ? waiting() + ". " + freeHint : waiting();
         }
         String n = tuner.shownName().full();
         return idle() ? tuner.fixed() ? n + ", " + waiting() : waiting() : n + ", " + tuner.cents(tuner.read) + "¢, " + (tuner.inTune ? good : tuner.shown < 0 ? flat : sharp);
@@ -50,7 +48,7 @@ final class Meter extends Board {
 
     /** The string whose lane of the graph is at x, or -1. */
     int laneAt(float x) {
-        if (place == null || !tuner.poly) return -1;
+        if (place == null || !tuner.poly || tuner.chromatic()) return -1;
         int n = tuner.preset.strings.length, best = -1;
         float at = x / dp - offX, least = 60;
         for (int i = 0; i < n; i++) { float d = Math.abs(lane(i, n) - at); if (d < least) { least = d; best = i; } }
@@ -100,71 +98,42 @@ final class Meter extends Board {
     private void strobe(Canvas c) {
         if (place.band < 6 || place.ring && place.radius < 14) return;             // a window with hardly any height
         boolean idle = idle(), three = my().threeBands;
-        int[][] tones = theme.light ? LIGHT : DARK;
-        int[] row = tones[idle ? 3 : tuner.inTune ? 1 : tuner.shown < 0 ? 0 : 2];
+        int[][] colours = theme.light ? ON_LIGHT : ON_DARK;
+        int[] row = colours[idle ? 3 : tuner.inTune ? 1 : tuner.shown < 0 ? 0 : 2];
         double off = idle ? 1 : tuner.inTune ? 1 : away(tuner, tuner.shown);
         float sum = 0, x = place.cx, r = place.radius, y = place.top;
         for (int h = 0; h < 4; h++) if (h != 2 || !three) sum += BAND[h][0] + GAP;
         float z = place.band / (sum - GAP);
-        double half = Math.toRadians(my().angle / 2.);
-        boolean full = my().angle >= 356;
+        float side = my().angle >= 356 ? 180 : my().angle / 2f;
         int faint = Theme.fade(theme.light ? 0xFF242321 : 0xFFC9D6F2, .16);
         for (int h = 0; h < 4; h++) {
             if (h == 2 && three) continue;
             float high = BAND[h][0] * z, step = BAND[h][1] * z;
-            int tone = off < 1 ? Theme.mix(tones[4][h], row[h], off) : row[h];
-            double alpha = tuner.muted ? .3 : tuner.inTune ? tuner.glow : Math.max(.22, tuner.glow * tuner.barGlow[h]);
-            float speed = idle ? 0 : (float) Math.max(-13.5, Math.min(13.5, tuner.shown * .22 * (h + 1)));
-            if (r == 0) straight(c, x, y, high, step, h, tone, alpha, speed, faint, place.k);
+            int tone = Theme.fade(off < 1 ? Theme.mix(colours[4][h], row[h], off) : row[h], strength(tuner, h));
+            if (r == 0) straight(c, y, high, step, h, tone, faint, place.k);
             else {
-                float in = r - high, mid = r - high / 2;
-                float edge = (float) Math.toDegrees(half), a1 = full ? 180 : edge;
-                if (full) c.drawCircle(x, place.top + place.radius, in, pen.line(faint, .7f));
-                else c.drawArc(pen.box(x - in, place.top + place.radius - in, x + in, place.top + place.radius + in), -90 - Math.min(178, edge * (edge < 60 ? 1.3f : 1.02f)), 2 * Math.min(178, edge * (edge < 60 ? 1.3f : 1.02f)), false, pen.line(faint, .7f));
-                int n = Math.max(6, Math.round((float) (2 * Math.PI * mid / step)));
-                float turn = 360f / n, solid = turn * .46f, tail = Math.min(turn * .4f, Math.abs(speed) * turn * .05f), cy = place.top + place.radius;
-                int shades = place.ring ? 2 : 4;
-                float from = full ? 0 : -a1 - turn, at = from + (float) tuner.bars[h] * turn + (full ? 0 : turn * (float) (Math.ceil(a1 / turn) - a1 / turn));
-                for (int i = 0; full ? i < n : at < a1; i++, at += turn) {
-                    double u = Math.abs(at + solid / 2) / a1, f = full ? 1 : place.ring ? Math.min(1, (a1 - Math.abs(at + solid / 2)) / 24) : fades(u);
-                    if (f <= 0) continue;
-                    bar(c, x, cy, in, r, at, solid, Theme.fade(tone, alpha * f));
-                    for (int j = 0; j < shades && tail > .15f; j++) bar(c, x, cy, in, r, speed > 0 ? at - tail * (j + 1) / shades : at + solid + tail * j / shades, tail / shades + .05f, Theme.fade(tone, alpha * f * .55 * Math.pow(1 - (j + .5) / shades, 1.5)));
-                }
-                label(c, h, mid, cy, (float) half);
+                float in = r - high, mid = r - high / 2, cy = place.top + place.radius, after = (float) Math.toDegrees(13 * place.k / mid), end = side;
+                double reach = (x - place.readL - 6 * place.k) / mid;
+                if (!place.ring && side < 90 && reach < 1) end = Math.min(side, (float) Math.toDegrees(Math.asin(reach)) - after);       // its number stands behind its end, both within the margins
+                c.drawArc(pen.box(x - in, cy - in, x + in, cy + in), -90 - end, 2 * end, false, pen.line(faint, .7f));
+                ring(c, x, cy, in, r, 360f / Math.max(6, Math.round((float) (2 * Math.PI * mid / step))), tuner.bars[h], end, tone);
+                double a = Math.toRadians(end + after);
+                float s = 12.5f * place.k, ty = cy - (float) Math.cos(a) * mid;
+                if (!place.ring && ty < place.readY - 42 * place.k) pen.text(c, h + 1 + "f", x - (float) Math.sin(a) * mid, ty + s * .355f, .5f, Pen.MEDIUM, s, theme.faint);
             }
             y += high + GAP * z;
             r = r == 0 ? 0 : r - high - GAP * z;
         }
     }
 
-    private void straight(Canvas c, float x, float y, float high, float step, int h, int tone, double alpha, float speed, int faint, float k) {
-        float left = place.readL + 22 * k, right = place.readR, half = (right - left) / 2, mid = (left + right) / 2, solid = step * .46f, tail = Math.min(step * .4f, Math.abs(speed) * step * .05f);
+    private void straight(Canvas c, float y, float high, float step, int h, int tone, int faint, float k) {
+        float left = place.readL + 22 * k, right = place.readR, half = (right - left) / 2, mid = (left + right) / 2;
         c.drawLine(left, y + high, right, y + high, pen.line(faint, .7f));
         pen.text(c, h + 1 + "f", place.readL, y + high / 2 + 4.4f * k, 0, Pen.MEDIUM, 12.5f * k, theme.faint);
-        for (float a = -(float) Math.ceil(half / step) * step - step + (float) tuner.bars[h] * step; a < half; a += step) {
-            double f = fades(Math.abs(a + solid / 2) / half);
-            if (f <= 0) continue;
-            float l = Math.max(left, mid + a), r = Math.min(right, mid + a + solid);
-            if (r > l) c.drawRect(l, y, r, y + high, pen.fill(Theme.fade(tone, alpha * f)));
-            for (int j = 0; j < 4 && tail > .15f; j++) {
-                float t = mid + (speed > 0 ? a - tail * (j + 1) / 4 : a + solid + tail * j / 4);
-                if (t > left && t < right - tail / 4) c.drawRect(t, y, t + tail / 4 + .05f, y + high, pen.fill(Theme.fade(tone, alpha * f * .55 * Math.pow(1 - (j + .5) / 4, 1.5))));
-            }
+        for (float a = (float) (tuner.bars[h] - Math.ceil(half / step) - 1 - SOLID / 2) * step; a < half; a += step) {
+            float l = Math.max(left, mid + a), r = Math.min(right, mid + a + SOLID * step);
+            if (r - l > THIN * step) c.drawRect(l, y, r, y + high, pen.fill(tone));
         }
-    }
-
-    /** 1f to 4f where the rings fade away at the left. */
-    private void label(Canvas c, int h, float mid, float cy, float half) {
-        if (place.ring) return;
-        float s = 12.5f * place.k, x, y;
-        if (my().angle <= 110) {
-            float w = Math.min(mid - 1, place.cx - place.readL - 14 * place.k);
-            x = place.readL;
-            y = cy - (float) Math.sqrt(mid * mid - w * w);
-            if (y > place.readY - 52 * place.k) return;
-        } else { x = place.cx - (float) Math.sin(half) * mid - s * .5f; y = cy - (float) Math.cos(half) * mid + s; if (y > place.readY - 40 * place.k) return; }
-        pen.text(c, h + 1 + "f", x, y + s * .35f, 0, Pen.MEDIUM, s, theme.faint);
     }
 
     // ---- the scale for cents ----
@@ -204,7 +173,7 @@ final class Meter extends Board {
         double b = bright();
         boolean number = !tuner.chromatic();
         int by = tuner.chromatic() ? 0 : tuner.shift(tuner.sel);
-        float size = place.noteSize, small = size * .235f, room = place.ring ? (place.radius - place.band) * 1.72f : place.readR - place.readL - (my().angle <= 110 ? 56 * place.k : 0),      // beside 1f to 4f
+        float size = place.noteSize, small = size * .235f, room = place.ring ? (place.radius - place.band) * 1.72f : place.readR - place.readL - (my().angle <= 110 ? 56 * place.k : 0),      // beside the ends of the rings
              whole = pen.bigWidth(n, size) + small * .8f + (number ? size * .3f : 0) + (by != 0 && !place.ring ? 40 * place.k : 0), z = Math.min(1, room / whole);
         size *= z; small *= z;
         if (!place.ring && my().angle > 110) for (int i = 0; i < 3; i++) {          // under a dome no broader than it is at the top of the letters
@@ -218,7 +187,8 @@ final class Meter extends Board {
         if (!number) return;
         int tone = idle() ? tuner.fixed() ? theme.pick : theme.faint : tone();
         String s = String.valueOf(tuner.preset.strings[tuner.sel].num);
-        float r = Math.max(9.5f, size * .08f), rx = x - size * .02f - r, ry = !place.ring && my().angle > 110 ? y - r * 1.2f : y - size * .7f + r;      // under a dome there is more room at its foot
+        float r = Math.max(9.5f, size * .08f), rx = x - size * .02f - r, foot = y - r * 1.2f, ry = !place.ring && my().angle > 110 ? foot : y - size * .7f + r;      // under a dome there is more room at its foot
+        if (!place.ring && place.radius > 0) ry = beside(ry, foot, place.cx - rx, place.top + place.radius, place.radius - place.band - r - 5 * place.k);
         pen.ring(c, rx, ry, r, Theme.fade(tone, b), 1.5f);
         pen.text(c, s, rx, ry + r * .43f, .5f, Pen.MEDIUM, r * (s.length() > 1 ? 1.06f : 1.24f), Theme.fade(tone, b));
     }
@@ -276,7 +246,7 @@ final class Meter extends Board {
         pen.text(c, pausedHint, x, y + 56 * z, .5f, Pen.MEDIUM, 13 * z, theme.faint);
     }
 
-    // ---- all strings at once ----
+    // ---- all strings at once, or all tones ----
 
     /** Where hanging strings are seen below, the lanes are their upper ends. */
     private boolean through() { return place.kind == ProPlace.HANG && !place.wide && !place.handy; }
@@ -288,29 +258,47 @@ final class Meter extends Board {
     }
 
     private void poly(Canvas c, float k) {
-        int n = tuner.preset.strings.length;
-        boolean through = through();
-        float top = place.headY + 30 * k, bottom = through ? place.strings.t - 3 : place.readY - 24 * k, zero = (top + bottom) / 2, per = (bottom - top) / 2 / 58, l = place.readL - 4, r = place.readR + 4;
+        boolean through = through(), free = tuner.chromatic();
+        float step = free ? tones.put(tuner, place.cx, place.readR - place.readL, 78 * k) : 0;
+        int n = free ? tones.count : tuner.preset.strings.length;
+        float big = free ? fit(tuner, 25 * k, step) : 0, top = place.headY + 30 * k, bottom = through ? place.strings.t - 3 : place.readY - (free ? 60 : 24) * k, zero = (top + bottom) / 2, per = (bottom - top) / 2 / 58, l = place.readL - 4, r = place.readR + 4;
         double dim = tuner.muted ? .35 : 1;
-        pen.text(c, notice.isEmpty() ? hint : notice, place.cx, place.headY + 17 * k, .5f, Pen.MEDIUM, 12.5f * k, theme.faint);
+        boolean silent = free && n == 0;
+        if (silent && !tuner.muted) nothing(c, place.cx, zero - 14 * k, k, r - l, waiting(), notice.isEmpty() ? freeHint : "", theme.ink, theme.faint);
+        else if (!free) pen.text(c, notice.isEmpty() ? hint : notice, place.cx, place.headY + 17 * k, .5f, Pen.MEDIUM, 12.5f * k, theme.faint);
         Paint p = pen.line(Theme.fade(theme.ink, .13), 1);
-        for (int i = -5; i <= 5; i++) if (i != 0) c.drawLine(l, zero + i * 10 * per, r, zero + i * 10 * per, p);
-        c.drawLine(l - 5, zero, r + 5, zero, pen.line(Theme.fade(theme.ink, .85 * dim), 1.8f));
-        for (int i = 0; i < n; i++) {
-            float x = lane(i, n);
-            int midi = tuner.midi(i);
+        for (int i = -5; i <= 5; i++) if (i != 0 && !silent) c.drawLine(l, zero + i * 10 * per, r, zero + i * 10 * per, p);
+        if (!silent) c.drawLine(l - 5, zero, r + 5, zero, pen.line(Theme.fade(theme.ink, .85 * dim), 1.8f));
+        for (int j = 0; j < n; j++) {
+            int i = free ? tones.place[j] : j, midi = free ? Integer.MAX_VALUE : tuner.midi(i);
+            float x = free ? tones.x(i) : lane(i, n);
             p = pen.line(Theme.fade(wound(midi) ? 0xFFC79A62 : theme.light ? 0xFF8E8A82 : 0xFFC9CDD2, dim), Math.min(through ? 9 : 4.6f, thick(midi) * (through ? place.u : 1)));
             p.setStrokeCap(Paint.Cap.BUTT);
             c.drawLine(x, top - 6 * k, x, bottom + (through ? 3 : 0), p);
             int st = tuner.polyStatus[i];
             if (!tuner.muted && tuner.listening && st != Frame.MISSING) {
-                double cents = Math.max(-50, Math.min(50, tuner.polyCents[i]));
-                float y = Math.max(top + 12, Math.min(bottom - 12, zero - (float) cents * per));
-                int side = tuner.polyInTune[i] ? 0 : cents < 0 ? -1 : 1;
-                if (st == Frame.AMBIGUOUS) pen.ring(c, x, zero, 7, theme.faint, 2);
-                else ball(c, x, y, zero, side, theme, side != 0 && away(tuner, cents) < .3);
+                double cents = tuner.polyCents[i];
+                float y = Math.max(top + 12 * k, Math.min(bottom - 12 * k, zero - (float) cents * per));
+                int side = tuner.polySide(i);
+                if (side == 3) c.drawLine(x, top - 6 * k, x, bottom + (through ? 3 : 0), pen.line(Theme.fade(theme.ink, .8), 3 * k));       // it sounds; that is all there is to say
+                else if (st == Frame.AMBIGUOUS) pen.ring(c, x, y, 9 * k, theme.tone(side), 3 * k);                                        // one of several strings with this note
+                else {
+                    c.save();
+                    c.scale(k, k, x, y);
+                    ball(c, x, y, y + (zero - y) / k, side, theme, side != 0 && away(tuner, cents) < .3);
+                    c.restore();
+                }
             }
             if (through) continue;
+            if (free) {
+                boolean known = tuner.measured(i);
+                int side = tuner.polySide(i), tone = known ? Theme.mix(theme.ink, theme.tone(side), side == 0 ? 1 : away(tuner, tuner.polyCents[i])) : theme.faint;
+                String a = known ? tuner.cents(tuner.polyCents[i]) + "¢" : "?", b = String.format(java.util.Locale.ROOT, known ? "%.1f" : "%.0f", tuner.toneHz(i));
+                heard(c, x, place.readY - 35 * k, tuner.toneName(i), big, theme.ink, theme.faint);
+                pen.text(c, a, x, place.readY - 16.5f * k, .5f, Pen.MEDIUM, 13.5f * k * Math.min(1, (step - 3) / pen.width(a, Pen.MEDIUM, 13.5f * k)), tone);
+                pen.text(c, b, x, place.readY - 1.5f * k, .5f, Pen.MEDIUM, 11.5f * k * Math.min(1, (step - 3) / pen.width(b, Pen.MEDIUM, 11.5f * k)), theme.faint);
+                continue;
+            }
             Notes.Name m = tuner.nameOf(i);
             float s = (m.base.length() > 2 ? 15 : 18) * k;
             pen.name(c, m, x, place.readY - 2 * k, Pen.MEDIUM, s, tuner.shift(i) == 0 ? theme.ink : theme.movedText, 10.5f * k, theme.faint);

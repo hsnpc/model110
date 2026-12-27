@@ -111,7 +111,7 @@ Config parseConfigJson(const std::string& json, const Config& base) {
         for (std::size_t i = 0; i < next.stringCount; ++i) {
             next.targetsHz[i] = targets[i];
         }
-        if (next.mode == Mode::poly && next.stringCount < 2) {
+        if (next.mode == Mode::poly && next.stringCount == 1) {  // Without any, POLY listens for every tone.
             next.mode = Mode::mono;
         }
     }
@@ -170,8 +170,8 @@ struct StackJsonWriter {
 };
 
 void appendPitchJson(StackJsonWriter& w, const Pitch& p) noexcept {
-    const bool valid = (p.detection == Detection::tracked);
-    const char* st = valid ? "tracked" : (p.detection == Detection::ambiguous ? "ambiguous" : "missing");
+    const bool valid = p.hz > 0.0 && p.detection != Detection::missing;
+    const char* st = p.detection == Detection::tracked ? "tracked" : p.detection == Detection::ambiguous ? "ambiguous" : p.detection == Detection::unmeasured ? "unmeasured" : "missing";
     w.appendRaw("{\"status\":\"");
     w.appendRaw(st);
     w.appendRaw("\",\"targetHz\":");
@@ -185,6 +185,7 @@ void appendPitchJson(StackJsonWriter& w, const Pitch& p) noexcept {
     } else {
         w.appendRaw(",\"hz\":null,\"cents\":null");
     }
+    if (p.place >= 0) w.appendFmt(",\"place\":%d", p.place);
     w.appendChar('}');
 }
 
@@ -484,11 +485,12 @@ public:
         stop();
     }
 
-    bool start(int preferredDeviceId, int selectedChannel) {
+    /// deviceId: 0 leaves the choice to Android; external: it is a plugged-in device, not the phone's own microphone.
+    bool start(int deviceId, bool external) {
         std::lock_guard<std::mutex> lock(lifecycleMutex_);
         ++streamGen_;
-        preferredDeviceId_ = preferredDeviceId;
-        selectedChannel_.store(std::max(0, selectedChannel), std::memory_order_relaxed);
+        preferredDeviceId_ = deviceId;
+        external_ = external;
 
         if (running_.load(std::memory_order_acquire) && stream_ && activeStreamDeviceId_ == preferredDeviceId_) {
             return true;
@@ -532,9 +534,7 @@ public:
                                           int32_t numFrames) override {
         if (!audioData || numFrames <= 0) return oboe::DataCallbackResult::Continue;
         const int channels = std::max(1, audioStream->getChannelCount());
-        const int reqCh = selectedChannel_.load(std::memory_order_relaxed);
-        const bool autoStereo = (reqCh == 0 && channels >= 2);
-        const int fixedCh = std::clamp(std::max(1, reqCh), 1, channels) - 1;
+        const bool autoStereo = channels >= 2;
         const float targetGain = preGainLinear_.load(std::memory_order_relaxed);
         float liveGain = activeLinearGain_.load(std::memory_order_relaxed);
         int gainHold = gainHoldSamples_.load(std::memory_order_relaxed);
@@ -573,7 +573,7 @@ public:
                     }
                 } else {
                     for (std::size_t i = 0; i < chunk; ++i) {
-                        const float raw = src[(offset + i) * static_cast<std::size_t>(channels) + fixedCh];
+                        const float raw = src[offset + i];
                         const float clean = std::isfinite(raw) ? raw : 0.0f;
                         monoScratch[i] = clean;
                         blockPeak = std::max(blockPeak, std::abs(clean));
@@ -609,8 +609,7 @@ public:
                     }
                 } else {
                     for (std::size_t i = 0; i < chunk; ++i) {
-                        const float raw = static_cast<float>(
-                            src[(offset + i) * static_cast<std::size_t>(channels) + fixedCh]) * inv32768;
+                        const float raw = static_cast<float>(src[offset + i]) * inv32768;
                         monoScratch[i] = raw;
                         blockPeak = std::max(blockPeak, std::abs(raw));
                     }
@@ -654,10 +653,10 @@ private:
     }
 
     bool startStreamOnlyLocked(int deviceId) {
-        const bool isExternalUsb = (deviceId != oboe::kUnspecified && deviceId > 0);
+        const bool external = external_ && deviceId > 0;
 
         oboe::Result res = oboe::Result::ErrorInternal;
-        if (isExternalUsb) {
+        if (external) {
             res = openCaptureStream(deviceId, oboe::InputPreset::Unprocessed, oboe::SharingMode::Exclusive);
             if (res != oboe::Result::OK) {
                 res = openCaptureStream(deviceId, oboe::InputPreset::Unprocessed, oboe::SharingMode::Shared);
@@ -674,7 +673,7 @@ private:
             return false;
         }
 
-        const float targetPreGain = isExternalUsb ? 22.0f : 15.5f;
+        const float targetPreGain = external ? 22.0f : 15.5f;
         preGainLinear_.store(targetPreGain, std::memory_order_relaxed);
         activeLinearGain_.store(targetPreGain, std::memory_order_relaxed);
         gainHoldSamples_.store(0, std::memory_order_relaxed);
@@ -714,11 +713,8 @@ private:
                ->setFormatConversionAllowed(true)
                ->setDataCallback(this)
                ->setErrorCallback(this);
-        if (deviceId != oboe::kUnspecified && deviceId > 0) {
-            builder.setDeviceId(deviceId);
-        } else {
-            builder.setChannelCount(oboe::ChannelCount::Mono);
-        }
+        if (deviceId > 0) builder.setDeviceId(deviceId);
+        if (!external_ || deviceId <= 0) builder.setChannelCount(oboe::ChannelCount::Mono);
         return builder.openStream(stream_);
     }
 
@@ -763,7 +759,7 @@ private:
 
     int preferredDeviceId_ = oboe::kUnspecified;
     int activeStreamDeviceId_ = oboe::kUnspecified;
-    std::atomic<int> selectedChannel_{0};
+    bool external_ = false;
     std::atomic<float> preGainLinear_{15.5f};
     std::atomic<float> activeLinearGain_{15.5f};
     std::atomic<int> gainHoldSamples_{0};
@@ -805,10 +801,8 @@ Java_com_model110_tuner_MainActivity_nativeTraceWeb(JNIEnv*, jclass, jint sessio
 #endif
 
 JNIEXPORT jboolean JNICALL
-Java_com_model110_tuner_MainActivity_nativeStart(JNIEnv*, jclass, jint preferredDeviceId, jint selectedChannel) {
-    return hostInstance().start(static_cast<int>(preferredDeviceId), static_cast<int>(selectedChannel))
-               ? JNI_TRUE
-               : JNI_FALSE;
+Java_com_model110_tuner_MainActivity_nativeStart(JNIEnv*, jclass, jint deviceId, jboolean external) {
+    return hostInstance().start(static_cast<int>(deviceId), external == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

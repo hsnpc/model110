@@ -137,7 +137,7 @@ final class Place {
     }
 
     /** Down to where the kalimba's keys reach between its left edge and x, in the artwork; at the right side they are a little shorter. */
-    private static float tip(float x) { float a = Math.max(0, x + 8 - 36); return Math.max(628 + .72f * a, 650 + .52f * a); }
+    private static float tip(float x) { float a = Math.max(0, x + 8 - 36); return 650 + .52f * a; }
 
     /** Small buttons at the left, Basic and Pro in the right corner. */
     private void corners(float w, float edge, float tw) { barLeft = edge; tier = new Box(w - edge - tw, barTop, tw, 32 * u); }

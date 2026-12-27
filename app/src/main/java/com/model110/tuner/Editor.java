@@ -38,7 +38,7 @@ final class Editor extends ViewGroup {
         addView(ruler = new Ruler(tr, theme, new Ruler.Does() {
             @Override public boolean step(int by) { return Editor.this.step(by); }
             @Override public int room(boolean up) { return tuner.room(up); }
-            @Override public void paint(Canvas c, Pen p, RectF r, int by, int ink, int quiet, boolean inWindow) { cell(c, p, r, by, ink, quiet, inWindow); }
+            @Override public void paint(Canvas c, Pen p, RectF r, int by, int ink, int quiet) { cell(c, p, r, by, ink, quiet); }
         }));
         down = add(new Key(tr).look(theme, Key.ON_SHEET, Key.MAIN, 13, 5, 5, 13).face((c, p, r, ink, quiet) -> big(c, p, r, false, ink)).does(t(R.string.semitone_down), () -> step(-1)));
         up = add(new Key(tr).look(theme, Key.ON_SHEET, Key.MAIN, 5, 13, 13, 5).face((c, p, r, ink, quiet) -> big(c, p, r, true, ink)).does(t(R.string.semitone_up), () -> step(1)));
@@ -71,12 +71,12 @@ final class Editor extends ViewGroup {
         every.words(tr.getString(R.string.every_string, n), 14, Pen.MEDIUM).setContentDescription(tr.getString(R.string.every_string, n));
         every.dim(n < 2);
         for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof Key) ((Key) getChildAt(i)).zoom(zoom);
-        ruler.shape(zoom, low ? 3 : 4);
+        ruler.zoom(zoom);
         ruler.show(tuner.all ? "all" : tuner.preset.strings[tuner.sel].num, shift(), (tuner.all ? t(R.string.every_short) : tuner.nameOf(tuner.sel).full()) + ", " + (shift() == 0 ? t(R.string.usual) : Board.signed(shift())));
         invalidate();
     }
 
-    private void cell(Canvas c, Pen p, RectF r, int by, int ink, int quiet, boolean inWindow) {
+    private void cell(Canvas c, Pen p, RectF r, int by, int ink, int quiet) {
         int m = tuner.midi(tuner.sel) + by, to = shift() + by;
         if (m < Tuner.LOW || m > Tuner.HIGH) return;
         if (tuner.all) {                                               // all strings: by how much, not whose note
@@ -90,11 +90,11 @@ final class Editor extends ViewGroup {
         }
         Notes.Name n = tuner.name(m);
         String s = to == 0 ? t(R.string.usual) : Board.signed(to);
-        float size = Math.min(17, r.height() * .36f), small = Math.min(12, r.height() * .27f);
+        float size = Math.min(18.5f, r.height() * .4f), small = Math.min(12.5f, r.height() * .28f);
         size *= Math.min(1, (r.width() - 6) / p.width(n, Pen.MEDIUM, size, size * .62f));
         small *= Math.min(1, (r.width() - 4) / p.width(s, Pen.MEDIUM, small));
         p.name(c, n, r.centerX(), r.centerY() + size * .02f, Pen.MEDIUM, size, ink, size * .62f, quiet);
-        p.text(c, s, r.centerX(), r.centerY() + size * .02f + small * 1.45f, .5f, Pen.MEDIUM, small, to == 0 || inWindow ? quiet : Theme.mix(quiet, theme.movedText, .75));
+        p.text(c, s, r.centerX(), r.centerY() + size * .02f + small * 1.45f, .5f, Pen.MEDIUM, small, to == 0 ? quiet : Theme.mix(quiet, theme.movedText & 0xFFFFFF | quiet & 0xFF000000, .75));
     }
 
     private void big(Canvas c, Pen p, RectF r, boolean sharp, int ink) {
@@ -125,14 +125,14 @@ final class Editor extends ViewGroup {
         }
         back.words(this.t(R.string.all_back), 13.5f, Pen.MEDIUM);
         float k = (room - 3 * gap) / 176, y = top, bw = back.textWidth() + 40;
-        at(back, x, y, bw, 38 * k); at(done, x + inner - 56, y, 56, 38 * k); at(cancel, x + inner - 116, y, 56, 38 * k);
-        title.set(x + bw + 6, y, x + inner - 122, y + 38 * k);
-        y += 38 * k + gap;
-        at(one, x, y, inner / 2 - 2, 36 * k); at(every, x + inner / 2 + 2, y, inner / 2 - 2, 36 * k);
-        y += 36 * k + gap;
-        at(ruler, x, y, inner, 54 * k);
-        y += 54 * k + gap;
-        at(down, x, y, inner / 2 - 2, 48 * k); at(up, x + inner / 2 + 2, y, inner / 2 - 2, 48 * k);
+        at(back, x, y, bw, 37 * k); at(done, x + inner - 56, y, 56, 37 * k); at(cancel, x + inner - 116, y, 56, 37 * k);
+        title.set(x + bw + 6, y, x + inner - 122, y + 37 * k);
+        y += 37 * k + gap;
+        at(one, x, y, inner / 2 - 2, 35 * k); at(every, x + inner / 2 + 2, y, inner / 2 - 2, 35 * k);
+        y += 35 * k + gap;
+        at(ruler, x, y, inner, 60 * k);
+        y += 60 * k + gap;
+        at(down, x, y, inner / 2 - 2, 44 * k); at(up, x + inner / 2 + 2, y, inner / 2 - 2, 44 * k);
     }
 
     private void at(View v, float l, float t, float w, float h) { float z = dp * zoom; v.layout(Math.round(l * z), Math.round(t * z), Math.round((l + w) * z), Math.round((t + h) * z)); }

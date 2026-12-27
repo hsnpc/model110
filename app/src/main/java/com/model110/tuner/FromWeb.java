@@ -106,7 +106,6 @@ public final class FromWeb extends Activity {
         p.oneFirst = o.optString("stringOrder").equals("numFirst");
         p.addAtOne = o.optString("addDirection").equals("high");
         p.cf = o.optBoolean("showCFMarkersV2", p.cf);
-        p.line = o.optString("inputProfile").equals("pickup");
         p.strong = o.optString("noiseSuppression").equals("strong");
         p.gate = within(o.optInt("noiseGateDbV5", p.gate), -75, -25);
         p.lowNote = o.optBoolean("showLowHzWarn", p.lowNote);
