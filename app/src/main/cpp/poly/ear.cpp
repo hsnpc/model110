@@ -82,7 +82,7 @@ double Score::glance(double at0, double stiff) const noexcept {
         const double at = at0 * k * std::sqrt(1.0 + stiff * k * k), slack = at * slackAt(k);
         place[static_cast<std::size_t>(k)] = at;
         if (at >= upper) break;
-        from = std::lower_bound(from, stop, at - slack);
+        while (from != stop && *from < at - slack) ++from;
         double best = 0.0;
         for (auto r = from; r != stop && *r < at + slack; ++r) {
             const double a = upSize[static_cast<std::size_t>(r - begin)], v = std::sqrt(a / top) * std::max(0.0, 1.0 - 0.3 * std::abs(*r - at) * seconds);
@@ -215,6 +215,7 @@ void Ear::describe(const Score& x, const Note& n, const Others& others, std::siz
     for (std::size_t k = 1; k <= Note::orders; ++k) {
         const double at = n.placeOf(static_cast<double>(k));
         const int i = n.line[k - 1];
+        if (k > orders && i < 0) continue;
         double gap = 1.0;
         const double expect = expected(x, n, at, others, count, gap);
         if (i >= 0) {

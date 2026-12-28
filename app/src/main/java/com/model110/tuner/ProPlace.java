@@ -191,6 +191,19 @@ final class ProPlace {
         guide = at(3, 0, 2, 6); volume = at(3, 2, foot ? 4 : 3, 6); tile = foot ? null : at(3, 5, 1, 6);
     }
 
+    /** How round a key is, or a string that looks like one, in dp: top left, top right, bottom right, bottom left. Of all that lie together only the outer corners are round. */
+    float[] corners(Box b) {
+        Box all = block(b);
+        boolean l = b.l < all.l + 3 * u, r = b.r > all.r - 3 * u, t = b.t < all.t + 1, f = b.b > all.b - 1;
+        return new float[] {l && t ? 13 : 5, r && t ? 13 : 5, r && f ? 13 : 5, l && f ? 13 : 5};
+    }
+
+    /** What lies together with it: on the device all in its well, elsewhere the strings or the row of keys. */
+    private Box block(Box b) {
+        if (handy) for (int i = 1; i < trays.length; i++) if (trays[i].t <= b.t && b.b < trays[i].b + 1 && (i != 2 || strings != null)) return trays[i];
+        return strings != null && b.t < strings.b ? strings : new Box(left, b.t, right - left, b.h());
+    }
+
     private Box at(int r, int from, int cells, int of) {
         float g = 4 * u, c = (right - left - (of - 1) * g) / of;
         return new Box(left + from * (c + g), row[r], cells * c + (cells - 1) * g, rowH[r]);
@@ -209,10 +222,14 @@ final class ProPlace {
         if (ring = o.angle >= 210) {                                          // the frequencies stand in the corners below it
             float tall = (float) (1 - Math.cos(halfTurn)), low = readY - 16 * k;
             radius = Math.min(w / 2, (low - y) / tall);
-            if (o.angle < 300) radius = Math.min(radius, (low - 14 * k - y) / tall);
+            boolean clear;
+            do {                                                               // smaller until the outer ring and its number behind the end are clear
+                top = y + (low - y - radius * tall) * .4f;
+                clear = clear(halfTurn + 19 * k / (.93f * radius), .96f * radius);
+                for (double a = halfTurn; a > 1.6 && clear; a -= .08) clear = clear(a, radius);
+            } while (!clear && (radius -= k) > 20 * k);
             half = radius;
             band = radius * .487f;
-            top = y + (low - y - radius * tall) * .4f;
             float in = radius - band, mid = top + radius;
             noteSize = in * 1.1f; noteY = mid + in * .13f; centsY = mid + in * .62f;
             return;
@@ -234,6 +251,12 @@ final class ProPlace {
             if (in < .62f * noteSize) { float c = in / (.62f * noteSize); if (c < 1) { band = radius * .45f; noteSize = Math.min(noteSize, (radius - band) / .62f); noteY = top + band + .16f * noteSize + .7f * noteSize; } }
         }
         half = Math.min(half, (float) (radius * Math.sin(Math.min(halfTurn, Math.PI / 2))));
+    }
+
+    /** Whether a point of the ring, so far from the top and from its middle, is clear of the frequencies in the corners: their words, and the broader numbers below; both as broad as they become in any language. */
+    private boolean clear(double turn, float from) {
+        float x = cx - (float) Math.sin(turn) * from - readL, y = readY - top - radius + (float) Math.cos(turn) * from;
+        return x > 101 * k || y > (x > 78 * k ? 17 : 38) * k;
     }
 
     /** The place of string i, counted from the left and from the top. */

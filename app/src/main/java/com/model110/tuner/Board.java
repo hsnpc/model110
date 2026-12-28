@@ -89,11 +89,19 @@ abstract class Board extends View {
     static String signed(int by) { return (by > 0 ? "+" : "−") + Math.abs(by); }
 
     /** By how many semitones a string was moved from its usual note, on a plate around (x, y). */
-    void moved(Canvas c, float x, float y, int by, float size, int plate) {
+    void moved(Canvas c, float x, float y, int by, float size, Theme t) {
         String s = signed(by);
         float w = pen.width(s, Pen.BOLD, size) + size * .85f, h = size * 1.42f;
-        c.drawRoundRect(pen.box(x - w / 2, y - h / 2, x + w / 2, y + h / 2), h / 2, h / 2, pen.fill(plate));
+        c.drawRoundRect(pen.box(x - w / 2, y - h / 2, x + w / 2, y + h / 2), h / 2, h / 2, pen.fill(t.moved(by)));
         pen.text(c, s, x, y + size * .355f, .5f, Pen.BOLD, size, 0xFFFFFFFF);
+    }
+
+    /** A lit ball. */
+    void bead(Canvas c, float x, float y, float r, int[] colors) {
+        c.drawCircle(x, y + r * .12f, r * 1.03f, pen.fill(0x47000000));
+        Path ball = new Path();
+        ball.addCircle(x, y, r, Path.Direction.CW);
+        lit(c, ball, colors);
     }
 
     /** One string of the graph for all strings: a ball, above the line when it is too high. side 2: neither. */
@@ -105,13 +113,22 @@ abstract class Board extends View {
             p.setShader(null);
             for (int q = 0; q < 6; q++) c.drawCircle(x, y, 13 + q * 1.6f, pen.fill(Theme.fade(t.tone(side), .04)));
         }
-        c.drawCircle(x, y + 1.4f, 11.9f, pen.fill(0x47000000));
-        Path ball = new Path();
-        ball.addCircle(x, y, 11.5f, Path.Direction.CW);
-        lit(c, ball, neutral ? t.onKey : t.toneKey(side));
+        bead(c, x, y, 11.5f, neutral ? t.onKey : t.toneKey(side));
         if (neutral) return;
         if (side == 0) tick(c, x, y + .4f, t.toneInk(0), 2); else arrow(c, x, y - side * 2.9f, 5, side, t.toneInk(side));
     }
+
+    final int[] alike = new int[Tuner.TONES];                             // places of the tones of one name
+
+    /** On a key or a cell that stands for one name in every octave each tone that sounds has a ball with the number of its octave. */
+    void octave(Canvas c, float x, float y, float r, int octave, int side, boolean neutral, Theme t) {
+        bead(c, x, y, r, neutral ? t.onKey : t.toneKey(side));
+        pen.text(c, String.valueOf(octave), x, y + r * .43f, .5f, Pen.BOLD, r * 1.22f, neutral ? t.onInk : t.toneInk(side));
+    }
+
+    /** From one of n balls in a row to the next: closer together where there is no room. And which of them is nearest to a place so far from the first; the first where nothing was touched. */
+    static float apart(int n, float usual, float room) { return Math.min(usual, room / Math.max(1, n - 1)); }
+    static int nearest(float at, int n, float step) { return Math.max(0, Math.min(n - 1, Math.round(at / step))); }
 
     /** The names of all tones that sound are as large as the broadest of them may be. */
     float fit(Tuner t, float size, float room) { for (int k = 0; k < tones.count; k++) size *= Math.min(1, (room - 8) / pen.width(t.toneName(tones.place[k]), Pen.MEDIUM, size, size * .58f)); return size; }

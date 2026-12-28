@@ -24,7 +24,6 @@ final class Store {
         s.lang = p.getString("lang", s.lang);
         s.theme = p.getInt("theme", s.theme);
         s.inPro = p.getBoolean("inPro", s.inPro);
-        s.drawnOut = p.getBoolean("drawnOut", s.drawnOut);
         s.look = p.getInt("look", s.look);
         s.strobe = p.getBoolean("strobe", s.strobe);
         s.idleNeedle = p.getBoolean("idleNeedle", s.idleNeedle);
@@ -39,9 +38,9 @@ final class Store {
         s.poly = p.getBoolean("poly", s.poly);
         s.click = p.getBoolean("click", s.click);
         s.volume = p.getInt("volume", s.volume);
-        for (String k : p.getAll().keySet()) if (k.startsWith("device ")) s.remembered.put(k.substring(7), p.getBoolean(k, false));
+        if (p.contains("drawnOut")) s.drawnOut.put("settings", p.getBoolean("drawnOut", false));      // from 0.2.1; there the settings of Pro were large without having been drawn out
+        for (String k : p.getAll().keySet()) if (k.startsWith("device ")) s.remembered.put(k.substring(7), p.getBoolean(k, false)); else if (k.startsWith("page ")) s.drawnOut.put(k.substring(5), p.getBoolean(k, false));
         Settings.Pro o = s.pro;
-        o.drawnOut = p.getBoolean("pro.drawnOut", o.drawnOut);
         o.look = p.getInt("pro.look", o.look);
         o.size = p.getInt("pro.size", o.size);
         o.angle = p.getInt("pro.angle", o.angle);
@@ -74,12 +73,13 @@ final class Store {
 
     void save(Settings s) {
         SharedPreferences.Editor e = p.edit().clear();
-        e.putString("lang", s.lang).putInt("theme", s.theme).putBoolean("inPro", s.inPro).putBoolean("drawnOut", s.drawnOut).putInt("look", s.look).putBoolean("strobe", s.strobe).putBoolean("idleNeedle", s.idleNeedle);
+        e.putString("lang", s.lang).putInt("theme", s.theme).putBoolean("inPro", s.inPro).putInt("look", s.look).putBoolean("strobe", s.strobe).putBoolean("idleNeedle", s.idleNeedle);
         e.putBoolean("strict", s.strict).putBoolean("snap", s.snap).putBoolean("green", s.green).putInt("naming", s.naming).putInt("signs", s.signs).putBoolean("numbers", s.numbers).putBoolean("octaves", s.octaves);
         e.putString("preset", s.preset).putBoolean("poly", s.poly).putBoolean("click", s.click).putInt("volume", s.volume);
         for (String k : s.remembered.keySet()) e.putBoolean("device " + k, s.remembered.get(k));
+        for (String k : s.drawnOut.keySet()) e.putBoolean("page " + k, s.drawnOut.get(k));
         Settings.Pro o = s.pro;
-        e.putBoolean("pro.drawnOut", o.drawnOut).putInt("pro.look", o.look).putInt("pro.size", o.size).putInt("pro.angle", o.angle).putBoolean("pro.threeBands", o.threeBands).putInt("pro.digits", o.digits).putInt("pro.scale", o.scale);
+        e.putInt("pro.look", o.look).putInt("pro.size", o.size).putInt("pro.angle", o.angle).putBoolean("pro.threeBands", o.threeBands).putInt("pro.digits", o.digits).putInt("pro.scale", o.scale);
         e.putBoolean("pro.thirds", o.thirds).putBoolean("pro.foot", o.foot).putInt("pro.a4", (int) Math.round(o.a4 * 10)).putInt("pro.window", o.window).putBoolean("pro.green", o.green);
         e.putInt("pro.naming", o.naming).putInt("pro.signs", o.signs).putInt("pro.white", o.white).putInt("pro.key", o.key).putBoolean("pro.oneFirst", o.oneFirst).putBoolean("pro.addAtOne", o.addAtOne).putBoolean("pro.cf", o.cf);
         e.putBoolean("pro.deviceLine", o.line).putBoolean("pro.strong", o.strong).putInt("pro.gate", o.gate).putBoolean("pro.lowNote", o.lowNote);

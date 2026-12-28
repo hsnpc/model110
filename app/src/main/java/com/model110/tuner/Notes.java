@@ -20,6 +20,9 @@ final class Notes {
         String full() { return base + sign + octave; }
     }
 
+    /** Whether a note is a black key of the piano. */
+    static boolean black(int midi) { return NATURAL[ENGLISH][Math.floorMod(midi, 12)] == null; }
+
     static double hz(double midi, double a4, double cents) { return a4 * Math.pow(2, (midi - 69 + cents / 100) / 12); }
 
     static double cents(double hz, double from) { return 1200 * Math.log(hz / from) / Math.log(2); }

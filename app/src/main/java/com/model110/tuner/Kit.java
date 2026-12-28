@@ -65,17 +65,23 @@ final class Kit {
 
     LinearLayout column() { LinearLayout l = new LinearLayout(c); l.setOrientation(LinearLayout.VERTICAL); return l; }
 
-    /** What stands below each other in two columns instead, as equal in height as may be. @param wide room for both, in dp */
-    View halves(LinearLayout first, float wide) {
-        int n = first.getChildCount(), i = 0, all = 0, above = 0, gap = px(36), w = View.MeasureSpec.makeMeasureSpec((px(wide) - gap) / 2, View.MeasureSpec.EXACTLY);
+    private static final int BETWEEN = 36;                                   // two columns, in dp
+
+    /** How many pieces make the first of two columns so that both are as equal in height as may be. @param wide room for both, in dp */
+    int half(LinearLayout l, float wide) {
+        int n = l.getChildCount(), i = 0, all = 0, above = 0, w = View.MeasureSpec.makeMeasureSpec((px(wide) - px(BETWEEN)) / 2, View.MeasureSpec.EXACTLY);
         int[] h = new int[n];
-        for (int k = 0; k < n; k++) { View v = first.getChildAt(k); int own = v.getLayoutParams().height; if (own <= 0) v.measure(w, 0); all += h[k] = own > 0 ? own : v.getMeasuredHeight(); }
+        for (int k = 0; k < n; k++) { View v = l.getChildAt(k); int own = v.getLayoutParams().height; if (own <= 0) v.measure(w, 0); all += h[k] = own > 0 ? own : v.getMeasuredHeight(); }
         while (above + h[i] / 2 < all / 2) above += h[i++];
-        if (i < n && h[i] <= px(2)) i++;                                       // a line does not begin a column
+        return i < n && h[i] <= px(2) ? i + 1 : i;                             // a line does not begin a column
+    }
+
+    /** What stands below each other in two columns instead, i pieces in the first. */
+    View halves(LinearLayout first, int i) {
         LinearLayout both = new LinearLayout(c), second = column();
         while (first.getChildCount() > i) { View v = first.getChildAt(i); ViewGroup.LayoutParams p = v.getLayoutParams(); first.removeViewAt(i); second.addView(v, p); }
         LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1), b = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        b.setMarginStart(gap);
+        b.setMarginStart(px(BETWEEN));
         both.addView(first, a);
         both.addView(second, b);
         return both;

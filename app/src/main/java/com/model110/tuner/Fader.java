@@ -1,7 +1,6 @@
 package com.model110.tuner;
 
 import android.content.Context;
-import android.graphics.Canvas;
 import android.graphics.RectF;
 import android.view.KeyEvent;
 import android.view.MotionEvent;

@@ -14,9 +14,12 @@ namespace model110::detail {
 //   All looks: whatever was half believed once is followed from look to look as a
 //   tone with a beginning. It is shown when all looks so far say that it sounds.
 //   All the while: where tones were surely heard before, one is more likely to
-//   sound again. That is learned from what is played, as hertz, and from tones that
-//   have ended or during which something was struck, not from one that merely rings.
-// The room is what stays as loud as it is while nothing is shown. It is taken off.
+//   sound again; the more such places there are, the less each of them says, and
+//   after ten seconds one is worth half. That is learned from what is played, as
+//   hertz, and from tones that have ended or during which something was struck, not
+//   from one that merely rings.
+// The room is what stayed as loud as it was while nothing was shown, for as long as
+// it is still there. It is taken off.
 class Crowd {
 public:
     struct Shown { double hz = 0.0, sure = 0.0; bool known = true; };      // sure: how probably it sounds; known: the pitch is right within ten cents
@@ -37,7 +40,7 @@ private:
     enum class Look { usual, young };
     static constexpr std::size_t fftSize = 8192, bins = fftSize / 2;
     static constexpr std::size_t living = 40, newcomers = 24;               // so many tones are followed; so many new ones are asked about in one look
-    static constexpr std::size_t facts = 23;                                // what the second stage is told
+    static constexpr std::size_t facts = 24;                                // what the second stage is told
     static constexpr int deepest = 12;                                      // a line may be any harmonic up to this one
     static constexpr double hop = 1.0 / 42.0;                               // seconds
     double bin() const noexcept { return rate_ / static_cast<double>(fftSize); }
@@ -57,6 +60,7 @@ private:
         std::array<bool, 2> in{};                       // was it accepted in the last look of each kind?
         double fresh = 0.0;                             // the part of its lines that was new
         double loud = -60.0, share = 0.0, stay = 0.0;   // decibels: its strongest line, and beside the strongest of all; whether its lines are still there
+        double whole = -110.0, most = -110.0;           // decibels: the mean of its first eight harmonics, now and at its best, slowly forgotten
         double lately = 0.0;                            // how loud they are at the very end of the look
         unsigned age = 0;                               // hops
         unsigned silent = 0;                            // looks in a row without any line of its own
@@ -105,7 +109,7 @@ private:
     std::size_t offered_ = 0;
     std::vector<Try> tries_;                            // places to look at, before all but the best are dropped
     unsigned version_ = 0;                              // of the accepted company
-    struct Place { double hz = 0.0, trust = 0.0; std::uint64_t last = 0; };     // where tones were surely heard: seconds, when for the last time
+    struct Place { double hz = 0.0, trust = 0.0; std::uint64_t last = 0; };     // where tones were surely heard: how surely, 0 to 1, when for the last time
     double worth(const Place&) const noexcept;
     std::array<Place, 24> places_{};
     std::uint64_t learned_ = 0;                         // up to which strike
@@ -120,7 +124,7 @@ private:
 
     RealFft fft_{fftSize};
     std::vector<float> taper_, window_, longWindow_, briefWindow_;      // smooth windows: of any length, of the two usual ones
-    Magnitudes now_, noise_, before_, room_, lately_;     // before the last strike; the quietest of the last three seconds; the very end
+    Magnitudes now_, noise_, before_, room_, lately_;     // before the last strike; what is known of the room; the very end (learnRoom() borrows its place)
     Score score_{};
     Evidence evidence_{};
     struct Past { std::uint64_t end = 0; Magnitudes level; };
