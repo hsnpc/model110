@@ -4,7 +4,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -218,7 +217,7 @@ final class ProPages {
             for (int i = 0; i < 12; i++) {
                 float x = i * (cell + 3);
                 Notes.Name n = tuner.name(60 + i);
-                boolean black = i == 1 || i == 3 || i == 6 || i == 8 || i == 10;
+                boolean black = Notes.black(i);
                 c.drawRoundRect(pen.box(x, 7, x + cell, 39), 6, 6, pen.fill(black ? theme.sheetMain : theme.sheetWeak));
                 float size = 13;
                 size *= Math.min(1, (cell - 3) / pen.width(n.toString(), Pen.MEDIUM, size));
@@ -259,6 +258,8 @@ final class ProPages {
         s.back = null;
         s.ownKeys = true;
         sheets.page("presets");
+        s.wraps = false;                                                  // the groups are not equally long
+        sheets.grows(s, "presets", !sheets.wide(), () -> list(s));
         LinearLayout path = new LinearLayout(tr);
         path.setGravity(Gravity.CENTER_VERTICAL);
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
@@ -327,10 +328,28 @@ final class ProPages {
         for (Catalog.Instrument i : tuner.catalog.instruments) {
             if (!i.group.equals(w.group)) continue;
             boolean unfolded = i.id.equals(w.open);
-            l.addView(head(names.instrument(i.id), unfolded, () -> { w.open = unfolded ? "" : i.id; if (!unfolded && (w.draft == null || !w.draft.instrument.equals(i.id))) { w.draft = i.tunings.get(0); show.run(); } int y = s.at(); s.body(right(s, show)); s.to(y); }));
-            if (unfolded) for (Preset p : i.tunings) l.addView(choice(names.tuning(p), Names.range(p, my()), w.draft == p, () -> { w.draft = p; show.run(); int y = s.at(); s.body(right(s, show)); s.to(y); }));
+            LinearLayout to = unfolded ? frame() : l;
+            to.addView(head(names.instrument(i.id), unfolded, () -> { w.open = unfolded ? "" : i.id; if (!unfolded && (w.draft == null || !w.draft.instrument.equals(i.id))) { w.draft = i.tunings.get(0); show.run(); } int y = s.at(); s.body(right(s, show)); s.to(y); }));
+            if (unfolded) for (Preset p : i.tunings) to.addView(choice(names.tuning(p), Names.range(p, my()), w.draft == p, () -> { w.draft = p; show.run(); int y = s.at(); s.body(right(s, show)); s.to(y); }));
+            if (unfolded) l.addView(to);
         }
-        return l;
+        return s.broad(l, (l.getChildCount() + 1) / 2);                    // each stays in its column, whichever is unfolded
+    }
+
+    /** Around an instrument and its tunings, so that it is plain where the next instrument begins. */
+    private LinearLayout frame() {
+        LinearLayout f = kit.column();
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(theme.sheetWeak);
+        g.setStroke(kit.px(1.4f), Theme.fade(theme.ink, .5));
+        g.setCornerRadius(kit.px(17));
+        f.setBackground(g);
+        f.setPadding(kit.px(5), kit.px(4), kit.px(5), kit.px(5));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.topMargin = kit.px(4);
+        p.bottomMargin = kit.px(8);
+        f.setLayoutParams(p);
+        return f;
     }
 
     /** An instrument: opens and closes the list of its tunings. */
@@ -390,6 +409,7 @@ final class ProPages {
     private Key small(String icon, int name, Runnable does) { return new Key(tr).look(theme, Key.ON_SHEET, Key.WEAK, 8).icon(icon, 17).words(t(name), 13 * kit.grow, Pen.MEDIUM).pad(0, 2).does(t(name), () -> { app.click(false); does.run(); }); }
 
     private void ask(Sheet s, String question, String yes, Runnable does) {
+        s.fixed();
         s.ownKeys = false;
         s.back = () -> list(s);
         LinearLayout l = kit.column();
@@ -455,6 +475,8 @@ final class ProPages {
         Work w = w();
         List<Preset.Str> strings = w.strings;
         sheets.page("make");
+        s.wraps = false;
+        sheets.grows(s, "make", !sheets.wide(), () -> { app.hideKeyboard(); write(s); });
         LinearLayout l = kit.column();
         l.setPadding(0, kit.px(6), 0, 0);
         EditText name = kit.field(w.name, t(R.string.own_name), 36, 16);
@@ -508,7 +530,7 @@ final class ProPages {
         save.on(true);
         s.back = null;
         s.ownKeys = true;
-        s.show(t(w.old != null ? R.string.change : w.saves ? R.string.save_strings : R.string.make_new), null, null, l, kit.button(t(R.string.cancel), null, true, () -> { app.hideKeyboard(); away.run(); }), save);
+        s.show(t(w.old != null ? R.string.change : w.saves ? R.string.save_strings : R.string.make_new), null, null, s.broad(l, 0), kit.button(t(R.string.cancel), null, true, () -> { app.hideKeyboard(); away.run(); }), save);
         s.back = away;
     }
 

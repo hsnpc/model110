@@ -81,9 +81,9 @@
     <string name="restore">Restore</string>
     <string name="cancel">Cancel</string>
     <string name="close">Close</string>
-    <!-- The arrow at the edge of the settings: draws the page out, and back -->
-    <string name="larger">Show more</string>
-    <string name="smaller">Show less</string>
+    <!-- The arrow at the edge of every page: draws it out, and back -->
+    <string name="larger">Larger page</string>
+    <string name="smaller">Smaller page</string>
     <string name="back">Back</string>
 
     <!-- Short messages -->
@@ -116,17 +116,18 @@
         <item>Needle and strobe|Left is too low, right is too high. In tune when the needle is in the middle or the pattern stands still.</item>
         <item>Listen to one string|Tap the name of a string to listen only to that one. Tap it again, or any empty spot, to find strings automatically.</item>
         <item>♭ and ♯|Move the string you tapped down or up by a semitone.</item>
-        <item>Colours|Blue is too low, orange too high, green in tune. Violet is the string you tapped. Magenta letters belong to strings you moved: +2 means two semitones higher than usual.</item>
+        <item>Chromatic|Listens for every note. Tap a key of the keyboard to listen only for that note; tap it again, or any empty spot, for all of them. − and + change the octave. In Poly the keys stand for all octaves: every note that sounds has a ball there with the number of its octave. Tap one to listen only for that note.</item>
+        <item>Colours|Blue is too low, orange too high, green in tune. Violet is the string or key you tapped. The letters of a string you moved are magenta when it is higher than usual, teal when it is lower: +2 means two semitones up.</item>
         <item>Tuning / Mute|Tap to stop listening, tap again to go on.</item>
     </string-array>
     <string-array name="help_topics_pro">
         <item>Strobe|The four rows are the harmonics 1f–4f of the sound. They run left when it is flat, to the right when it is sharp, and stand still when it is in tune.</item>
-        <item>Colours|Blue is flat, orange is sharp; close to 0 the colour fades away. With “Turns green within” in the settings it is green when in tune. Magenta belongs to strings you moved: +2 means two semitones higher than usual.</item>
+        <item>Colours|Blue is flat, orange is sharp; close to 0 the colour fades away. With “Turns green within” in the settings it is green when in tune. A string you moved is magenta when it is higher than usual, teal when it is lower: +2 means two semitones up.</item>
         <item>Holding a string|Tap a string to listen to it alone, tap it again to find strings automatically. Violet marks the string you hold.</item>
         <item>− 6S +|Takes a string away or adds one, on the side the arrow points to. Tap the middle to change the side.</item>
         <item>♭ ♯, Pitch…|♭ ♯ move the string you hold by a semitone. In “Pitch…” slide the notes sideways or tap one to move by several at once, or all strings together. The key with the round arrow brings back the original tuning.</item>
         <item>Instruments|Choose an instrument and a tuning. Under “My own” you can make and copy tunings.</item>
-        <item>Chromatic|Listens for every note. “12 notes” lets you hold one of them. “Add string” lets you put strings together yourself; they are lost unless you save them.</item>
+        <item>Chromatic|Listens for every note. “12 notes” lets you hold one of them; in Poly a ball with the number of the octave stands for every note that sounds. “Add string” lets you put strings together yourself; they are lost unless you save them.</item>
         <item>Mono / Poly|Mono for one string at a time, Poly to see several at once. Poly works with 2 to 8 strings. In Chromatic it shows every note it hears; soft ones may be missed.</item>
         <item>A4|The reference pitch. Tap it to change it.</item>
         <item>Guide tone|Plays the note you are aiming at. Tap the number of the volume to silence it, tap it again to get it back.</item>
@@ -167,7 +168,8 @@
     <string name="strings_n">%d str.</string>
     <string name="edit_notes">Pitch…</string>
     <string name="save_strings">Save these strings</string>
-    <string name="octave_n">Oct %d</string>
+    <string name="octave_n">Oct %s</string>
+    <string name="octave_of">Octave %s</string>
     <string name="octave_down">Octave down</string>
     <string name="octave_up">Octave up</string>
     <string name="twelve_notes">12 notes</string>

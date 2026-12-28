@@ -3,7 +3,6 @@ package com.model110.tuner;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
@@ -21,6 +20,7 @@ final class BasicScreen extends Screen {
     private final Stage stage;
     private final Trays trays;
     private final Key mono, poly, only, tile, down, up, kind, gear, reset;
+    private Key octDown, oct, octUp;                           // on the keyboard of Chromatic
     private final List<StringKey> strings = new ArrayList<>();
     private Place place;
 
@@ -64,7 +64,19 @@ final class BasicScreen extends Screen {
         reset = add(new Key(tr).look(theme, low, Key.MAIN, 11).icon(Shapes.RESET, 16).does(tr.getString(R.string.put_back_long), this::putBack));
 
         for (int i = 0; i < tuner.preset.strings.length; i++) { StringKey k = key(i); strings.add(k); addView(k); }
+        if (tuner.chromatic()) keyboard();
         update();
+    }
+
+    private void keyboard() {
+        for (int i = 0; i < 12; i++) strings.add(noteKey(i));
+        for (StringKey k : strings) if (!Notes.black(k.i)) addView(k);
+        for (StringKey k : strings) if (Notes.black(k.i)) addView(k);      // these lie upon the others
+        oct = add(new Key(tr).look(theme, Key.ON_SHEET, Key.MAIN, 3).quiet());      // the plates of these three are in the drawing
+        oct.setClickable(false);
+        oct.setFocusable(false);
+        octDown = add(new Key(tr).look(theme, Key.ON_SHEET, Key.MAIN, 9, 3, 3, 9).quiet().icon(Shapes.MINUS, 19).does(tr.getString(R.string.octave_down), () -> octave(-1)));
+        octUp = add(new Key(tr).look(theme, Key.ON_SHEET, Key.MAIN, 3, 9, 9, 3).quiet().icon(Shapes.PLUS, 19).does(tr.getString(R.string.octave_up), () -> octave(1)));
     }
 
     private int which() { for (int i = 0; i < Preset.BASIC.length; i++) if (Preset.BASIC[i] == tuner.preset) return i; return 0; }
@@ -93,6 +105,8 @@ final class BasicScreen extends Screen {
         else host.changedSettings();
     }
 
+    @Override int toneAt(int pc, float x, float y) { return stage.toneAt(pc, y); }
+
     private void putBack() { host.click(true); host.say(tuner.reset() ? R.string.say_marks_cleared : R.string.say_strings_back); host.changedSettings(); }
 
     // ---- what they show ----
@@ -105,6 +119,7 @@ final class BasicScreen extends Screen {
         if (down != null) { boolean can = tuner.canStep(); down.dim(!can); up.dim(!can); }
         reset.setVisibility(tuner.canReset() ? VISIBLE : GONE);
         for (StringKey k : strings) k.describe();
+        if (oct != null) octaves(octDown, oct, octUp, 13.5f);
         lamp();
         stage.invalidate();
     }
@@ -134,7 +149,7 @@ final class BasicScreen extends Screen {
         if (fw == 0 || fh == 0) return;
         float w = (fw - bars[0] - bars[2]) / dp, h = (fh - bars[1] - bars[3]) / dp;
         Tool tool = Tool.of(tuner.preset, set.look, theme.light);
-        place = Place.basic(w, h, set.look != Settings.SMART, tool == null ? 0 : tool.scale, tool == null ? 0 : tool.low, tool == null ? 0 : tool.middle, tool != null && tool.kalimba, mono == null ? 112 : 188);
+        place = Place.basic(w, h, set.look != Settings.SMART, tool, mono == null ? 112 : 188);
         float u = place.u;
         row(place.barLeft, place.barRight, place.barTop, u, place.wide);
         for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof Key) ((Key) getChildAt(i)).zoom(u);
@@ -145,21 +160,40 @@ final class BasicScreen extends Screen {
         stage.show(theme, place, bars[0] / dp, bars[1] / dp);
         trays.layout(0, 0, fw, fh);
         trays.invalidate();                                    // it draws by the keys' places, not by its own size
-        if (set.look == Settings.SMART && tool != null && tool.kalimba) for (Key k : new Key[] {tile, down, up, kind, gear, reset}) k.ground(place.tool == null ? Key.ON_SCENE : place.wide || place.tile.l < place.tool.x(14) ? Key.ON_EDGE : Key.ON_WOOD);
+        if (set.look == Settings.SMART && tool.kalimba) for (Key k : new Key[] {tile, down, up, kind, gear, reset}) k.ground(place.tool == null ? Key.ON_SCENE : place.wide || place.tile.l < place.tool.x(14) ? Key.ON_EDGE : Key.ON_WOOD);
         halves(place.tier, basic, pro, 8, u);
         if (mono != null) halves(place.voices, mono, poly, 7, u); else at(only, place.voices.l, place.voices.t, place.voices.r, place.voices.b);
-        at(tile, place.tile); at(down, place.down); at(up, place.up); at(kind, place.kind); at(gear, place.gear); at(reset, place.reset);
+        if (oct != null) { onBoard(oct, place.oct, 0); onBoard(octDown, place.octDown, 44); onBoard(octUp, place.octUp, 44); }
+        boolean half = place.shared && reset.getVisibility() == VISIBLE;
+        at(tile, half ? new Place.Box(place.tile.l, place.tile.t, place.reset.l - Place.GAP * u - place.tile.l, place.tile.h()) : place.tile); at(down, place.down); at(up, place.up); at(kind, place.kind); at(gear, place.gear);
+        Place.Box b0 = place.reset;
+        if (b0 == null) at(reset, null);
+        else {                                                                      // a low key can be hit above and below it, too
+            float more = Math.max(0, 44 - b0.h()) / 2;
+            reset.pad(0, more / u);
+            at(reset, b0.l, b0.t - more, b0.r, b0.b + more);
+        }
         if (place.tiny) { tile.round(14); kind.round(14, 5, 5, 14); gear.round(5, 14, 14, 5); }       // in one row
-        else { if (up != null) tile.round(14, 14, 5, 5); kind.round(14, 14, 5, 5); gear.round(5, 5, 14, 14); }
+        else { if (up != null) tile.round(14, half ? 5 : 14, 5, 5); kind.round(14, 14, 5, 5); gear.round(5, 5, 14, 14); }
+        if (place.shared) reset.round(5, 14, 5, 5); else reset.round(11);
         gear.words(place.gear.w() > 80 * u ? tr.getString(R.string.settings) : "", 13, Pen.MEDIUM);
         boolean below = place.resetWord == Place.BELOW;
         reset.stacked(below).words(place.resetWord == Place.ICON ? "" : tr.getString(R.string.put_back), below ? 11.5f : 13, Pen.MEDIUM);
         for (int i = 0; i < strings.size(); i++) {
             float[] k = stage.keyAt(i);
             if (k == null) { at(strings.get(i), null); continue; }
-            if (!tool.kalimba) roomForAFinger(i, k);
+            if (!tool.kalimba && !tool.board) roomForAFinger(i, k);
             at(strings.get(i), k[0] - k[2] / 2, k[1] - k[3] / 2, k[0] + k[2] / 2, k[1] + k[3] / 2);
         }
+    }
+
+    /** On the keyboard keys are as large as what is drawn there. @param least so large in dp is what can be hit */
+    private void onBoard(Key k, Place.Box b, float least) {
+        if (b == null) { at(k, null); return; }
+        float x = Math.max(0, least - b.w()) / 2, y = Math.max(0, least - b.h()) / 2, s = place.tool.s;
+        k.zoom(s);
+        k.pad(x / s, y / s);
+        at(k, b.l - x, b.t - y, b.r + x, b.b + y);
     }
 
     /** Small pegs can be hit on 44 dp all the same, as far as the next peg and the keys below leave that room. */
@@ -203,9 +237,10 @@ final class BasicScreen extends Screen {
     }
 
     private StringKey key(int i) {
-        return new StringKey(tr, i, () -> tuner.pick(i)) {
+        return new StringKey(tr, i) {
+            @Override void tap() { tuner.pick(i); }
             @Override boolean picked() { return tuner.picked() && !tuner.poly && tuner.sel == i; }
-            @Override String name() { return tr.getString(tuner.preset.id.equals(Preset.KALIMBA) ? R.string.key_n : R.string.string_n, tuner.preset.strings[i].num, tuner.name(tuner.midi(i)).full()) + (tuner.marked(i) ? ", " + stage.good : ""); }
+            @Override String name() { return tr.getString(tuner.preset.id.equals(Preset.KALIMBA) ? R.string.key_n : R.string.string_n, tuner.preset.strings[i].num, tuner.name(tuner.midi(i)).full()) + moved(i) + (tuner.marked(i) ? ", " + stage.good : ""); }
         };
     }
 }

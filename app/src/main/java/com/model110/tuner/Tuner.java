@@ -202,6 +202,53 @@ class Tuner {
         waits = heard ? sel : -1;
     }
 
+    // ---- the twelve notes of Chromatic ----
+
+    private int octave = 4;                                        // the one they stand for, as it is written
+    private double stays;                                          // until then: the user has just chosen it and is about to choose a note
+
+    /** So many semitones above what is written they sound. */
+    int key() { return 0; }
+    int octave() { return octave; }
+    int octaveOf(int m) { return Math.floorDiv(m - key(), 12) - 1; }
+    /** It goes along with the note that is held or sounds. */
+    private void alongOctave() { if (!auto || !(last < stays)) octave = octaveOf(midi); }
+    /** The sounding note number pc of this octave, or -1 where it is out of reach; in Poly, where they stand for every octave, the nearest that is not. */
+    int note(int pc) {
+        int m = (octave + 1) * 12 + pc + key();
+        if (poly) m += m > HIGH ? -12 : m < LOW ? 12 : 0;
+        return m < LOW || m > HIGH ? -1 : m;
+    }
+    boolean canOctave(int by) { int o = octave + by; return !poly && o >= octaveOf(LOW) && o <= octaveOf(HIGH); }
+
+    void octave(int by) {
+        if (!canOctave(by)) return;
+        if (!auto || !heard) midi = Math.max(LOW, Math.min(HIGH, midi + 12 * by));      // what sounds stays where it is
+        octave += by;
+        stays = last + 5000;
+        aim();
+    }
+
+    /** A tap on one of the twelve notes: only this one from now on; the same tap again: all of them. */
+    void pickNote(int m) {
+        if (m < 0) return;
+        if (!auto && midi == m) auto = true;
+        else { midi = m; auto = false; leavePoly(); }
+        stays = 0;
+        aim();
+    }
+
+    /** The places at which Poly has tones of this name, in whatever octaves they sound, the lowest first. Answers how many. */
+    int tonesOf(int pc, int[] to) {
+        int n = 0;
+        for (int i = 0; i < TONES; i++) if (polySide(i) != 2 && Math.floorMod(toneMidi[i] - key() - pc, 12) == 0) {
+            int k = n++;
+            for (; k > 0 && toneMidi[to[k - 1]] > toneMidi[i]; k--) to[k] = to[k - 1];
+            to[k] = i;
+        }
+        return n;
+    }
+
     void setMuted(boolean on) {
         muted = on;
         if (on) { quiet(); silence(); }
@@ -223,7 +270,7 @@ class Tuner {
     void clearMarks() { marks.clear(); }
 
     /** Another instrument or other strings: listens for all of them again. */
-    void release() { sel = Math.max(0, preset.first); auto = true; aim(); }
+    void release() { sel = Math.max(0, preset.first); auto = true; stays = 0; aim(); }
 
     private void quiet() {
         heard = false;
@@ -242,6 +289,7 @@ class Tuner {
         dropStaleMarks();
         if (chromatic()) midi = Math.max(LOW, Math.min(HIGH, midi));
         else { sel = Math.max(0, Math.min(sel, preset.strings.length - 1)); midi = midi(sel); }
+        alongOctave();
         targetHz = goal();
         if (heard) {
             double moved = Notes.cents(before, targetHz);
@@ -370,6 +418,9 @@ class Tuner {
         last = now;
         if (heard && now - lastHeard > patience()) { quiet(); fresh = true; }
         if (poly && now - lastPoly > 500) { silence(); fresh = true; lastPoly = now; }       // the reports have stopped
+        int o = octave;
+        alongOctave();
+        if (o != octave) listener.changed();
         boolean idle = !(listening && heard), draw = fresh || !resting(idle);
         fresh = false;
 

@@ -416,13 +416,10 @@ public class MainActivity extends Activity implements Tuner.Listener, Screen.Hos
         if (picker != null) { picker.close(); return; }
         Runnable closed = () -> { picker = null; backNeeded(); };
         if (set.inPro) {
-            int low = proTuner.octave(), high = low;
-            while (proTuner.canOctave(low - 1 - proTuner.octave())) low--;
-            while (proTuner.canOctave(high + 1 - proTuner.octave())) high++;
-            String[] w = new String[high - low + 1];
-            for (int i = 0; i < w.length; i++) w[i] = String.valueOf(low + i).replace('-', '−');
-            int from0 = low;
-            picker = new Picker(tr, theme, from, screen.dp, bars, 3, 48, w, null, proTuner.octave() - low, i -> { click(from0 + i == 4); proTuner.octave(from0 + i - proTuner.octave()); changedSettings(); }, closed);
+            int low = proTuner.octaveOf(Tuner.LOW);
+            String[] w = new String[proTuner.octaveOf(Tuner.HIGH) - low + 1];
+            for (int i = 0; i < w.length; i++) w[i] = Screen.number(low + i);
+            picker = new Picker(tr, theme, from, screen.dp, bars, 3, 48, w, null, proTuner.octave() - low, i -> { click(low + i == 4); proTuner.octave(low + i - proTuner.octave()); changedSettings(); }, closed);
         } else {
             String[] w = new String[Preset.BASIC.length];
             int now = 0;
@@ -519,11 +516,12 @@ public class MainActivity extends Activity implements Tuner.Listener, Screen.Hos
         pretended = s.append("]}").toString();
     }
 
-    /** set <name>=<value> ...: any setting by its name in the code, "pro." before those of Pro; for pictures of many states. */
+    /** set <name>=<value> ...: any setting by its name in the code, "pro." before those of Pro, "page.help=true" for a page drawn out; for pictures of many states. */
     private void adjust(String[] a, int i) {
         for (; i < a.length; i++) try {
             int eq = a[i].indexOf('=');
             String k = a[i].substring(0, eq), v = a[i].substring(eq + 1);
+            if (k.startsWith("page.")) { set.drawnOut.put(k.substring(5), v.equals("true")); continue; }
             Object o = k.startsWith("pro.") ? set.pro : set;
             java.lang.reflect.Field f = o.getClass().getDeclaredField(k.startsWith("pro.") ? k.substring(4) : k);
             f.setAccessible(true);

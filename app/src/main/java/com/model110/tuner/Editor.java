@@ -84,7 +84,7 @@ final class Editor extends ViewGroup {
             float size = Math.min(to == 0 ? 14 : 18, r.height() * .38f), small = Math.min(11.5f, r.height() * .25f);
             size *= Math.min(1, (r.width() - 6) / p.width(a, Pen.MEDIUM, size));
             if (!b.isEmpty()) small *= Math.min(1, (r.width() - 4) / p.width(b, Pen.MEDIUM, small));
-            p.text(c, a, r.centerX(), r.centerY() + size * (b.isEmpty() ? .355f : .06f), .5f, Pen.MEDIUM, size, ink);
+            p.text(c, a, r.centerX(), r.centerY() + size * (b.isEmpty() ? .355f : .06f), .5f, Pen.MEDIUM, size, moved(to, ink));
             p.text(c, b, r.centerX(), r.centerY() + size * .06f + small * 1.4f, .5f, Pen.MEDIUM, small, quiet);
             return;
         }
@@ -94,8 +94,11 @@ final class Editor extends ViewGroup {
         size *= Math.min(1, (r.width() - 6) / p.width(n, Pen.MEDIUM, size, size * .62f));
         small *= Math.min(1, (r.width() - 4) / p.width(s, Pen.MEDIUM, small));
         p.name(c, n, r.centerX(), r.centerY() + size * .02f, Pen.MEDIUM, size, ink, size * .62f, quiet);
-        p.text(c, s, r.centerX(), r.centerY() + size * .02f + small * 1.45f, .5f, Pen.MEDIUM, small, to == 0 ? quiet : Theme.mix(quiet, theme.movedText & 0xFFFFFF | quiet & 0xFF000000, .75));
+        p.text(c, s, r.centerX(), r.centerY() + size * .02f + small * 1.45f, .5f, Pen.MEDIUM, small, moved(to, quiet));
     }
+
+    /** A colour that tells up and down, as faint as the one it comes from. */
+    private int moved(int by, int color) { return by == 0 ? color : Theme.mix(color, theme.movedText(by) & 0xFFFFFF | color & 0xFF000000, .75); }
 
     private void big(Canvas c, Pen p, RectF r, boolean sharp, int ink) {
         String s = low ? "" : t(sharp ? R.string.semitone_up : R.string.semitone_down);
@@ -155,7 +158,7 @@ final class Editor extends ViewGroup {
         if (title.width() > 30) {
             float x = title.centerX() - pen.width(a + s, Pen.MEDIUM, size) / 2, y = title.centerY() + size * .355f;
             pen.text(c, a, x, y, 0, Pen.MEDIUM, size, theme.ink);
-            pen.text(c, s, x + pen.width(a, Pen.MEDIUM, size), y, 0, Pen.MEDIUM, size, theme.movedText);
+            pen.text(c, s, x + pen.width(a, Pen.MEDIUM, size), y, 0, Pen.MEDIUM, size, theme.movedText(shift()));
         }
         c.restore();
     }

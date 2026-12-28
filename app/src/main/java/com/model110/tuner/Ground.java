@@ -3,11 +3,9 @@ package com.model110.tuner;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
-import android.graphics.Shader;
 
 /** What stands still behind Pro: the background with the sheet of the keys, or the body of the device. Painted once. */
 final class Ground extends Board {

@@ -65,7 +65,7 @@ final class ProTuner extends Tuner {
     @Override Notes.Name toneName(int i) { return name(toneMidi[i] - key()); }
 
     /** From the written to the sounding note of a wind instrument. */
-    int key() { return chromatic() ? Settings.Pro.KEYS[my().key] : 0; }
+    @Override int key() { return chromatic() ? Settings.Pro.KEYS[my().key] : 0; }
 
     /** 1: a C string, 2: an F string, as harps colour them; 0 otherwise. */
     int coloured(int i) {
@@ -359,25 +359,6 @@ final class ProTuner extends Tuner {
     }
 
     // ---- Chromatic ----
-
-    /** Octave of the note as it is written. */
-    int octave() { return Math.floorDiv(midi - key(), 12) - 1; }
-    /** The sounding note number pc of this octave, or -1 where it is out of reach. */
-    int note(int pc) { int m = (octave() + 1) * 12 + pc + key(); return m < LOW || m > HIGH ? -1 : m; }
-    boolean canOctave(int by) { int o = octave() + by; return o >= Math.floorDiv(LOW - key(), 12) - 1 && o <= Math.floorDiv(HIGH - key(), 12) - 1; }
-
-    void octave(int by) {
-        if (!canOctave(by)) return;
-        midi = Math.max(LOW, Math.min(HIGH, midi + 12 * by));
-        aim();
-    }
-
-    /** A tap on one of the twelve notes: only this one from now on; the same tap again: all of them. */
-    void pickNote(int m) {
-        if (!auto && midi == m) auto = true;
-        else { midi = m; auto = false; leavePoly(); }
-        aim();
-    }
 
     void twelve(boolean on) { my().twelve = on; if (!on) auto = true; refresh(); }
 

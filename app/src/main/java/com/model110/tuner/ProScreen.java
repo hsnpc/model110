@@ -135,7 +135,7 @@ final class ProScreen extends Screen {
         host.changedSettings();
     }
 
-    private void octave(int by) { host.click(tuner.octave() + by == 4); tuner.octave(by); host.changedSettings(); }
+    @Override int toneAt(int pc, float x, float y) { return strings.toneAt(pc, x); }
 
     private void chromatic() {
         host.click(true);
@@ -186,12 +186,12 @@ final class ProScreen extends Screen {
         String a = chr ? t(R.string.presets) : tuner.free() ? t(R.string.free_strings) : names.instrument(tuner.base), b = chr ? t(R.string.choose) : tuner.free() ? tr.getString(R.string.strings_n, tuner.preset.strings.length) : names.tuning(tuner.base);
         if (!chr && a.isEmpty()) a = t(R.string.group_own);
         float x = r.left + 15, end = r.right - 32, small = Math.min(12, r.height() * .27f), big = Math.min(16, r.height() * .36f), y = r.centerY() - (small + big * 1.18f) / 2;
-        String more = altered ? "  • " + t(R.string.altered) : "";
-        float wm = altered ? p.width(more, Pen.MEDIUM, small) : 0;
-        if (altered && p.width(a, Pen.MEDIUM, small) + wm > end - x) { more = "  •"; wm = p.width(more, Pen.MEDIUM, small); }
+        String more = altered ? t(R.string.altered) : "";                 // behind a dot; only the dot where there is no room
+        float wm = altered ? 16 + p.width(more, Pen.MEDIUM, small) : 0;
+        if (altered && p.width(a, Pen.MEDIUM, small) + wm > end - x) { more = ""; wm = 12; }
         a = fit(p, a, small, end - x - wm);
         p.text(c, a, x, y + small * .82f, 0, Pen.MEDIUM, small, quiet);
-        if (altered) p.text(c, more, x + p.width(a, Pen.MEDIUM, small), y + small * .82f, 0, Pen.MEDIUM, small, theme.movedText);
+        if (altered) { float at = x + p.width(a, Pen.MEDIUM, small); c.drawCircle(at + 8.5f, y + small * .47f, 2.4f, p.fill(ink)); p.text(c, more, at + 15, y + small * .82f, 0, Pen.MEDIUM, small, ink); }
         big = shrink(p, b, big, end - x);
         p.text(c, fit(p, b, big, end - x), x, y + small + big * 1.02f, 0, Pen.MEDIUM, big, ink);
         p.icon(c, DOWN, r.right - 28, r.centerY() - 9, 18, 1.4f, Theme.fade(ink, .85));
@@ -251,16 +251,10 @@ final class ProScreen extends Screen {
     }
 
     private StringKey stringKey(int i) {
-        return new StringKey(tr, i, () -> tuner.pick(i)) {
+        return new StringKey(tr, i) {
+            @Override void tap() { tuner.pick(i); }
             @Override boolean picked() { return tuner.fixed() && !tuner.poly && tuner.sel == i; }
-            @Override String name() { int by = tuner.shift(i); return tr.getString(shown.up ? R.string.key_n : R.string.string_n, shown.strings[i].num, tuner.nameOf(i).full()) + (by != 0 ? ", " + Board.signed(by) : "") + (tuner.marked(i) ? ", " + meter.good : ""); }
-        };
-    }
-
-    private StringKey noteKey(int i) {
-        return new StringKey(tr, i, () -> { int m = tuner.note(i); if (m >= 0) tuner.pickNote(m); }) {
-            @Override boolean picked() { return tuner.picked() && tuner.midi == tuner.note(i); }
-            @Override String name() { return tuner.name((tuner.octave() + 1) * 12 + i).full(); }
+            @Override String name() { return tr.getString(shown.up ? R.string.key_n : R.string.string_n, shown.strings[i].num, tuner.nameOf(i).full()) + moved(i) + (tuner.marked(i) ? ", " + meter.good : ""); }
         };
     }
 
@@ -275,8 +269,8 @@ final class ProScreen extends Screen {
         down.dim(!tuner.canStep()); up.dim(!tuner.canStep());
         edit.on(tuner.editing);
         reset.icon(tuner.free() ? Shapes.SAVE : Shapes.RESET, 18).setContentDescription(t(tuner.free() ? R.string.save_strings : R.string.put_back_long));
-        oct.words(tr.getString(R.string.octave_n, tuner.octave()), 14, Pen.MEDIUM).setContentDescription(tr.getString(R.string.octave_n, tuner.octave()));
-        octDown.dim(!tuner.canOctave(-1)); octUp.dim(!tuner.canOctave(1));
+        octaves(octDown, oct, octUp, 14);
+        oct.setEnabled(!tuner.everyTone());                    // no octave to choose
         twelve.on(set.pro.twelve);
         preset.setContentDescription(t(R.string.presets) + (chr ? "" : ": " + names.instrument(tuner.base) + ", " + names.tuning(tuner.base) + (tuner.altered() ? ", " + t(R.string.altered) : "")));
         preset.invalidate();

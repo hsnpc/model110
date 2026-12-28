@@ -26,8 +26,8 @@ import java.util.Map;
  */
 final class Art {
     /** A key of the instrument, the thing with the note name on it. */
-    static final class Key { Path shape; float x, y; }                     // middle of the name
-    static final class Line { Path path; float[] at; int color; float width; }   // a string: post, nut, end
+    static final class Key { Path shape; float x, y, ballX, ballY; }       // middle of the name; on the keyboard also that of the lowest ball in Poly
+    static final class Line { Path path; float[] at; int color; float width; }   // a string: post, nut, end; on the keyboard the lamp above a key
 
     final Map<Integer, Key> keys = new HashMap<>();
     final Map<Integer, Line> strings = new HashMap<>();
@@ -131,6 +131,7 @@ final class Art {
             for (int i = open.size() - 1; i > 0; i--) if (open.get(i).m != null) k.shape.transform(open.get(i).m);
             float[] at = numbers(x.getAttributeValue(null, "data-label"));
             k.x = at[0]; k.y = at[1];
+            if (at.length > 2) { k.ballX = at[2]; k.ballY = at[3]; }
             keys.put(Integer.parseInt(key), k);
         }
     }

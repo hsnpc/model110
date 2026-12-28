@@ -98,6 +98,18 @@ abstract class Screen extends ViewGroup {
 
     // ---- places ----
 
+    void octave(int by) { host.click(tuner.octave() + by == 4); tuner.octave(by); host.changedSettings(); }
+
+    /** On the keys for the octave of the twelve notes: which one it is, in Poly all of them, and then there is nothing to choose. */
+    void octaves(Key down, Key now, Key up, float size) {
+        String s = tuner.everyTone() ? number(tuner.octaveOf(Tuner.LOW)) + "–" + number(tuner.octaveOf(Tuner.HIGH)) : number(tuner.octave());
+        now.words(tr.getString(R.string.octave_n, s), size, Pen.MEDIUM).setContentDescription(tr.getString(R.string.octave_of, s));
+        down.setEnabled(tuner.canOctave(-1));
+        up.setEnabled(tuner.canOctave(1));
+    }
+
+    static String number(int octave) { return (octave < 0 ? "−" : "") + Math.abs(octave); }
+
     /** The words at the top: all three where there is ample room, else only Language, else none. */
     void row(float left, float right, float top, float u, boolean wide) {
         float room = (right - left) / u, all = 0, one = 0;
@@ -162,11 +174,30 @@ abstract class Screen extends ViewGroup {
     abstract class StringKey extends View {
         final int i;
         private final Pen pen = new Pen();
-        StringKey(Context c, int i, Runnable tap) { super(c); this.i = i; setFocusable(true); setDefaultFocusHighlightEnabled(false); setOnClickListener(v -> { host.click(false); tap.run(); host.changedSettings(); }); }
+        float x = Float.NaN, y = x;                            // where the finger touches it
+        StringKey(Context c, int i) { super(c); this.i = i; setFocusable(true); setDefaultFocusHighlightEnabled(false); setOnClickListener(v -> { host.click(false); tap(); x = y = Float.NaN; host.changedSettings(); }); }
+        @Override public boolean onTouchEvent(android.view.MotionEvent e) { x = getLeft() + e.getX(); y = getTop() + e.getY(); return super.onTouchEvent(e); }
+        abstract void tap();
         abstract boolean picked();
         abstract String name();
         void describe() { setContentDescription(name()); setSelected(picked()); }
-        @Override protected void onDraw(Canvas c) { if (isFocused()) { c.scale(dp, dp); c.drawRoundRect(pen.box(1, 1, getWidth() / dp - 1, getHeight() / dp - 1), 14, 14, pen.line(theme.ink, 1.6f)); } }
+        @Override protected void onDraw(Canvas c) { if (!isFocused()) return; c.scale(dp, dp); android.graphics.RectF r = pen.box(2, 2, getWidth() / dp - 2, getHeight() / dp - 2); c.drawRoundRect(r, 14, 14, pen.line(theme.onInk, 4)); c.drawRoundRect(r, 14, 14, pen.line(theme.ink, 1.8f)); }
         @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo n) { super.onInitializeAccessibilityNodeInfo(n); n.setClassName("android.widget.ToggleButton"); n.setCheckable(true); n.setChecked(isSelected()); }
+    }
+
+    /** What a screen reader says of a string that was moved. */
+    String moved(int i) { int by = tuner.shift(i); return by == 0 ? "" : ", " + Board.signed(by); }
+
+    /** Of the tones of this name that Poly hears the one shown nearest to a place on the screen; -1: none sounds. */
+    abstract int toneAt(int pc, float x, float y);
+
+    /** One of the twelve notes of Chromatic. In Poly it stands for every octave: then a tap means the tone that sounds. */
+    StringKey noteKey(int pc) {
+        return new StringKey(tr, pc) {
+            @Override void tap() { int t = tuner.everyTone() ? toneAt(i, x, y) : -1; tuner.pickNote(t < 0 ? tuner.note(i) : t); }
+            @Override boolean picked() { return tuner.picked() && tuner.midi == tuner.note(i); }
+            @Override String name() { Notes.Name n = tuner.name((tuner.octave() + 1) * 12 + i); return tuner.everyTone() ? n.toString() : n.full(); }
+            @Override void describe() { super.describe(); setEnabled(tuner.note(i) >= 0); }
+        };
     }
 }

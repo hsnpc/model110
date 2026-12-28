@@ -1,6 +1,5 @@
 package com.model110.tuner;
 
-import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Outline;
 import android.graphics.Paint;
@@ -16,7 +15,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** A page that slides in from below, or from the side on a wide screen. The meter stays in view above or beside it. */
+/** A page that slides in from below, or from the side on a wide screen. Unless it is drawn out the meter stays in view above or beside it. */
 final class Sheet extends FrameLayout {
     private final Kit kit;
     private final boolean side, left;                                    // from the side; and that is the left one, in languages written from right to left
@@ -28,15 +27,16 @@ final class Sheet extends FrameLayout {
     private final Runnable closed;
     private final float tall;
     private final int edge, away, top;                                   // of the system's bar at that side, at the other side, above
-    private boolean big;                                                 // drawn out
+    boolean big;                                                         // drawn out
+    boolean wraps = true, fills = true;                                  // no taller than what is on it needs; drawn out it takes all of the window, whatever is on it
     private final int foot;                                              // room below the content
     private boolean leaving;
-    private View grip;
+    private Grip grip;
     private int held;                                                    // as large as the finger holds it; 0: as large as it is
     int least;                                                           // the content is at least so tall
     Runnable back;                                                       // what Back does on an inner page; null: close
 
-    /** @param tall height in dp from below, or 0: as tall as needed */
+    /** @param tall height in dp from below while it is not drawn out */
     Sheet(Kit kit, boolean side, float tall, int[] bars, Runnable closed) {
         super(kit.c);
         this.kit = kit;
@@ -97,25 +97,35 @@ final class Sheet extends FrameLayout {
 
     /** A sheet is never wider than comfortable, nor taller than nine tenths of the window; drawn out it leaves only a strip of what is behind. */
     @Override protected void onMeasure(int ws, int hs) {
-        int w = MeasureSpec.getSize(ws), h = MeasureSpec.getSize(hs) - getPaddingBottom(), most = big ? h - top - kit.px(8) : h * 9 / 10;
-        boolean free = !side && (tall == 0 || big);                      // as tall as what is on it now
+        int w = MeasureSpec.getSize(ws), h = MeasureSpec.getSize(hs) - getPaddingBottom(), most = h - top - kit.px(4), small = Math.min(kit.px(tall) + foot - kit.px(12), h * 9 / 10);      // measured anew each time: the keyboard comes and goes
+        boolean free = !side && (big ? !fills : wraps);                  // as tall as what is on it now
         LayoutParams p = (LayoutParams) panel.getLayoutParams();
         p.width = side ? big ? w - away - kit.px(20) : Math.min(kit.px(400), w * 56 / 100) + edge : Math.min(w, kit.px(big ? 1000 : 560));
-        if (!side) p.height = free ? ViewGroup.LayoutParams.WRAP_CONTENT : Math.min(kit.px(tall) + foot - kit.px(12), most);      // measured anew each time: the keyboard comes and goes
+        if (!side) p.height = free ? ViewGroup.LayoutParams.WRAP_CONTENT : big ? most : small;
         if (held > 0) { if (side) p.width = held; else p.height = held; free = false; }
         share(free ? 0 : 1);
         super.onMeasure(ws, hs);
         if (!free) return;
-        int now = panel.getMeasuredHeight(), fit = Math.min(most, big ? Math.max(now, Math.min(kit.px(tall) + foot - kit.px(12), h * 9 / 10)) : now);      // drawn out it is never lower than before
+        int now = panel.getMeasuredHeight(), fit = big ? Math.min(most, Math.max(now, small)) : Math.min(now, small);      // drawn out it is never lower than before
         if (big && fit > most - kit.px(40)) fit = most;                  // else a strip of the keys at the top peeps out above it
         if (fit != now) { p.height = fit; share(1); super.onMeasure(ws, hs); }
     }
 
     /** Gives it a handle by which it is drawn out over nearly the whole window, and back. @param arrange puts what is on it in order for the new size */
-    void growable(boolean big, java.util.function.Consumer<Boolean> arrange) {
+    void grows(boolean big, java.util.function.Consumer<Boolean> arrange) {
+        if (grip == null) panel.addView(grip = new Grip(), 0, side ? new LayoutParams(kit.px(30), kit.px(120), Gravity.START | Gravity.CENTER_VERTICAL) : new LayoutParams(kit.px(96), kit.px(44), Gravity.TOP | Gravity.CENTER_HORIZONTAL));      // below the keys: where they come near it a tap is theirs
+        else if (this.big != big) grip.glide();                          // another page, which was left in another size
         this.big = big;
-        grip = new Grip(arrange);
-        panel.addView(grip, side ? new LayoutParams(kit.px(30), kit.px(120), Gravity.START | Gravity.CENTER_VERTICAL) : new LayoutParams(kit.px(96), kit.px(44), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        grip.arrange = arrange;
+        grip.setVisibility(VISIBLE);
+        grip.told();
+        requestLayout();
+    }
+
+    /** What stands below each other, in two columns where it is drawn out in a broad window. @param first so many pieces in the first one, 0: so that both are equally high */
+    View broad(LinearLayout l, int first) {
+        int w = kit.c.getResources().getConfiguration().screenWidthDp;
+        return !big || w < 700 || l.getChildCount() < 2 ? l : kit.halves(l, first > 0 ? first : kit.half(l, Math.min(w, 1000) - 80));
     }
 
     /** On a page that has nothing to draw out. */
@@ -124,20 +134,18 @@ final class Sheet extends FrameLayout {
     /** An arrow at the edge towards the middle of the window: a tap, or a pull in its direction. */
     private final class Grip extends View {
         private final Pen pen = new Pen();
-        private final java.util.function.Consumer<Boolean> arrange;
+        private java.util.function.Consumer<Boolean> arrange;
         private float from;
         private int size;
         private boolean pulls;
 
-        Grip(java.util.function.Consumer<Boolean> arrange) {
+        Grip() {
             super(kit.c);
-            this.arrange = arrange;
             setFocusable(true);
             setOnClickListener(v -> grow(!big));
-            told();
         }
 
-        private void told() { String s = kit.c.getString(big ? R.string.smaller : R.string.larger); setContentDescription(s); setTooltipText(s); }
+        private void told() { String s = kit.c.getString(big ? R.string.smaller : R.string.larger); setContentDescription(s); setTooltipText(s); invalidate(); }
 
         private void glide() { android.transition.TransitionManager.beginDelayedTransition(Sheet.this, new android.transition.ChangeBounds().setDuration(200).addTarget(panel)); }
 
@@ -147,8 +155,9 @@ final class Sheet extends FrameLayout {
             held = 0;
             big = to;
             told();
-            invalidate();
+            int y = at();
             arrange.accept(to);
+            to(y);                                                       // what was being read stays in sight
         }
 
         @Override public boolean onTouchEvent(android.view.MotionEvent e) {
@@ -171,7 +180,7 @@ final class Sheet extends FrameLayout {
         /** It follows the finger: larger or smaller; the small one is pushed away as a whole. */
         private void pull(int by) {
             boolean away = !big && by < 0;
-            int most = side ? Sheet.this.getWidth() - Sheet.this.away - kit.px(20) : Sheet.this.getHeight() - Sheet.this.getPaddingBottom() - top - kit.px(8);
+            int most = side ? Sheet.this.getWidth() - Sheet.this.away - kit.px(20) : Sheet.this.getHeight() - Sheet.this.getPaddingBottom() - top - kit.px(4);
             push(away ? -by : 0);
             held = away ? size : Math.max(kit.px(160), Math.min(most, size + by));
             Sheet.this.requestLayout();

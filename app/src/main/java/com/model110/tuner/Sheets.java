@@ -44,8 +44,10 @@ final class Sheets {
     /** Shows a page that was open before the screen was put together anew; it stands there at once. */
     void reopen(String p) {
         still = true;
+        if (sheet != null) root.removeView(sheet);                        // the bars of the system may have changed their places
+        sheet = null;
         if (p.startsWith("settings")) settings(p.charAt(8) - '0');
-        else if (p.equals("presets") || p.equals("make")) { Sheet s = fresh(p, 2000); pro.again(s, p.equals("make")); }
+        else if (p.equals("presets") || p.equals("make")) { Sheet s = fresh(p, LIST); pro.again(s, p.equals("make")); }
         else switch (p) {
             case "defaults": settings(0); askDefaults(); break;
             case "language": language(); break;
@@ -64,6 +66,8 @@ final class Sheets {
         still = false;
     }
 
+    private static final float READ = 317, LIST = 440, FREE = 2000;        // so tall in dp are pages that are not drawn out: to read, with instruments, a question
+
     private Sheet fresh(String name, float tall) {
         if (sheet != null) root.removeView(sheet);
         page = name;
@@ -74,24 +78,35 @@ final class Sheets {
     }
 
     /** Asked of the configuration: when the phone is turned, the views still have their old size. */
-    private boolean wide() { android.content.res.Configuration c = tr.getResources().getConfiguration(); return c.screenWidthDp >= 520 && c.screenWidthDp > c.screenHeightDp * 1.15f; }
+    boolean wide() { android.content.res.Configuration c = tr.getResources().getConfiguration(); return c.screenWidthDp >= 520 && c.screenWidthDp > c.screenHeightDp * 1.15f; }
+
+    /** A page as large as the user left it; if they never drew it out or back, as it comes. @param fill puts it together in its new size */
+    void grows(Sheet s, String page, boolean usual, Runnable fill) { s.grows(app.settings().drawnOut.getOrDefault(page, usual), v -> { app.settings().drawnOut.put(page, v); app.changedSettings(); app.click(false); fill.run(); }); }
+
+    /** Turns to a page to read or to choose from, each with a size of its own. @param text there is much on it: unless the user wants it otherwise it takes all of a tall window */
+    private void turn(String name, String title, boolean text, Runnable back, java.util.function.Supplier<LinearLayout> content) {
+        boolean again = sheet != null;
+        Sheet s = again ? sheet : fresh(name, READ);
+        page = name;
+        s.back = back;
+        s.ownKeys = false;
+        Runnable fill = () -> s.show(title, null, null, s.broad(content.get(), 0));
+        grows(s, name, text && !wide(), fill);
+        fill.run();
+        if (!again && !still) s.open();
+    }
 
     // ---- settings ----
 
     private int tab;
-    private boolean big;                                                  // the settings are drawn out
 
     void settings(int which) {
         boolean again = sheet != null;
         tab = which;
-        Settings o = app.settings();
-        big = o.inPro ? o.pro.drawnOut : o.drawnOut;
-        Sheet s = fresh("settings" + which, o.inPro ? 290 : 317);         // as it is, Basic needs all of it; Pro is scrolled, and shows above it what the setting does
-        s.growable(big, v -> {
-            big = v;
-            if (o.inPro) o.pro.drawnOut = v; else o.drawnOut = v;
-            app.changedSettings();
-            app.click(false);
+        boolean inPro = app.settings().inPro;
+        Sheet s = fresh("settings" + which, inPro ? 290 : 317);           // as it is, Basic needs all of it; Pro is scrolled, and shows above it what the setting does
+        s.wraps = s.fills = false;
+        grows(s, inPro ? "pro.settings" : "settings", inPro, () -> {
             if (root.findFocus() instanceof android.widget.EditText) app.hideKeyboard();      // a reference pitch just written counts first, else the new rows show the old one
             fill(s);
         });
@@ -100,11 +115,11 @@ final class Sheets {
     }
 
     /** Basic has little to set: drawn out, all of it stands there at once. */
-    private boolean whole() { return big && !app.settings().inPro; }
+    private boolean whole() { return sheet != null && sheet.big && !app.settings().inPro; }
 
     private void fill(Sheet s) {
         s.least = 0;
-        if (big && !whole() && !wide()) for (int i = 0, w = View.MeasureSpec.makeMeasureSpec(kit.px(Math.min(tr.getResources().getConfiguration().screenWidthDp, 1000) - 48), View.MeasureSpec.EXACTLY); i < 4; i++) {
+        if (s.big && !whole() && !wide()) for (int i = 0, w = View.MeasureSpec.makeMeasureSpec(kit.px(Math.min(tr.getResources().getConfiguration().screenWidthDp, 1000) - 48), View.MeasureSpec.EXACTLY); i < 4; i++) {
             View v = content(i);                                          // as tall as the tallest tab, so that the tabs stay where they are
             v.measure(w, 0);
             s.least = Math.max(s.least, v.getMeasuredHeight());
@@ -124,9 +139,7 @@ final class Sheets {
             g.addView(rows(i));
             l.addView(g);
         }
-        int w = tr.getResources().getConfiguration().screenWidthDp;
-        if (l == null) l = rows(which);
-        return big && w >= 700 ? kit.halves(l, Math.min(w, 1000) - 80) : l;
+        return sheet.broad(l == null ? rows(which) : l, 0);
     }
 
     private static final int[] TABS = {R.string.tab_display, R.string.tab_tuning, R.string.tab_notes, R.string.tab_sound};
@@ -229,7 +242,7 @@ final class Sheets {
 
     /** The list of instruments; or at once the page to keep the strings made up on the spot. */
     void presets(boolean save) {
-        Sheet s = fresh("presets", 2000);                                 // as tall as may be
+        Sheet s = fresh("presets", LIST);
         if (save) pro.saveFree(s); else pro.presets(s);
         if (!still) s.open();
     }
@@ -238,8 +251,9 @@ final class Sheets {
 
     // ---- language ----
 
-    void language() {
-        Sheet s = fresh("language", 0);
+    void language() { turn("language", "Language", false, null, this::languages); }
+
+    private LinearLayout languages() {
         LinearLayout l = kit.column();
         String now = tr.getResources().getConfiguration().getLocales().get(0).getLanguage();
         for (String[] g : LANGUAGES) {
@@ -249,14 +263,14 @@ final class Sheets {
             k.does(g[1], () -> { app.click(true); app.settings().lang = g[0]; app.rebuild(); });
             l.addView(k, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, kit.px(54)));
         }
-        s.show("Language", null, null, l);
-        if (!still) s.open();
+        return l;
     }
 
     // ---- help and about ----
 
-    void help() {
-        Sheet s = fresh("help", 0);
+    void help() { turn("help", t(R.string.help), true, null, this::topics); }
+
+    private LinearLayout topics() {
         LinearLayout l = kit.column();
         String[] topics = tr.getResources().getStringArray(app.settings().inPro ? R.array.help_topics_pro : R.array.help_topics);
         for (int i = 0; i < topics.length; i++) {
@@ -265,18 +279,17 @@ final class Sheets {
             TextView a = kit.reading(h[0], 15, Pen.BOLD, theme.ink), b = kit.reading(h[1], 14, Pen.MEDIUM, theme.faint);
             a.setPadding(0, kit.px(10), 0, kit.px(2));
             b.setPadding(0, 0, 0, kit.px(11));
-            l.addView(a);
-            l.addView(b);
+            LinearLayout topic = kit.column();                             // stays together in two columns
+            topic.addView(a);
+            topic.addView(b);
+            l.addView(topic);
         }
-        s.show(t(R.string.help), null, null, l);
-        if (!still) s.open();
+        return l;
     }
 
-    void about() {
-        boolean again = sheet != null;
-        Sheet s = again ? sheet : fresh("about", 0);
-        page = "about";
-        s.back = null;
+    void about() { turn("about", t(R.string.about), false, null, this::card); }
+
+    private LinearLayout card() {
         LinearLayout l = kit.column(), top = new LinearLayout(tr), words = kit.column();
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPadding(0, kit.px(12), 0, kit.px(12));
@@ -294,34 +307,49 @@ final class Sheets {
         l.addView(kit.link(t(R.string.privacy), null, this::privacy));
         l.addView(kit.rule());
         l.addView(kit.link(t(R.string.licenses), null, this::licenses));
-        s.show(t(R.string.about), null, null, l);
-        if (!again && !still) s.open();
+        return l;
     }
 
-    private void inner(String name, String title, View content, Runnable back) { if (sheet == null) return; page = name; sheet.back = back; sheet.show(title, null, null, content); }
+    /** A page behind another one; nothing if that has just been closed. */
+    private void inner(String name, String title, boolean text, Runnable back, java.util.function.Supplier<LinearLayout> content) { if (sheet != null) turn(name, title, text, back, content); }
 
-    private void privacy() { inner("privacy", t(R.string.privacy), text(t(R.string.privacy_text), 14), this::about); }
+    private void privacy() { inner("privacy", t(R.string.privacy), true, this::about, () -> text(t(R.string.privacy_text), 14)); }
 
-    private TextView text(CharSequence c, float size) { TextView v = kit.reading(c, size, Pen.MEDIUM, theme.faint); v.setPadding(0, kit.px(8), 0, kit.px(8)); v.setTextIsSelectable(true); return v; }
+    /** One long text, no broader than is good to read. */
+    private LinearLayout text(CharSequence c, float size) {
+        TextView v = kit.reading(c, size, Pen.MEDIUM, theme.faint);
+        v.setPadding(0, kit.px(8), 0, kit.px(8));
+        v.setMaxWidth(kit.px(660));
+        v.setTextIsSelectable(true);
+        LinearLayout l = kit.column();
+        l.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return l;
+    }
 
-    private void history() {
+    private void history() { inner("history", t(R.string.history), true, this::about, this::versions); }
+
+    private LinearLayout versions() {
         LinearLayout l = kit.column();
         for (String item : tr.getResources().getStringArray(R.array.history_items)) {
             String[] h = item.split("\\|", 2);
             TextView a = kit.reading(h[0], 15, Pen.BOLD, theme.ink);
             a.setPadding(0, kit.px(12), 0, kit.px(3));
-            l.addView(a);
-            for (String line : h[1].split("\n")) { TextView b = kit.reading("·  " + line, 14, Pen.MEDIUM, theme.faint); b.setPadding(0, kit.px(1), 0, kit.px(1)); l.addView(b); }
+            LinearLayout version = kit.column();
+            version.addView(a);
+            for (String line : h[1].split("\n")) { TextView b = kit.reading("·  " + line, 14, Pen.MEDIUM, theme.faint); b.setPadding(0, kit.px(1), 0, kit.px(1)); version.addView(b); }
+            l.addView(version);
         }
-        inner("history", t(R.string.history), l, this::about);
+        return l;
     }
 
-    private void licenses() {
+    private void licenses() { inner("licenses", t(R.string.licenses), false, this::about, this::parts); }
+
+    private LinearLayout parts() {
         LinearLayout l = kit.column();
         l.addView(kit.link("Jost", t(R.string.license_font) + " · SIL Open Font License 1.1", () -> license("jost")));
         l.addView(kit.rule());
         l.addView(kit.link("Oboe, libc++", t(R.string.license_audio) + " · Apache License 2.0", () -> license("oboe-libcxx")));
-        inner("licenses", t(R.string.licenses), l, this::about);
+        return l;
     }
 
     private void license(String file) {
@@ -332,8 +360,8 @@ final class Sheets {
             for (int r; n < b.length && (r = in.read(b, n, b.length - n)) > 0; ) n += r;
             s = new String(b, 0, n, StandardCharsets.UTF_8);
         } catch (java.io.IOException gone) { s = ""; }
-        TextView v = text(s, 12);
-        inner(file, file.equals("jost") ? "Jost" : "Oboe, libc++", v, this::licenses);
+        String words = s;
+        inner(file, file.equals("jost") ? "Jost" : "Oboe, libc++", true, this::licenses, () -> text(words, 12));
     }
 
     // ---- a device was plugged in ----
@@ -343,7 +371,7 @@ final class Sheets {
     void askDevice() {
         if ("make".equals(page)) { askLater = true; return; }
         if (!app.devicePresent()) return;
-        Sheet s = fresh("device", 0);
+        Sheet s = fresh("device", FREE);
         LinearLayout l = kit.column();
         TextView name = kit.text(app.deviceName(), 15, Pen.BOLD, theme.ink), q = kit.text(t(R.string.ext_ask), 14.5f, Pen.MEDIUM, theme.faint);
         name.setPadding(0, kit.px(8), 0, kit.px(2));

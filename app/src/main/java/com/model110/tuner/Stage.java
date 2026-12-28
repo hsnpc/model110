@@ -7,10 +7,10 @@ import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.RectF;
 import android.graphics.Shader;
-import android.graphics.drawable.Drawable;
-import android.view.View;
 
 /**
  * The picture of Basic: background, the meter or the clip with its screen, and the instrument.
@@ -57,7 +57,7 @@ final class Stage extends Board {
     void show(Theme theme, Place place, float offX, float offY) {
         this.theme = theme; this.place = place; this.offX = offX; this.offY = offY;
         tool = Tool.of(tuner.preset, set.look, theme.light);
-        art = tool == null || place.tool == null ? null : Art.load(getContext(), tool.art);
+        art = place.tool == null ? null : Art.load(getContext(), tool.art);
         if (art != null) {
             Place.Fit f = place.tool;
             toolAt.setValues(new float[] {f.s, 0, f.dx, 0, f.s, f.dy, 0, 0, 1});
@@ -65,11 +65,16 @@ final class Stage extends Board {
         invalidate();
     }
 
-    /** Where the name of a string stands, in dp of the content; null without an instrument. */
+    /** Where the name of a string stands, or a key of the keyboard, in dp of the content; null where there is no room for the instrument. */
     float[] keyAt(int i) {
         if (art == null) return null;
         Art.Key k = art.keys.get(i);
         Place.Fit f = place.tool;
+        if (tool.board) {                                                                  // a black key is hit a little beside it, too
+            k.shape.computeBounds(bounds, true);
+            float more = Notes.black(i) ? 5 : 0;
+            return new float[] {f.x(bounds.centerX()), f.y(bounds.centerY() + more), (bounds.width() + 2 * more) * f.s, (bounds.height() + 2 * more) * f.s};
+        }
         if (!tool.kalimba) return new float[] {f.x(k.x), f.y(k.y), 46 * f.s, 50 * f.s};
         k.shape.computeBounds(bounds, true);                                               // the whole key, up to its number
         return new float[] {f.x(k.x), f.y(bounds.centerY()), 21.2f * f.s, (bounds.height() + 6) * f.s};
@@ -95,7 +100,7 @@ final class Stage extends Board {
         c.save();
         c.scale(dp, dp);
         c.translate(offX, offY);
-        if (art != null) { strings(c); names(c); }
+        if (art != null && tool.board) board(c); else if (art != null) { strings(c); names(c); }
         c.translate(place.meter.dx, place.meter.dy);
         c.scale(place.meter.s, place.meter.s);
         if (!clip()) bare(c); else if (set.look == Settings.OLED) oled(c); else lcd(c);
@@ -130,22 +135,11 @@ final class Stage extends Board {
             c.save();
             c.concat(toolAt);
             art.draw(c, theme, "under");
-            if (!tool.kalimba) {
-                for (int i = 0; i < tuner.preset.strings.length; i++) string(c, i, 0x38000000, true, 1);
-                for (int i = 0; i < tuner.preset.strings.length; i++) string(c, i, art.strings.get(i).color, false, 1);
+            if (!tool.kalimba && !tool.board) {
+                for (int i = 0; i < tuner.preset.strings.length; i++) string(c, i, 0x38000000, true);
+                for (int i = 0; i < tuner.preset.strings.length; i++) string(c, i, art.strings.get(i).color, false);
                 art.draw(c, theme, "caps");
             }
-            c.restore();
-        }
-        if (art == null && place.wide && !place.tiny) {                                   // no instrument: the fork that stands for all notes
-            Drawable fork = getContext().getDrawable(R.drawable.ic_chromatic).mutate();
-            float size = 170 * place.u, x = (place.spaceLeft + place.spaceRight) / 2, y = (place.tier.b + place.tile.t) / 2 + 8;
-            fork.setTint(Theme.fade(theme.ink, .22));
-            c.save();
-            c.translate(x - size / 2, y - size / 2);
-            c.scale(size / 48, size / 48);
-            fork.setBounds(0, 0, 48, 48);
-            fork.draw(c);
             c.restore();
         }
         if (clip()) body(c);
@@ -154,9 +148,9 @@ final class Stage extends Board {
         art.draw(c, theme, "tines", "rod");
     }
 
-    private void string(Canvas c, int i, int color, boolean shade, float wider) {
+    private void string(Canvas c, int i, int color, boolean shade) {
         Art.Line l = art.strings.get(i);
-        Paint p = pen.line(color, l.width * wider);
+        Paint p = pen.line(color, l.width);
         p.setStrokeCap(Paint.Cap.BUTT);
         c.save();
         if (shade) c.translate(1, 1.5f);
@@ -167,22 +161,16 @@ final class Stage extends Board {
     /** The body of the clip with its dark screen, the clamp below it. */
     private void body(Canvas c) {
         Place.Fit m = place.meter;
-        RectF b = new RectF(place.bodyLeft, place.bodyTop, place.bodyRight, place.bodyBottom);
+        RectF b = new RectF(Place.LEFT, Place.TOP, Place.RIGHT, place.bodyBottom);
         Path shape = Shapes.box(b, 34);
         c.save();
         c.translate(m.dx, m.dy);
         c.scale(m.s, m.s);
         Art.shadow(c, shape, 20, 9, .55f, theme);
         c.restore();
-        Art clamp = Art.load(getContext(), theme.clamp);
-        c.save();
-        if (art != null) { c.concat(toolAt); c.scale(1 / tool.scale, 1 / tool.scale, CX, 856); c.translate(CX + (tool.clampX - CX) * tool.scale - CX, 0); }
-        else { c.translate(m.dx, m.dy); c.scale(m.s, m.s); c.translate(0, place.bodyBottom - 410); }
-        boolean cord = art != null && place.wide;                                   // beside the instrument the body hangs on a cord
-        if (cord) clamp.draw(c, theme, "grip", "collar"); else if (!place.wide || place.tiny) clamp.draw(c, theme);         // in a wide window without an instrument the body fills the height
-        c.restore();
         float side = m.dx + m.s * b.right, high = m.dy + m.s * 198;
-        if (cord) cord(c, place.tool.dx + place.tool.s * tool.clampX, place.tool.dy + place.tool.s * 856 - place.tool.s / tool.scale * 435, side, high, place.tool.s / tool.scale);
+        boolean board = art != null && tool.board, cord = art != null && place.wide;      // beside the instrument the body hangs on a cord
+        if (board) wire(c, side, high); else clamp(c, side, high, cord);
         c.save();
         c.translate(m.dx, m.dy);
         c.scale(m.s, m.s);
@@ -213,7 +201,19 @@ final class Stage extends Board {
         p.setShader(null);
         pen.text(c, "Tuner 110", CX, b.bottom - 8.400f, .5f, Pen.MEDIUM, 10, theme.label);
         c.restore();
-        if (cord) plug(c, side + 4.5f * m.s, high, 13 * m.s, 16 * m.s);
+        if (cord && !board) plug(c, side + 4.5f * m.s, high, 13 * m.s, 16 * m.s);
+    }
+
+    /** The clamp on the head of the instrument; in a wide window with a cord to the body beside it. */
+    private void clamp(Canvas c, float side, float high, boolean cord) {
+        Place.Fit m = place.meter, f = place.tool;
+        Art clamp = Art.load(getContext(), theme.clamp);
+        c.save();
+        if (art != null) { c.concat(toolAt); c.scale(1 / tool.scale, 1 / tool.scale, CX, 856); c.translate(CX + (tool.clampX - CX) * tool.scale - CX, 0); }
+        else { c.translate(m.dx, m.dy); c.scale(m.s, m.s); }
+        if (cord) clamp.draw(c, theme, "grip", "collar"); else clamp.draw(c, theme);
+        c.restore();
+        if (cord) cord(c, f.dx + f.s * tool.clampX, f.dy + f.s * 856 - f.s / tool.scale * 435, side, high, f.s / tool.scale);
     }
 
     /** From the top of the clamp in a bow to the side of the body. */
@@ -224,19 +224,36 @@ final class Stage extends Board {
         p.cubicTo(x, y0 - up, x - .13f * w, y0 - up * 1.2f, x - .26f * w, y0 - up * .9f);
         p.cubicTo(x - .43f * w, y0 - up * .43f, x - .46f * w, y0 + .39f * h, x - .59f * w, y0 + .72f * h);
         p.cubicTo(x - .69f * w, y0 + .96f * h, x - .81f * w, ey, ex, ey);
+        cable(c, p, s);
+        plug(c, x, y + 8 * s, 14.4f * s, 16.7f * s);
+    }
+
+    /** From the foot of the body to the back of the keyboard; where the keyboard lies beside it, from side to side. */
+    private void wire(Canvas c, float side, float high) {
+        Place.Fit m = place.meter, f = place.tool;
+        boolean wide = place.wide;
+        float s = m.s, x0 = wide ? side : m.x(CX), y0 = wide ? high : m.y(place.bodyBottom), x1 = f.x(wide ? Place.LEFT : 300), y1 = f.y(wide ? 160 : Place.BOARD_TOP), dx = wide ? (x1 - x0) * 1.7f : 0, dy = wide ? 0 : (y1 - y0) * .8f;
+        Path p = new Path();
+        p.moveTo(x0, y0);
+        p.cubicTo(x0 + dx, y0 + dy, x1 - dx, y1 - dy, x1, y1);
+        cable(c, p, s);
+        plug(c, wide ? x1 - 2 * s : x1, wide ? y1 : y1 - 4 * s, (wide ? 9 : 14) * s, 13 * s);
+        plug(c, wide ? x0 + 2 * s : x0, wide ? y0 : y0 + 2 * s, (wide ? 9 : 14) * s, 13 * s);
+    }
+
+    private void cable(Canvas c, Path p, float s) {
         c.drawPath(p, pen.line(theme.light ? 0xFF8C877D : 0xFF04070E, 6 * s));
-        c.drawPath(p, pen.line(theme.light ? 0xFFC6C1B7 : 0xFF33425F, 4 * s));
+        c.drawPath(p, pen.line(theme.light ? 0xFFC6C1B7 : 0xFF6F82AB, 4 * s));
         c.save();
         c.translate(-.6f * s, -s);
-        c.drawPath(p, pen.line(theme.light ? 0xB3FFFFFF : 0x73A9B8D8, 1.1f * s));
+        c.drawPath(p, pen.line(theme.light ? 0xB3FFFFFF : 0xE6C9D6F2, 1.1f * s));
         c.restore();
-        plug(c, x, y + 8 * s, 14.4f * s, 16.7f * s);
     }
 
     private void plug(Canvas c, float x, float y, float w, float h) {
         RectF b = new RectF(x - w / 2, y - h / 2, x + w / 2, y + h / 2);
-        c.drawRoundRect(b, w * .3f, w * .3f, pen.fill(theme.light ? 0xFFB9B4AA : 0xFF33425F));
-        c.drawRoundRect(b, w * .3f, w * .3f, pen.line(theme.light ? 0xFF8C877D : 0xFF5B6C8E, .8f));
+        c.drawRoundRect(b, w * .3f, w * .3f, pen.fill(theme.light ? 0xFFB9B4AA : 0xFF53648C));
+        c.drawRoundRect(b, w * .3f, w * .3f, pen.line(theme.light ? 0xFF8C877D : 0xFF9DB0D6, .8f));
     }
 
     private void edge(Canvas c, RectF b, float r, float width, int[] colors, float... at) {
@@ -342,10 +359,7 @@ final class Stage extends Board {
         if (side == 0) return;
         k.shape.computeBounds(bounds, true);
         float y = side < 0 ? tip + 16.5f : bounds.top - 13;
-        c.drawCircle(x, y + 1.6f, 9.4f, pen.fill(0x47000000));
-        Path dot = new Path();
-        dot.addCircle(x, y, 8.8f, Path.Direction.CW);
-        lit(c, dot, theme.toneKey(side));
+        bead(c, x, y, 8.8f, theme.toneKey(side));
         arrow(c, x, y + (side < 0 ? 2.6f : -2.6f), 4.2f, side, theme.toneInk(side));
     }
 
@@ -357,6 +371,70 @@ final class Stage extends Board {
         pen.halo(c, key, theme.pick, 2, 11, .06);
         c.drawPath(key, pen.line(PICKED_EDGE, 4.2f));
         c.drawPath(key, pen.line(theme.pick, 2.6f));
+        c.restore();
+    }
+
+    /** The twelve keys of the keyboard. What sounds lights up under its lamp; in Poly, where one name may sound in several octaves, each tone has a ball of its own there. Around the one held by hand there is a ring. */
+    private void board(Canvas c) {
+        boolean every = tuner.everyTone();
+        c.save();
+        c.concat(toolAt);
+        for (int pc = 0; pc < 12; pc++) {
+            Art.Key k = art.keys.get(pc);
+            int m = tuner.note(pc), n = every ? tuner.tonesOf(pc, alike) : 0, side = n > 0 ? 3 : every || idle() || m != tuner.midi ? 2 : side();
+            boolean black = Notes.black(pc), held = tuner.picked() && m == tuner.midi, lit = side < 2 && (side != 0 || set.green), out = m < 0;      // out: such a high note there is none
+            if (lit) press(c, k.shape, black, theme.toneKey(side)); else if (n > 0 && !black) press(c, k.shape, false, new int[] {0xFFE4E0D6, 0xFFD6D1C4});
+            if (out) c.drawPath(k.shape, pen.fill(Theme.fade(theme.body[1], black ? .5 : .62)));
+            if (held) hold(c, k.shape, black);
+            if (side != 2 || held) {
+                Path lamp = art.strings.get(pc).path;
+                int glow = lit ? Theme.DARK.tone(side) : side != 2 ? 0xFFF1ECDD : Theme.DARK.pick;
+                pen.halo(c, lamp, glow, 1, 9, .07);
+                c.drawPath(lamp, pen.fill(glow));
+            }
+            int ink = lit ? theme.toneInk(side) : Theme.fade(black ? 0xFFEDE8DC : 0xFF4A4740, out ? .45 : 1);
+            float y = k.y - (black ? 16 : 19);
+            if (lit && side != 0) arrow(c, k.x, y - side * 2.6f, 5, side, ink); else if (lit) tick(c, k.x, y, ink, 2.1f);
+            float low = low(k, n), step = step(k, n), r = Math.min(black ? 10.4f : 11.4f, .54f * step);
+            for (int j = 0; j < n; j++) { int i = alike[j], s = side(i); octave(c, k.ballX, low - j * step, r, tuner.toneName(i).octave, s, s == 3 || s == 0 && !set.green, theme); }
+            if (low > k.y) continue;
+            Notes.Name name = tuner.name((tuner.octave() + 1) * 12 + pc);
+            float size = black ? 13 : set.naming == Notes.SOLFEGE ? 16 : 18, oct = !set.octaves || every ? 0 : black ? 8 : 11, fit = black ? Math.min(1, 21 / pen.width(name, Pen.MEDIUM, size, oct)) : 1;
+            pen.name(c, name, k.x, k.y + 4, Pen.MEDIUM, size * fit, ink, oct * fit, ink);
+        }
+        c.restore();
+    }
+
+    /** Height of the lowest ball on a key: above the name. More than two have room on a black key only if they cover it. */
+    private static float low(Art.Key k, int n) { return n > 2 && k.ballY < 124 ? 124 : k.ballY; }
+    /** From one ball on a key to the next one above it; all of them below the strip with the lamps. */
+    private static float step(Art.Key k, int n) { return apart(n, 23.5f, low(k, n) - 77); }
+
+    /** The tone of this name whose ball is nearest to a height in the window, of those that sound; -1: none does. */
+    int toneAt(int pc, float y) {
+        int n = tuner.tonesOf(pc, alike);
+        Art.Key k = art.keys.get(pc);
+        return n == 0 ? -1 : tuner.toneMidi[alike[nearest(low(k, n) - (y / dp - offY - place.tool.dy) / place.tool.s, n, step(k, n))]];
+    }
+
+    /** Light in a key: on a white one its front and the shadows of the black ones stay to be seen. */
+    private void press(Canvas c, Path key, boolean black, int[] colors) {
+        key.computeBounds(bounds, true);
+        Paint p = pen.fill(0xFF000000);
+        p.setShader(black ? Pen.down(bounds.top, bounds.bottom, new int[] {Theme.mix(0xFF000000, colors[0], .5), colors[0], colors[1]}, 0, .2f, 1) : Pen.down(bounds.top, bounds.bottom, colors));
+        if (!black) p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.MULTIPLY));
+        c.drawPath(key, p);
+        p.setXfermode(null);
+        p.setShader(null);
+    }
+
+    /** Violet with a dark edge around the key held by hand: within a white one, on the rim of a black one. */
+    private void hold(Canvas c, Path key, boolean black) {
+        if (black) { ring(c, key); return; }
+        c.save();
+        c.clipPath(key);
+        c.drawPath(key, pen.line(PICKED_EDGE, 8));
+        c.drawPath(key, pen.line(theme.light ? theme.pick : 0xFF9A72FF, 5.6f));
         c.restore();
     }
 
@@ -405,7 +483,7 @@ final class Stage extends Board {
                 float nx = k.x < CX ? -35 : 35;                                                           // the number stands outside the key
                 pen.text(c, String.valueOf(tuner.preset.strings[i].num), nx, 4.5f, .5f, Pen.MEDIUM, 13, side != 2 || picked(i) ? theme.ink : theme.faint);
             }
-            if (by != 0) moved(c, k.x > CX ? 20 : -20, -22, by, 12.5f, theme.moved);                 // at the outer corner of the key
+            if (by != 0) moved(c, k.x > CX ? 20 : -20, -22, by, 12.5f, theme);                 // at the outer corner of the key
             c.restore();
         }
     }
@@ -480,7 +558,7 @@ final class Stage extends Board {
 
     private void waiting(Canvas c, float y, Theme t) {
         boolean told = notice.isEmpty() && shownShift() != 0;
-        pen.text(c, waiting(), CX, y, .5f, Pen.MEDIUM, told ? 17 : 14, told ? t.movedText : t == theme ? theme.faint : 0xFF9AA6BD);
+        pen.text(c, waiting(), CX, y, .5f, Pen.MEDIUM, told ? 17 : 14, told ? t.movedText(shownShift()) : t == theme ? theme.faint : 0xFF9AA6BD);
     }
 
     /** What is written under the note. */
@@ -500,14 +578,14 @@ final class Stage extends Board {
         small *= k;
         float w = pen.bigWidth(n, size), x = CX - w / 2 - (n.base.length() > 1 ? small * .25f : 0);
         float end = pen.big(c, n, x, y, size, Theme.fade(ink, b));
-        if (shownShift() != 0) moved(c, end + size * .035f + small * .75f + 24, y - small * .34f, shownShift(), 15, theme.moved);
+        if (shownShift() != 0) moved(c, end + size * .035f + small * .75f + 24, y - small * .34f, shownShift(), 15, theme);
         pen.text(c, String.valueOf(n.octave), end + size * .035f, y, 0, Pen.LIGHT, small, Theme.fade(faint, b));
         if (!number) return;
         int tone = idle() ? faint : theme.tone(side());
         if (set.look == Settings.OLED) tone = idle() ? faint : Theme.DARK.tone(side());
         float r = Math.max(9.5f, size * .08f), rx = x - size * .02f - r, ry = y - size * .7f + r;
         boolean oled = set.look == Settings.OLED;
-        if (set.showsStrobe()) ry = beside(ry, y - r * 1.2f, CX - rx, oled ? 266 + place.bodyTop : 402, (oled ? 173 : 200.5f) - r - 4);
+        if (set.showsStrobe()) ry = beside(ry, y - r * 1.2f, CX - rx, oled ? 404 : 402, (oled ? 173 : 200.5f) - r - 4);
         pen.ring(c, rx, ry, r, Theme.fade(tone, b), 1.5f);
         pen.text(c, String.valueOf(tuner.preset.strings[tuner.sel].num), rx, ry + r * .43f, .5f, Pen.MEDIUM, r * 1.24f, Theme.fade(tone, b));
     }
@@ -561,7 +639,7 @@ final class Stage extends Board {
         for (int k = 0; k < n; k++) {
             int i = free ? tones.place[k] : k;
             float x = free ? tones.x(i) : x0 + step * k, w = glass || free ? 1.4f : 3.4f - 2.2f * k / Math.max(1, n - 1);
-            Art.Line l = art == null || tool.kalimba ? null : art.strings.get(i);
+            Art.Line l = free || art == null || tool.kalimba ? null : art.strings.get(i);
             c.drawLine(x, top, x, bottom, pen.line(glass || l == null ? Theme.fade(ink, .35) : l.color == 0xFFC79A62 ? l.color : theme.light ? 0xFF8E8A82 : 0xFFC9CDD2, w));      // wound strings keep their bronze
             int side = side(i), st = tuner.polyStatus[i];
             if (!tuner.muted && tuner.listening && st != Frame.MISSING) {
@@ -578,27 +656,27 @@ final class Stage extends Board {
             Notes.Name m = tuner.name(tuner.midi(i));
             float size = m.base.length() > 2 ? 16 : 19;
             if (set.numbers) pen.text(c, String.valueOf(tuner.preset.strings[i].num), x - pen.width(m, Pen.MEDIUM, size, set.octaves ? 11 : 0) / 2 - 4, nameY, 1, Pen.MEDIUM, 11.5f, faint);
-            pen.name(c, m, x, nameY, Pen.MEDIUM, size, tuner.shift(i) == 0 || set.look == Settings.LCD ? ink : (glass ? Theme.DARK : theme).movedText, set.octaves ? 11 : 0, faint);
+            pen.name(c, m, x, nameY, Pen.MEDIUM, size, tuner.shift(i) == 0 || set.look == Settings.LCD ? ink : (glass ? Theme.DARK : theme).movedText(tuner.shift(i)), set.octaves ? 11 : 0, faint);
         }
         if (tuner.muted) pausedText(c, zero, ink, faint);
     }
 
     /** The same on the screen of the clip. */
-    private void behindGlass(Canvas c, float d, float tall, int ink, int faint) { poly(c, 194 + d, 338 + d + tall, 266 + d + tall / 2, 1.36f * (1 + tall / 144), 363 + d + tall, 0, ink, faint, true); }
+    private void behindGlass(Canvas c, float tall, int ink, int faint) { poly(c, 194, 338 + tall, 266 + tall / 2, 1.36f * (1 + tall / 144), 363 + tall, 0, ink, faint, true); }
 
     // ---- the OLED screen ----
 
     private void head(Canvas c, int ink) {
-        float y = place.bodyTop + 42;
+        float y = 180;
         pen.text(c, "440 Hz", 47, y, 0, Pen.MEDIUM, 13, ink);
         pen.text(c, toolName, 365, y, 1, Pen.MEDIUM, 13, ink);
     }
 
     private void oled(Canvas c) {
-        float d = place.bodyTop - 138, tall = place.bodyBottom - 410 - d;                                  // taller without an instrument
+        float tall = place.bodyBottom - Place.FOOT;                                                       // in a wide window it is taller
         head(c, 0xFF9AA6BD);
-        if (tuner.poly) { behindGlass(c, d, tall, 0xFFF1ECDD, 0xFF9AA6BD); return; }
-        float cy = 404 + d;
+        if (tuner.poly) { behindGlass(c, tall, 0xFFF1ECDD, 0xFF9AA6BD); return; }
+        float cy = 404;
         Theme t = Theme.DARK;
         int side = side(), tone = t.tone(side);
         boolean idle = idle();
@@ -619,7 +697,7 @@ final class Stage extends Board {
             double at = set.snap ? tuner.needle : Math.max(-50, Math.min(50, tuner.shown));
             if (!idle && !(hit && set.snap) || idle && set.idleNeedle && !tuner.muted) spoke(c, CX, cy, (float) at * 46.4f / 50, 176, 213, pen.line(idle ? 0xFF9AA6BD : 0xFFF6F1E3, 3));
         }
-        float y = 332 + d + tall * .62f, size = 112 + tall * .28f;
+        float y = 332 + tall * .62f, size = 112 + tall * .28f;
         note(c, y, size, 280, 0xFFF6F1E3, 0xFF9AA6BD);
         if (!idle) pen.text(c, word(), CX, place.bodyBottom - 44, .5f, Pen.MEDIUM, 18.5f, tone); else if (!tuner.muted) waiting(c, place.bodyBottom - 44, Theme.DARK);
         pausedText(c, y - 40, 0xFFF1ECDD, 0xFF9AA6BD);
@@ -628,9 +706,9 @@ final class Stage extends Board {
     // ---- the LCD ----
 
     private void lcd(Canvas c) {
-        float d = place.bodyTop - 138, tall = place.bodyBottom - 410 - d, cy = 399 + d;
+        float tall = place.bodyBottom - Place.FOOT, cy = 399;
         head(c, Theme.fade(LCD_INK, .9));
-        if (tuner.poly) { behindGlass(c, d, tall, LCD_INK, Theme.fade(LCD_INK, .6)); return; }
+        if (tuner.poly) { behindGlass(c, tall, LCD_INK, Theme.fade(LCD_INK, .6)); return; }
         boolean idle = idle();
         Paint p = pen.line(Theme.fade(LCD_INK, .9), 1.5f);
         p.setStrokeCap(Paint.Cap.BUTT);
@@ -652,7 +730,7 @@ final class Stage extends Board {
             needle(c, CX, cy, a, 146, 204, 1, thick, Theme.fade(LCD_INK, .92));
         }
         double b = bright();
-        float h = (set.naming == Notes.SOLFEGE ? 73 : 76) + tall * .41f, y = 302 + d + tall * .48f;
+        float h = (set.naming == Notes.SOLFEGE ? 73 : 76) + tall * .41f, y = 302 + tall * .48f;
         if (tuner.muted) pausedText(c, y, LCD_INK, Theme.fade(LCD_INK, .7));
         else {
             c.save(); c.translate(1.3f, 2); segments(c, y, h, Theme.fade(LCD_INK, .12 * b), 0); c.restore();

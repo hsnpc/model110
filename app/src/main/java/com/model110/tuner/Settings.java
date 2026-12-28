@@ -11,7 +11,7 @@ final class Settings {
     String lang = "";                                             // empty: as the phone
     int theme = SYSTEM;
     boolean inPro;                                                // the screen to begin with
-    boolean drawnOut;                                             // the settings page
+    final Map<String, Boolean> drawnOut = new HashMap<>();        // page -> as large as the window, as the user left it
 
     int look = SMART;
     boolean strobe, idleNeedle;
@@ -35,7 +35,6 @@ final class Settings {
         static final double[] GREEN = {0, .1, .2, .5, 1, 1.5, 2}; // cents within which a note counts as in tune, 0: never
         static final int[] KEYS = {0, -2, 3, 5};                  // of wind instruments in C, B♭, E♭ and F: so many semitones from the written to the sounding note
 
-        boolean drawnOut = true;                                  // the settings page
         int look, size = EVEN, angle = 75;
         boolean threeBands;                                       // harmonics 1, 2 and 4 only
         int digits = 1;                                           // behind the point, of cents
@@ -71,7 +70,7 @@ final class Settings {
     void resetPro() {
         Pro old = pro;
         pro = new Pro();
-        pro.tuning = old.tuning; pro.last = old.last; pro.note = old.note; pro.poly = old.poly; pro.drawnOut = old.drawnOut;
+        pro.tuning = old.tuning; pro.last = old.last; pro.note = old.note; pro.poly = old.poly;
         resetShared();
     }
 

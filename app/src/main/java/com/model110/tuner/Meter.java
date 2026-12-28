@@ -117,9 +117,10 @@ final class Meter extends Board {
                 if (!place.ring && side < 90 && reach < 1) end = Math.min(side, (float) Math.toDegrees(Math.asin(reach)) - after);       // its number stands behind its end, both within the margins
                 c.drawArc(pen.box(x - in, cy - in, x + in, cy + in), -90 - end, 2 * end, false, pen.line(faint, .7f));
                 ring(c, x, cy, in, r, 360f / Math.max(6, Math.round((float) (2 * Math.PI * mid / step))), tuner.bars[h], end, tone);
-                double a = Math.toRadians(end + after);
+                float left = (float) Math.toRadians(180 - side) * mid;                      // half the opening of a ring
+                double a = Math.toRadians(end) + Math.min(13 * place.k, left) / mid;
                 float s = 12.5f * place.k, ty = cy - (float) Math.cos(a) * mid;
-                if (!place.ring && ty < place.readY - 42 * place.k) pen.text(c, h + 1 + "f", x - (float) Math.sin(a) * mid, ty + s * .355f, .5f, Pen.MEDIUM, s, theme.faint);
+                if (place.ring ? left > 8 * place.k : ty < place.readY - 42 * place.k) pen.text(c, h + 1 + "f", x - (float) Math.sin(a) * mid, ty + s * .355f, .5f, Pen.MEDIUM, s, theme.faint);
             }
             y += high + GAP * z;
             r = r == 0 ? 0 : r - high - GAP * z;
@@ -183,7 +184,11 @@ final class Meter extends Board {
         float w = pen.bigWidth(n, size), x = place.cx - w / 2 - (n.base.length() > 1 ? small * .25f : 0) + (place.ring ? size * .04f : 0), y = place.noteY;
         float end = pen.big(c, n, x, y, size, Theme.fade(theme.note, b));
         pen.text(c, String.valueOf(n.octave), end + size * .035f, y, 0, Pen.LIGHT, small, Theme.fade(theme.faint, b));
-        if (by != 0) moved(c, end + size * .035f + small * (place.ring ? .3f : .75f) + (place.ring ? 0 : 24 * place.k), place.ring ? y - small * 1.35f : y - small * .34f, by, (place.ring ? 12 : 15) * place.k, theme.moved);
+        if (by != 0 && !place.ring) moved(c, end + size * .035f + small * .75f + 24 * place.k, y - small * .34f, by, 15 * place.k, theme);
+        else if (by != 0) {                                                        // over the octave, between the sign and the ring
+            float plate = 12 * place.k, half = (pen.width(signed(by), Pen.BOLD, plate) + plate * .85f) / 2, py = y - small * 1.35f;
+            moved(c, Math.min(end + 3 * place.k + half, place.cx + inside(py - plate * .7f) - half), py, by, plate, theme);
+        }
         if (!number) return;
         int tone = idle() ? tuner.fixed() ? theme.pick : theme.faint : tone();
         String s = String.valueOf(tuner.preset.strings[tuner.sel].num);
@@ -192,6 +197,9 @@ final class Meter extends Board {
         pen.ring(c, rx, ry, r, Theme.fade(tone, b), 1.5f);
         pen.text(c, s, rx, ry + r * .43f, .5f, Pen.MEDIUM, r * (s.length() > 1 ? 1.06f : 1.24f), Theme.fade(tone, b));
     }
+
+    /** Half the room inside the ring at a height, up to a little before its bars. */
+    private float inside(float y) { float in = place.radius - place.band, d = y - place.top - place.radius; return (float) Math.sqrt(Math.max(0, in * in - d * d)) - 3 * place.k; }
 
     private boolean tooLow() { return my().lowNote && !tuner.line() && tuner.targetHz < ProTuner.LOW_NOTE; }
 
@@ -213,11 +221,11 @@ final class Meter extends Board {
             int by = tuner.chromatic() ? 0 : tuner.shift(tuner.sel);
             String one = told ? low : by != 0 && notice.isEmpty() ? tuner.name(tuner.preset.strings[tuner.sel].midi).full() + " → " + tuner.shownName().full() : waiting();
             float f = (by != 0 && !told && notice.isEmpty() ? 15.5f : 13.5f) * k, wide = pen.width(one, Pen.MEDIUM, f), z = Math.min(1, room / wide);
-            int col = told ? theme.ink : by != 0 && notice.isEmpty() ? theme.movedText : theme.faint;
+            int col = told ? theme.ink : by != 0 && notice.isEmpty() ? theme.movedText(by) : theme.faint;
             float ty = place.ring ? cy - 6 * k : told ? y - 20 * k : y - 6 * k;
             if (told) pen.icon(c, warn, x - wide * z / 2 - 16 * k, ty - 11.5f * k, 14 * k, 1.3f * k, col);
             pen.text(c, one, x + (told ? 3 * k : 0), ty, .5f, Pen.MEDIUM, f * z, col);
-            if (told) pen.text(c, lowHint, x, ty + 17 * k, .5f, Pen.MEDIUM, 12 * k * Math.min(1, room / pen.width(lowHint, Pen.MEDIUM, 12 * k)), theme.faint);
+            if (told) pen.text(c, lowHint, x, ty + 17 * k, .5f, Pen.MEDIUM, 12 * k * Math.min(1, (place.ring ? Math.min(room, 2 * inside(ty + 17 * k)) : room) / pen.width(lowHint, Pen.MEDIUM, 12 * k)), theme.faint);
             return;
         }
         int tone = tone();
@@ -301,7 +309,7 @@ final class Meter extends Board {
             }
             Notes.Name m = tuner.nameOf(i);
             float s = (m.base.length() > 2 ? 15 : 18) * k;
-            pen.name(c, m, x, place.readY - 2 * k, Pen.MEDIUM, s, tuner.shift(i) == 0 ? theme.ink : theme.movedText, 10.5f * k, theme.faint);
+            pen.name(c, m, x, place.readY - 2 * k, Pen.MEDIUM, s, tuner.shift(i) == 0 ? theme.ink : theme.movedText(tuner.shift(i)), 10.5f * k, theme.faint);
         }
         paused(c, k);
     }
