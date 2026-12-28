@@ -41,29 +41,19 @@ struct Note {
 // strings, and the crowd, which knows nothing beforehand and is told of rivals too.
 class Ear {
 public:
-    static constexpr std::size_t orders = 16, exact = 10, fresh = 8, halves = 8, extras = 26, asides = 5, rivals = 4 + asides + 1;
+    static constexpr std::size_t orders = 16, exact = 10, fresh = 8, halves = 8, extras = 26, rivals = 4;
     static constexpr std::size_t inputs = 4 * orders + exact + fresh + 2 * halves + rivals + extras;
     static constexpr std::size_t general = inputs - extras;
     static constexpr std::size_t evidence = inputs - 4;                     // what the evidence says (four)
     using Input = std::array<float, inputs>;
     using Others = std::array<const Note*, 8>;
-    // How many cents the first lines of a note lie beside the harmonics of the others there. Where those are is
-    // foretold from their other lines: one that two tones share tells of neither. none: nobody else sounds there, or
-    // too few lines are left to foretell from.
-    using Aside = std::array<float, asides>;
-    using Orders = std::uint32_t;                                           // a bit for each of the first 24 harmonics
-    static constexpr float none = 1e3f;
-    static constexpr Aside nobody{none, none, none, none, none};
 
     static void claim(const Score& x, Note& n) noexcept;                    // finds its lines and settles on them
     static double rough(const Score& x, const Note& n) noexcept;            // how much of it is there, at a glance
     static Note stiffened(const Score& x, const Note& n) noexcept;          // the same with the stiffness that suits its lines best
     static void describe(const Score& x, const Note& n, const Others& others, std::size_t count, Input& in) noexcept;
-    static Orders shared(const Score& x, const Note& r, const Note& n) noexcept;                // which harmonics of r lie on one of n, or have no line
-    static Aside aside(const Score& x, const Note& n, const Others& others, const std::array<Orders, 8>& shared, std::size_t count) noexcept;
-    // The rivals: how well the lines would suit another tone instead, an octave or a twelfth below or above. And how
-    // exactly they lie on the others' harmonics, now and of late: a string of its own is hardly ever quite in tune.
-    static void compare(const Score& x, const Note& n, const Aside& now, const Aside& lately, Input& in) noexcept;
+    // The rivals: how well the lines would suit another tone instead, an octave or a twelfth below or above.
+    static void compare(const Score& x, const Note& n, Input& in) noexcept;
     static double belief(const Input& in) noexcept;                         // log odds, for the chorus: whatever is said of rivals counts nothing
     static double beliefInCrowd(const Input& in) noexcept;                  // log odds, for the crowd
     // Are its lines still there, beyond noise and what the others sound at their places? Above 0: yes.

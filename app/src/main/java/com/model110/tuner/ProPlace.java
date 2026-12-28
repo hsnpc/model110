@@ -191,6 +191,19 @@ final class ProPlace {
         guide = at(3, 0, 2, 6); volume = at(3, 2, foot ? 4 : 3, 6); tile = foot ? null : at(3, 5, 1, 6);
     }
 
+    /** How round a key is, or a string that looks like one, in dp: top left, top right, bottom right, bottom left. Of all that lie together only the outer corners are round. */
+    float[] corners(Box b) {
+        Box all = block(b);
+        boolean l = b.l < all.l + 3 * u, r = b.r > all.r - 3 * u, t = b.t < all.t + 1, f = b.b > all.b - 1;
+        return new float[] {l && t ? 13 : 5, r && t ? 13 : 5, r && f ? 13 : 5, l && f ? 13 : 5};
+    }
+
+    /** What lies together with it: on the device all in its well, elsewhere the strings or the row of keys. */
+    private Box block(Box b) {
+        if (handy) for (int i = 1; i < trays.length; i++) if (trays[i].t <= b.t && b.b < trays[i].b + 1 && (i != 2 || strings != null)) return trays[i];
+        return strings != null && b.t < strings.b ? strings : new Box(left, b.t, right - left, b.h());
+    }
+
     private Box at(int r, int from, int cells, int of) {
         float g = 4 * u, c = (right - left - (of - 1) * g) / of;
         return new Box(left + from * (c + g), row[r], cells * c + (cells - 1) * g, rowH[r]);

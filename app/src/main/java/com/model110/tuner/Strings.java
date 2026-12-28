@@ -69,13 +69,11 @@ final class Strings extends Board {
         for (int i = 0; i < n; i++) if (place.kind == ProPlace.HANG) hang(c, i, n); else cell(c, i, n);
     }
 
-    /** A plate for a string: on the device a key, else a quiet field. Corners at the rim of the block are rounder. */
-    private Path plate(Canvas c, Place.Box b, int i, int n, int[] fill) {
-        float u = place.u, small = 5 * u, big = (place.handy ? 5 : 13) * u, last = 13 * u;                // on the device other keys lie above them
-        int col = place.kind == ProPlace.TINES ? 1 : i % place.cols, row = place.kind == ProPlace.TINES ? 1 : i / place.cols;
-        boolean left = place.kind != ProPlace.TINES && col == 0, right = place.kind != ProPlace.TINES && (col == place.cols - 1), top = row == 0, foot = row == place.rows - 1;
+    /** A plate for a string: on the device a key, else a quiet field. */
+    private Path plate(Canvas c, Place.Box b, int[] fill) {
         RectF r = new RectF(b.l, b.t, b.r, b.b);
-        float[] k = {left && top ? big : small, right && top ? big : small, right && foot ? last : small, left && foot ? last : small};
+        float[] k = place.handy || place.kind != ProPlace.TINES ? place.corners(b) : new float[] {5, 5, 5, 5};      // without a well the keys of a kalimba make no block
+        for (int q = 0; q < 4; q++) k[q] *= place.u;
         Path p = Shapes.box(r, k);
         Paint q = pen.fill(0xFF000000);
         if (fill != null || place.handy) {
@@ -102,7 +100,7 @@ final class Strings extends Board {
         int midi = tuner.midi(i), side = side(i), by = tuner.shift(i), cf = tuner.coloured(i);
         boolean lit = side != 2, picked = picked(i), done = tuner.marked(i) && !lit;
         if (place.handy) {
-            Path p = plate(c, b, i, n, lit ? new int[] {theme.light ? 0xFFFBFBFA : 0xFF0B111F, theme.light ? 0xFFF2F3F2 : 0xFF0D1424} : null);
+            Path p = plate(c, b, lit ? new int[] {theme.light ? 0xFFFBFBFA : 0xFF0B111F, theme.light ? 0xFFF2F3F2 : 0xFF0D1424} : null);
             if (done) c.drawPath(p, pen.line(theme.good, 1.8f));
             if (picked) c.drawPath(p, pen.line(theme.pick, 2.2f));
             c.save();
@@ -168,7 +166,7 @@ final class Strings extends Board {
         float u = place.u, high = b.h(), wide = b.w();
         int side = side(i), by = tuner.shift(i), midi = tuner.midi(i), cf = tuner.coloured(i);
         boolean lit = side != 2, picked = picked(i), done = tuner.marked(i) && !lit, neutral = side == 3 || lit && side != 0 && shade(i) < 3, tine = place.kind == ProPlace.TINES;
-        Path p = plate(c, b, i, n, lit ? glow(side, neutral) : null);
+        Path p = plate(c, b, lit ? glow(side, neutral) : null);
         int ink = lit ? neutral ? theme.onInk : theme.toneInk(side) : done ? theme.good : letter(by), quiet = lit ? ink : by != 0 ? ink : theme.faint;
         if (picked) c.drawPath(p, pen.line(theme.pick, 2));
         else if (done) c.drawPath(p, pen.line(theme.good, 1.6f));
@@ -204,7 +202,7 @@ final class Strings extends Board {
         boolean every = tuner.everyTone(), now = !every && m >= 0 && m == tuner.midi, picked = now && tuner.picked();
         int tone = every ? tone(pc) : -1, side = every ? tone < 0 ? 2 : side(tone) : now ? sounding() : 2;
         boolean lit = side != 2, neutral = lit && side != 0 && (side == 3 || shade(Math.max(0, tone)) < 3);
-        Path p = plate(c, b, pc, 12, lit ? glow(side, neutral) : null);
+        Path p = plate(c, b, lit ? glow(side, neutral) : null);
         if (picked) c.drawPath(p, pen.line(theme.pick, 2));
         float x = (b.l + b.r) / 2, size = Math.min(21 * place.u, b.h() * .36f), small = Math.min(12.5f * place.u, b.h() * .23f), y = (b.t + b.b) / 2;
         int written = (tuner.octave() + 1) * 12 + pc, ink = lit ? neutral ? theme.onInk : theme.toneInk(side) : m < 0 ? Theme.fade(theme.ink, .3) : theme.ink;

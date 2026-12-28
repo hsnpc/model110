@@ -5,7 +5,9 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -31,10 +33,13 @@ final class BasicScreen extends Screen {
         int which = which();
         stage.toolName = tr.getString(INSTRUMENTS[which]);
         addView(stage);
-        stage.setOnTouchListener((v, e) -> {                   // a lane of the poly graph picks its string
+        stage.setOnTouchListener((v, e) -> {                   // a lane of the poly graph picks its string; a tap beside all keys lets go of the string held by hand
             int lane = stage.laneAt(e.getX(), e.getY());
-            if (lane < 0) return false;
-            if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) { host.click(true); tuner.pick(lane); host.changedSettings(); }
+            if (lane < 0 && (!tuner.picked() || missed(e))) return false;
+            if (e.getActionMasked() != MotionEvent.ACTION_UP || lane < 0 && e.getEventTime() - e.getDownTime() > ViewConfiguration.getLongPressTimeout()) return true;      // nor does a hand that rests there
+            host.click(lane >= 0);
+            if (lane < 0) tuner.letGo(); else tuner.pick(lane);
+            host.changedSettings();
             return true;
         });
         addView(trays = new Trays(tr));
@@ -65,6 +70,13 @@ final class BasicScreen extends Screen {
     private int which() { for (int i = 0; i < Preset.BASIC.length; i++) if (Preset.BASIC[i] == tuner.preset) return i; return 0; }
 
     // ---- what the keys do ----
+
+    /** Two millimetres beside a key the finger meant the key, not the picture under it. */
+    private boolean missed(MotionEvent e) {
+        float x = e.getX(), y = e.getY(), m = 12 * dp;
+        for (int i = 0; i < getChildCount(); i++) { View k = getChildAt(i); if (k instanceof Key && k.getVisibility() == VISIBLE && k.getWidth() > 0 && x > k.getLeft() - m && x < k.getRight() + m && y > k.getTop() - m && y < k.getBottom() + m) return true; }
+        return false;
+    }
 
     private void mode(boolean on) { if (tuner.poly == on) return; host.click(false); tuner.setPoly(on); host.changedSettings(); if (on && low()) host.say(R.string.bass_hint); }
 
@@ -127,7 +139,7 @@ final class BasicScreen extends Screen {
         row(place.barLeft, place.barRight, place.barTop, u, place.wide);
         for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof Key) ((Key) getChildAt(i)).zoom(u);
 
-        if (place.tool == null && tuner.picked()) post(tuner::letGo);              // no room for the instrument: nothing there to let go of a string by hand
+        if (place.tool == null && tuner.picked()) post(tuner::letGo);              // no room for the instrument: nothing there shows which string is held
 
         stage.layout(0, 0, fw, fh);
         stage.show(theme, place, bars[0] / dp, bars[1] / dp);

@@ -114,7 +114,7 @@
         <item>Basic / Pro|Switch at the top. Basic shows a needle, Pro a strobe.</item>
         <item>Mono / Poly|Mono for one string at a time, Poly to see all strings at once. In Chromatic it shows every note it hears; soft ones may be missed.</item>
         <item>Needle and strobe|Left is too low, right is too high. In tune when the needle is in the middle or the pattern stands still.</item>
-        <item>Listen to one string|Tap a string to listen only to that one. Tap it again to find strings automatically.</item>
+        <item>Listen to one string|Tap the name of a string to listen only to that one. Tap it again, or any empty spot, to find strings automatically.</item>
         <item>♭ and ♯|Move the string you tapped down or up by a semitone.</item>
         <item>Colours|Blue is too low, orange too high, green in tune. Violet is the string you tapped. Magenta letters belong to strings you moved: +2 means two semitones higher than usual.</item>
         <item>Tuning / Mute|Tap to stop listening, tap again to go on.</item>

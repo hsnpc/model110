@@ -199,16 +199,9 @@ void Crowd::search() noexcept {
 Crowd::Company Crowd::company(const Offer* except) const noexcept {
     Company c;
     for (std::size_t i = 0; i < offered_ && c.count < c.with.size(); ++i)
-        if (const Offer& o = offers_[i]; o.accepted && &o != except) { c.who[c.count] = &o; c.with[c.count] = &o.note; c.set[c.count++] = asString(o.note); }
+        if (const Offer& o = offers_[i]; o.accepted && &o != except) { c.with[c.count] = &o.note; c.set[c.count++] = asString(o.note); }
     c.alone = evidence_.of(c.set.data(), c.count);
     return c;
-}
-
-Ear::Orders Crowd::shared(const Offer& r, const Offer& n) noexcept {
-    constexpr Ear::Orders known = 1u << 31;
-    Ear::Orders& s = shared_[static_cast<std::size_t>(&r - offers_.data())][static_cast<std::size_t>(&n - offers_.data())];
-    if (!s) s = known | Ear::shared(score_, r.note, n.note);
-    return s;
 }
 
 // How believable an offer is beside the accepted ones.
@@ -219,13 +212,7 @@ void Crowd::ask(Offer& o, const Company& c) noexcept {
     std::array<Evidence::Reading, Evidence::strings> read{};
     const auto weigh = [&](const Note& n) { set[c.count] = asString(n); return evidence_.of(set.data(), c.count + 1, read.data()) - c.alone; };
     Ear::describe(score_, o.note, c.with, c.count, o.in);
-    std::array<Ear::Orders, 8> taken{};
-    for (std::size_t i = 0; i < c.count; ++i) {
-        taken[i] = shared(*c.who[i], o);
-        for (std::size_t j = 0; j < c.count; ++j) if (j != i) taken[i] |= shared(*c.who[i], *c.who[j]);
-    }
-    o.aside = Ear::aside(score_, o.note, c.with, taken, c.count);
-    Ear::compare(score_, o.note, o.aside, o.tone >= 0 ? tones_[static_cast<std::size_t>(o.tone)].aside : o.aside, o.in);
+    Ear::compare(score_, o.note, o.in);
     double more = weigh(o.note);
     o.read = read[c.count];
     // A pitch that is known need not have moved to the line that is nearest now.
@@ -285,7 +272,6 @@ void Crowd::again() noexcept {
 void Crowd::judge(Look which) noexcept {
     if (lastStrike_ != answered_) for (Tone& d : tones_) d.in[static_cast<std::size_t>(Look::young)] = false;
     offered_ = 0;
-    for (auto& s : shared_) s.fill(0);
     recall(which);
     if (which == Look::young || hops_ % 4 == 0) search();     // what is struck is found by the young look; for the rest a tenth of a second is soon enough
     version_ = 1;
@@ -373,7 +359,6 @@ void Crowd::remember(Look which) noexcept {
             is += std::min(2.0 * size, static_cast<double>(std::max({lately_[b - 1], lately_[b], lately_[b + 1]})));
         }
         d.lately = was > 0.0 ? is / was : 0.0;
-        for (std::size_t k = 0; k < Ear::asides; ++k) if (a.aside[k] != Ear::none) d.aside[k] = d.aside[k] == Ear::none ? a.aside[k] : d.aside[k] + 0.1f * (a.aside[k] - d.aside[k]);
         // The strongest line may be another tone's as well: that this one was stopped is heard in all of them together.
         double sum = 0.0;
         int k = 1;

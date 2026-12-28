@@ -657,7 +657,7 @@ final class Stage extends Board {
         else {
             c.save(); c.translate(1.3f, 2); segments(c, y, h, Theme.fade(LCD_INK, .12 * b), 0); c.restore();
             segments(c, y, h, Theme.fade(LCD_INK, .92 * b), Theme.fade(LCD_INK, .07));
-            if (shownShift() != 0) movedOnLcd(c, 345, y + h * .3f, shownShift(), 14);
+            if (shownShift() != 0) movedOnLcd(c, 354, y + h * .3f, shownShift(), 14);
         }
         float foot = place.bodyBottom - 42;
         if (!notice.isEmpty()) { pen.text(c, notice, CX, foot, .5f, Pen.MEDIUM, 14, ink); return; }
@@ -683,10 +683,11 @@ final class Stage extends Board {
         if (set.naming == Notes.SOLFEGE) g.syllable(n.base, CX - h * (number ? .04f : .16f), y, h); else g.letter(n.base.charAt(0), CX - h * (number ? .06f : .14f), y, h);
         int num = number ? tuner.preset.strings[tuner.sel].num : 0;
         if (number) g.digit(num, g.left - h * .36f, y + h * .18f, h * .56f);
-        if (num > 9) g.digit(num / 10, g.left - h * .74f, y + h * .18f, h * .56f);
+        if (num > 9) new Lcd(c, on, 0).digit(num / 10, g.left - h * .74f, y + h * .18f, h * .56f);         // only ever 1: its other segments would lie on the frame
         float x = g.right + h * .13f, z = set.naming == Notes.SOLFEGE ? .82f : 1;
-        g.sharp(n.sign.equals("♯"), x, g.top - h * .03f, h * .54f * z);
-        g.flat(n.sign.equals("♭"), x + h * .42f * z, g.top - h * .05f, h * .61f * z);
+        boolean sharps = set.signs != Notes.FLATS, flats = set.signs != Notes.SHARPS;                       // a sign that is never used is not printed on the glass
+        if (sharps) g.sharp(n.sign.equals("♯"), x, g.top - h * .03f, h * .54f * z);
+        if (flats) g.flat(n.sign.equals("♭"), sharps ? x + h * .42f * z : x, g.top - h * .05f, h * .61f * z);
         g.digit(n.octave, x + h * .25f, g.bottom + h * .11f - h * .23f, h * .46f);
     }
 }

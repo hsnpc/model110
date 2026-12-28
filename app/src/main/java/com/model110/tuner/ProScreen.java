@@ -48,45 +48,41 @@ final class ProScreen extends Screen {
         addTop();
 
         int g = handy ? Key.PLASTIC : Key.ON_SHEET, w = Key.WEAK, m = Key.MAIN;
-        minus = add(new Key(tr).look(theme, g, w, 13, 5, 5, 13).bright().icon(Shapes.MINUS, 19).does(t(R.string.remove_string), this::remove));
+        minus = add(new Key(tr).look(theme, g, w, 5).bright().icon(Shapes.MINUS, 19).does(t(R.string.remove_string), this::remove));
         count = add(new Key(tr).look(theme, g, w, 5).bright().face(this::countFace).does(null, this::otherEnd));
         plus = add(new Key(tr).look(theme, g, w, 5).bright().icon(Shapes.PLUS, 19).does(t(R.string.add_string), this::addString));
         down = add(new Key(tr).look(theme, g, w, 5).sign(-1).does(t(R.string.semitone_down), () -> step(-1)));
         up = add(new Key(tr).look(theme, g, w, 5).sign(1).does(t(R.string.semitone_up), () -> step(1)));
-        edit = add(new Key(tr).look(theme, g, w, 5, 13, 13, 5).bright().words(t(R.string.edit_notes), 13.5f, Pen.MEDIUM).toggles().does(null, this::edit));
-        reset = add(new Key(tr).look(theme, g, w, 5, 13, 13, 5).bright().icon(Shapes.RESET, 18).does(t(R.string.put_back_long), this::putBack));
-        add = add(new Key(tr).look(theme, g, m, 13, 5, 5, 13).words(t(R.string.add_string_short), 14, Pen.MEDIUM).icon(Shapes.PLUS, 18).does(null, this::addString));
+        edit = add(new Key(tr).look(theme, g, w, 5).bright().words(t(R.string.edit_notes), 13.5f, Pen.MEDIUM).toggles().does(null, this::edit));
+        reset = add(new Key(tr).look(theme, g, w, 5).bright().icon(Shapes.RESET, 18).does(t(R.string.put_back_long), this::putBack));
+        add = add(new Key(tr).look(theme, g, m, 5).words(t(R.string.add_string_short), 14, Pen.MEDIUM).icon(Shapes.PLUS, 18).does(null, this::addString));
         octDown = add(new Key(tr).look(theme, g, w, 5).bright().icon(Shapes.MINUS, 19).does(t(R.string.octave_down), () -> octave(-1)));
         oct = add(new Key(tr).look(theme, g, w, 5).bright().words("", 14, Pen.MEDIUM));
         oct.does(null, () -> { host.click(false); host.pickInstrument(oct); });
         octUp = add(new Key(tr).look(theme, g, w, 5).bright().icon(Shapes.PLUS, 19).does(t(R.string.octave_up), () -> octave(1)));
-        twelve = add(new Key(tr).look(theme, g, w, 5, 13, 13, 5).bright().words(t(R.string.twelve_notes), 14, Pen.MEDIUM).toggles().does(null, () -> { host.click(false); tuner.twelve(!set.pro.twelve); host.changedSettings(); }));
+        twelve = add(new Key(tr).look(theme, g, w, 5).bright().words(t(R.string.twelve_notes), 14, Pen.MEDIUM).toggles().does(null, () -> { host.click(false); tuner.twelve(!set.pro.twelve); host.changedSettings(); }));
 
-        preset = add(new Key(tr).look(theme, g, m, 13, 5, 5, 13).face(this::presetFace).does(t(R.string.presets), () -> { host.click(false); tuner.done(true); host.openPresets(false); }));
+        preset = add(new Key(tr).look(theme, g, m, 5).face(this::presetFace).does(t(R.string.presets), () -> { host.click(false); tuner.done(true); host.openPresets(false); }));
         chroma = add(new Key(tr).look(theme, g, m, 5).face(this::chromaFace).toggles().does(t(R.string.chromatic), this::chromatic));
-        gear = add(new Key(tr).look(theme, g, m, 5, 13, 13, 5).icon(Shapes.GEAR, 21.5f).does(t(R.string.settings), () -> settings(0)));
+        gear = add(new Key(tr).look(theme, g, m, 5).icon(Shapes.GEAR, 21.5f).does(t(R.string.settings), () -> settings(0)));
 
-        mono = add(new Key(tr).look(theme, g, w, 13, 5, 5, 13).words(t(R.string.mono), 14, Pen.MEDIUM).radio().does(null, () -> mode(false)));
+        mono = add(new Key(tr).look(theme, g, w, 5).words(t(R.string.mono), 14, Pen.MEDIUM).radio().does(null, () -> mode(false)));
         poly = add(new Key(tr).look(theme, g, w, 5).words(t(R.string.poly), 14, Pen.MEDIUM).radio().does(null, () -> mode(true)));
-        only = add(new Key(tr).look(theme, g, w, 13, 5, 5, 13).face(this::onlyFace));
+        only = add(new Key(tr).look(theme, g, w, 5).face(this::onlyFace));
         only.setClickable(false);
         only.setFocusable(false);
         a4 = add(new Key(tr).look(theme, g, m, 5).face(this::a4Face).does(t(R.string.a4), () -> settings(1)));
         first = add(new Key(tr).look(theme, g, w, 5).words("440", 15, Pen.MEDIUM).radio().does("A4 440 Hz", () -> reference(440)));
-        second = add(new Key(tr).look(theme, g, w, 5, 13, 13, 5).words("442", 15, Pen.MEDIUM).radio().does("A4 442 Hz", () -> reference(442)));
-        guide = add(new Key(tr).look(theme, g, m, 13, 5, 5, 13).words(t(R.string.guide), 14, Pen.MEDIUM).icon(Shapes.SPEAKER, 18).toggles().does(null, () -> { host.click(true); tuner.setGuide(!tuner.guide); host.changedSettings(); update(); }));
+        second = add(new Key(tr).look(theme, g, w, 5).words("442", 15, Pen.MEDIUM).radio().does("A4 442 Hz", () -> reference(442)));
+        guide = add(new Key(tr).look(theme, g, m, 5).words(t(R.string.guide), 14, Pen.MEDIUM).icon(Shapes.SPEAKER, 18).toggles().does(null, () -> { host.click(true); tuner.setGuide(!tuner.guide); host.changedSettings(); update(); }));
         volume = new Fader(tr, theme, handy, set.volume, v -> { set.volume = v; host.changedSettings(); }, () -> host.click(false));
         volume.look(theme, g, w, 5).bright();
         volume.setContentDescription(t(R.string.volume_all));
         addView(volume);
-        tile = add(new Key(tr).look(theme, g, m, 5, 13, 13, 5).stacked().toggles().does(t(R.string.mute), this::mute));
+        tile = add(new Key(tr).look(theme, g, m, 5).stacked().toggles().does(t(R.string.mute), this::mute));
         addView(foot = new Foot(tr));
         editor = new Editor(tr, tuner, theme, host, host::backNeeded);
         addView(editor);
-        if (handy) {                                           // one block of keys: only its outer corners are round
-            minus.round(13, 5, 5, 5); add.round(13, 5, 5, 5); edit.round(5, 13, 5, 5); reset.round(5, 13, 5, 5); twelve.round(5, 13, 5, 5);
-            mono.round(13, 5, 5, 5); only.round(13, 5, 5, 5); second.round(5, 13, 5, 5); guide.round(5, 5, 5, 13); tile.round(5, 5, 13, 5);
-        }
         arrange();
         update();
     }
@@ -369,6 +365,7 @@ final class ProScreen extends Screen {
     /** A key may be hit a little above and below its plate, as far as the next row leaves room. */
     private void key(Key k, Place.Box b, float more) {
         if (b == null) { at(k, null); return; }
+        k.round(place.corners(b));
         k.pad(0, more);
         more *= place.u;
         at(k, b.l, b.t - more, b.r, b.b + more);
@@ -385,7 +382,6 @@ final class ProScreen extends Screen {
         float a = handy || p.wide ? 2 : 4.5f, b = p.wide ? 2 : 4.5f, c = 2;
         key(minus, chr ? null : p.minus, a); key(count, chr ? null : p.count, a); key(plus, chr ? null : p.plus, a); key(down, chr ? null : p.down, a); key(up, chr ? null : p.up, a);
         key(edit, chr ? null : third ? p.editShort : p.edit, a); key(reset, chr || !third ? null : p.reset, a);
-        if (handy) edit.round(5, third ? 5 : 13, 5, 5); else edit.round(5, third ? 5 : 13, third ? 5 : 13, 5);
         key(add, chr ? p.add : null, a); key(octDown, chr ? p.octDown : null, a); key(oct, chr ? p.oct : null, a); key(octUp, chr ? p.octUp : null, a); key(twelve, chr ? p.twelve : null, a);
         key(preset, p.preset, b); key(chroma, p.chroma, b); key(gear, p.gear, b);
         key(mono, over ? null : p.mono, c); key(poly, over ? null : p.poly, c); key(only, over ? null : p.both, c); key(a4, over ? null : p.a4, c); key(first, over ? null : p.first, c); key(second, over ? null : p.second, c);
@@ -393,10 +389,7 @@ final class ProScreen extends Screen {
         if (!p.foot || over && !p.wide) at(foot, null);
         else if (p.wide) at(foot, p.footX - p.footR - 4 * p.u, p.footY - p.footR - 4 * p.u, p.grilleR, p.footY + p.footR + 4 * p.u);
         else at(foot, p.footX - 70 * p.u, p.footY - p.footR - 5 * p.u, p.footX + 70 * p.u, p.footY + p.footR + 34 * p.u);
-        if (handy) volume.round(5, 5, p.tile == null ? 13 : 5, 5);
         guide.stacked(p.three && !p.foot);
-        if (p.three) { if (p.foot) guide.round(5, 13, 13, 5); else guide.round(5); }
-        else if (handy) guide.round(5, 5, 5, 13); else guide.round(13, 5, 5, 13);
     }
 
     /** Over the keys, so that the strings stay in view and can be tapped. */
