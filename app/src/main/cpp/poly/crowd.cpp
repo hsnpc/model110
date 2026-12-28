@@ -77,26 +77,30 @@ bool Crowd::changes(const Magnitudes& was, const Magnitudes& is, bool louder) co
 }
 
 // The room: the quietest of the last three seconds, learned while nothing is shown
-// and only from what stays as loud as it is. The rest is a tone nobody has heard yet:
-// what was learned of it is dropped. The lines of a hum waver, more so beside a string:
-// a line stays known, as loud as it once was, until it has become softer by 3 dB.
+// and only from what stays as loud as it is. Once something was played the last second
+// alone will do as well: a player makes no longer pause. The rest is a tone nobody has
+// heard yet: what was learned of it is dropped. The lines of a hum waver, more so beside
+// a string: a line stays known, as loud as it once was, until it has become softer by 3 dB.
 // until: what came later belongs to a stroke.
 void Crowd::learnRoom(std::uint64_t until) noexcept {
-    const auto lately = [&](const Past& p, double gap) { return p.end && p.end + static_cast<std::uint64_t>(gap * rate_) < until && p.end + static_cast<std::uint64_t>(3.0 * rate_) > end_; };
-    const Past *was = nullptr, *is = nullptr;           // the oldest look and the newest one
-    for (const Past& p : past_) {
-        if (lately(p, 0.28) && (!was || p.end < was->end)) was = &p;
-        if (lately(p, 0.0) && (!is || p.end > is->end)) is = &p;
-    }
-    if (!was) return;
+    const Past* is = nullptr;           // the newest look
+    for (const Past& p : past_) if (p.end && p.end < until && p.end + static_cast<std::uint64_t>(3.0 * rate_) > end_ && (!is || p.end > is->end)) is = &p;
+    if (!is) return;
     noiseOf(is->level, bin(), noise_);
-    if (!changes(was->level, is->level, true)) {
+    for (const double seconds : {3.0, lastStrike_ ? 1.0 : 3.0}) {
+        const auto lately = [&](const Past& p) { return p.end && p.end + static_cast<std::uint64_t>(0.28 * rate_) < until && p.end + static_cast<std::uint64_t>(seconds * rate_) > end_; };
+        const Past* was = nullptr;      // the oldest one
+        for (const Past& p : past_) if (lately(p) && (!was || p.end < was->end)) was = &p;
+        if (!was) return;
+        if (changes(was->level, is->level, true)) continue;
         const auto still = [&](std::size_t k) { return std::max({is->level[k - 1], is->level[k], is->level[k + 1]}) > 0.7f * room_[k]; };
         Magnitudes& quiet = lately_;            // free until the next usual look
         quiet = was->level;
-        for (const Past& p : past_) if (lately(p, 0.28)) for (std::size_t k = 0; k < bins; ++k) quiet[k] = std::min(quiet[k], p.level[k]);
+        for (const Past& p : past_) if (lately(p)) for (std::size_t k = 0; k < bins; ++k) quiet[k] = std::min(quiet[k], p.level[k]);
         for (std::size_t k = 1; k + 1 < bins; ++k) if (quiet[k] > room_[k] || !still(k)) room_[k] = quiet[k];
-    } else if (changes(room_, is->level, false)) std::fill(room_.begin(), room_.end(), 0.0f);
+        return;
+    }
+    if (changes(room_, is->level, false)) std::fill(room_.begin(), room_.end(), 0.0f);
 }
 
 // The spectrum of a stretch of sound, a steady tone reading the same whatever the length.
@@ -195,9 +199,16 @@ void Crowd::search() noexcept {
 Crowd::Company Crowd::company(const Offer* except) const noexcept {
     Company c;
     for (std::size_t i = 0; i < offered_ && c.count < c.with.size(); ++i)
-        if (const Offer& o = offers_[i]; o.accepted && &o != except) { c.with[c.count] = &o.note; c.set[c.count++] = asString(o.note); }
+        if (const Offer& o = offers_[i]; o.accepted && &o != except) { c.who[c.count] = &o; c.with[c.count] = &o.note; c.set[c.count++] = asString(o.note); }
     c.alone = evidence_.of(c.set.data(), c.count);
     return c;
+}
+
+Ear::Orders Crowd::shared(const Offer& r, const Offer& n) noexcept {
+    constexpr Ear::Orders known = 1u << 31;
+    Ear::Orders& s = shared_[static_cast<std::size_t>(&r - offers_.data())][static_cast<std::size_t>(&n - offers_.data())];
+    if (!s) s = known | Ear::shared(score_, r.note, n.note);
+    return s;
 }
 
 // How believable an offer is beside the accepted ones.
@@ -208,7 +219,13 @@ void Crowd::ask(Offer& o, const Company& c) noexcept {
     std::array<Evidence::Reading, Evidence::strings> read{};
     const auto weigh = [&](const Note& n) { set[c.count] = asString(n); return evidence_.of(set.data(), c.count + 1, read.data()) - c.alone; };
     Ear::describe(score_, o.note, c.with, c.count, o.in);
-    Ear::compare(score_, o.note, o.in);
+    std::array<Ear::Orders, 8> taken{};
+    for (std::size_t i = 0; i < c.count; ++i) {
+        taken[i] = shared(*c.who[i], o);
+        for (std::size_t j = 0; j < c.count; ++j) if (j != i) taken[i] |= shared(*c.who[i], *c.who[j]);
+    }
+    o.aside = Ear::aside(score_, o.note, c.with, taken, c.count);
+    Ear::compare(score_, o.note, o.aside, o.tone >= 0 ? tones_[static_cast<std::size_t>(o.tone)].aside : o.aside, o.in);
     double more = weigh(o.note);
     o.read = read[c.count];
     // A pitch that is known need not have moved to the line that is nearest now.
@@ -268,6 +285,7 @@ void Crowd::again() noexcept {
 void Crowd::judge(Look which) noexcept {
     if (lastStrike_ != answered_) for (Tone& d : tones_) d.in[static_cast<std::size_t>(Look::young)] = false;
     offered_ = 0;
+    for (auto& s : shared_) s.fill(0);
     recall(which);
     if (which == Look::young || hops_ % 4 == 0) search();     // what is struck is found by the young look; for the rest a tenth of a second is soon enough
     version_ = 1;
@@ -355,6 +373,16 @@ void Crowd::remember(Look which) noexcept {
             is += std::min(2.0 * size, static_cast<double>(std::max({lately_[b - 1], lately_[b], lately_[b + 1]})));
         }
         d.lately = was > 0.0 ? is / was : 0.0;
+        for (std::size_t k = 0; k < Ear::asides; ++k) if (a.aside[k] != Ear::none) d.aside[k] = d.aside[k] == Ear::none ? a.aside[k] : d.aside[k] + 0.1f * (a.aside[k] - d.aside[k]);
+        // The strongest line may be another tone's as well: that this one was stopped is heard in all of them together.
+        double sum = 0.0;
+        int k = 1;
+        for (; k <= 8 && n.placeOf(k) < score_.upper; ++k) {
+            const auto b = static_cast<std::size_t>(n.placeOf(k) / score_.bin + 0.5);
+            sum += decibels(std::max({now_[b - 1], now_[b], now_[b + 1], 3.0f * noise_[b]}));
+        }
+        d.whole += (d.age ? 0.25 : 1.0) * (sum / std::max(1, k - 1) - d.whole);
+        d.most = std::max(d.most - 0.0435, d.whole);
         d.free += (d.age ? 0.2 : 1.0) * (free - d.free);
         d.loud += (d.age ? 0.25 : 1.0) * (loud - d.loud);
     }
@@ -441,7 +469,7 @@ void Crowd::settle(bool loud) noexcept {
             d.stay / (3.0 + std::abs(d.stay)), rival / 7.0, d.unsure / 4.0, d.jump / 10.0, 0.5 * d.lately,
             d.free, under / 7.0, order, std::clamp(louder / 40.0, -1.5, 1.5), over / 7.0,
             std::clamp((d.age * hop - since) / 0.5, -1.0, 1.0),             // it was there before the last strike; it came after it
-            among, remembered(d.note.hz), std::min(1.5, many)};
+            among, remembered(d.note.hz), std::min(1.5, many), std::max(-1.5, (d.whole - d.most) / 20.0)};
         for (std::size_t i = 0; i < all.size(); ++i) d.past[i] = static_cast<float>(all[i]);
         d.sure = later(d.past);
         if (d.silent >= lineless) d.sure = -9.0;        // memory speaks for a weak tone, not for one of which nothing is there

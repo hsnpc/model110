@@ -82,7 +82,7 @@ double Score::glance(double at0, double stiff) const noexcept {
         const double at = at0 * k * std::sqrt(1.0 + stiff * k * k), slack = at * slackAt(k);
         place[static_cast<std::size_t>(k)] = at;
         if (at >= upper) break;
-        from = std::lower_bound(from, stop, at - slack);
+        while (from != stop && *from < at - slack) ++from;
         double best = 0.0;
         for (auto r = from; r != stop && *r < at + slack; ++r) {
             const double a = upSize[static_cast<std::size_t>(r - begin)], v = std::sqrt(a / top) * std::max(0.0, 1.0 - 0.3 * std::abs(*r - at) * seconds);
@@ -215,6 +215,7 @@ void Ear::describe(const Score& x, const Note& n, const Others& others, std::siz
     for (std::size_t k = 1; k <= Note::orders; ++k) {
         const double at = n.placeOf(static_cast<double>(k));
         const int i = n.line[k - 1];
+        if (k > orders && i < 0) continue;
         double gap = 1.0;
         const double expect = expected(x, n, at, others, count, gap);
         if (i >= 0) {
@@ -282,10 +283,60 @@ double Ear::remains(const Score& x, const Note& n, const Input& in, const std::v
     return count > 0.0 ? sum - 0.5 * std::sqrt(count) : 0.0;
 }
 
-void Ear::compare(const Score& x, const Note& n, Input& in) noexcept {
+Ear::Orders Ear::shared(const Score& x, const Note& r, const Note& n) noexcept {
+    Orders o = 0;
+    for (int k = 1; k <= 24; ++k) {
+        const auto lies = [&](double at) { const double m = whole(Yardstick::placeOf(n.hz, at, n.stiff)); return m >= 1.0 && std::abs(n.placeOf(m) - at) < 1.5 / x.seconds + 0.002 * at; };
+        if (r.line[static_cast<std::size_t>(k - 1)] < 0 || lies(r.placeOf(k))) o |= 1u << (k - 1);
+    }
+    return o;
+}
+
+Ear::Aside Ear::aside(const Score& x, const Note& n, const Others& others, const std::array<Orders, 8>& shared, std::size_t count) noexcept {
+    Aside a = nobody;
+    std::array<double, asides> low{}, high{};
+    for (std::size_t o = 0; o < count; ++o) {
+        const Note& r = *others[o];
+        std::array<int, asides> order{};
+        bool any = false;
+        for (std::size_t k = 0; k < asides; ++k) {
+            const double at = n.placeOf(static_cast<double>(k + 1)), j = whole(Yardstick::placeOf(r.hz, at, r.stiff));
+            if (n.line[k] >= 0 && at < x.upper && j >= 1.0 && j <= 40.0 && std::abs(r.placeOf(j) - at) < std::max(2.0 / x.seconds, 0.012 * at)) { order[k] = static_cast<int>(j); any = true; }
+        }
+        if (!any) continue;
+        // How far its own lines lie beside their places: a straight line over the square of the order, for its pitch and its stiffness.
+        double w = 0.0, u = 0.0, uu = 0.0, c = 0.0, uc = 0.0;
+        int lines = 0;
+        for (int k = 1; k <= 24; ++k) if (!(shared[o] >> (k - 1) & 1u)) {
+            const auto i = static_cast<std::size_t>(r.line[static_cast<std::size_t>(k - 1)]);
+            const double at = r.placeOf(k), off = cents(x.hz[i], at), v = std::clamp(1.0 + 0.33 * std::log10(x.size[i] / r.own), 0.05, 1.0) / ((1e4 / (at * at) + 0.64) * (1.0 + 0.04 * off * off)), q = k * k;
+            w += v;
+            u += v * q;
+            uu += v * q * q;
+            c += v * off;
+            uc += v * q * off;
+            ++lines;
+        }
+        if (lines < 2) continue;
+        const double slope = (w * uc - u * c) / (w * (uu + 400.0 * w) - u * u), start = (c - slope * u) / w;
+        for (std::size_t k = 0; k < asides; ++k) if (order[k]) {
+            const double at = r.placeOf(order[k]) * std::exp2((start + slope * order[k] * order[k]) / 1200.0);
+            low[k] = low[k] > 0.0 ? std::min(low[k], at) : at;
+            high[k] = std::max(high[k], at);
+        }
+    }
+    for (std::size_t k = 0; k < asides; ++k) if (high[k] > 0.0) a[k] = static_cast<float>(cents(x.hz[static_cast<std::size_t>(n.line[k])], std::clamp(x.hz[static_cast<std::size_t>(n.line[k])], low[k], high[k])));
+    return a;
+}
+
+void Ear::compare(const Score& x, const Note& n, const Aside& now, const Aside& lately, Input& in) noexcept {
     const double self = std::max(0.05, x.glance(n.hz, n.stiff));
     std::size_t a = general - rivals;
     for (const double r : {0.5, 1.0 / 3.0, 2.0, 3.0}) in[a++] = static_cast<float>(std::clamp(0.5 * x.glance(n.hz * r, n.stiff / (r * r)) / self, 0.0, 1.25));
+    for (const float c : now) in[a++] = std::min(1.25f, std::abs(c) / 10.0f);
+    double sum = 0.0, weight = 0.0;
+    for (std::size_t k = 0; k < 3; ++k) if (lately[k] != none) { const double w = 1.0 - 0.1 * static_cast<double>(k); sum += w * std::log(0.5 + std::abs(lately[k])); weight += w; }
+    in[a] = weight > 0.0 ? static_cast<float>(std::min(1.25, (sum / weight + 0.6931) / 3.5)) : 1.25f;
 }
 
 namespace {

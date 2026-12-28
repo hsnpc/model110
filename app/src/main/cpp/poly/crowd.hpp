@@ -40,7 +40,7 @@ private:
     enum class Look { usual, young };
     static constexpr std::size_t fftSize = 8192, bins = fftSize / 2;
     static constexpr std::size_t living = 40, newcomers = 24;               // so many tones are followed; so many new ones are asked about in one look
-    static constexpr std::size_t facts = 23;                                // what the second stage is told
+    static constexpr std::size_t facts = 24;                                // what the second stage is told
     static constexpr int deepest = 12;                                      // a line may be any harmonic up to this one
     static constexpr double hop = 1.0 / 42.0;                               // seconds
     double bin() const noexcept { return rate_ / static_cast<double>(fftSize); }
@@ -60,7 +60,9 @@ private:
         std::array<bool, 2> in{};                       // was it accepted in the last look of each kind?
         double fresh = 0.0;                             // the part of its lines that was new
         double loud = -60.0, share = 0.0, stay = 0.0;   // decibels: its strongest line, and beside the strongest of all; whether its lines are still there
+        double whole = -110.0, most = -110.0;           // decibels: the mean of its first eight harmonics, now and at its best, slowly forgotten
         double lately = 0.0;                            // how loud they are at the very end of the look
+        Ear::Aside aside = Ear::nobody;                 // how exactly they lie on others' harmonics: mean of a quarter of a second of usual looks with others there
         unsigned age = 0;                               // hops
         unsigned silent = 0;                            // looks in a row without any line of its own
         double secure = 0.0;                            // seconds in which it was as good as certain
@@ -74,11 +76,12 @@ private:
         double prior = 0.0, look = -7.0, ear = -7.0, stay = -1.0;
         Evidence::Reading read{};
         Ear::Input in{};
+        Ear::Aside aside = Ear::nobody;
         bool accepted = false;
         unsigned asOf = 0;                              // beside which company it was asked
         double total() const noexcept { return look + prior; }
     };
-    struct Company { Ear::Others with{}; std::array<Evidence::String, Evidence::strings> set{}; std::size_t count = 0; double alone = 0.0; };
+    struct Company { std::array<const Offer*, 8> who{}; Ear::Others with{}; std::array<Evidence::String, Evidence::strings> set{}; std::size_t count = 0; double alone = 0.0; };
     struct Try { double hz = 0.0, stiff = 0.0, worth = 0.0; };
 
     bool changes(const Magnitudes& was, const Magnitudes& is, bool louder) const noexcept;
@@ -89,6 +92,7 @@ private:
     void recall(Look which) noexcept;
     void search() noexcept;
     Company company(const Offer* except) const noexcept;
+    Ear::Orders shared(const Offer& r, const Offer& n) noexcept;
     void ask(Offer& o, const Company& c) noexcept;
     bool taken(const Offer& o) const noexcept;
     void grow() noexcept;
@@ -106,6 +110,7 @@ private:
     std::array<Tone, living> tones_{};
     std::vector<Offer> offers_ = std::vector<Offer>(living + newcomers);
     std::size_t offered_ = 0;
+    std::array<std::array<Ear::Orders, living + newcomers>, living + newcomers> shared_{};      // of two offers of one look: Ear::shared(), reckoned when first asked for
     std::vector<Try> tries_;                            // places to look at, before all but the best are dropped
     unsigned version_ = 0;                              // of the accepted company
     struct Place { double hz = 0.0, trust = 0.0; std::uint64_t last = 0; };     // where tones were surely heard: how surely, 0 to 1, when for the last time
