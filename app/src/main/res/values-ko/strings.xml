@@ -127,6 +127,7 @@
     <string name="privacy">개인정보처리방침</string>
     <string name="licenses">오픈소스 라이선스</string>
     <string-array name="history_items">
+        <item>0.3.0|Basic 크로매틱에 건반 추가\n크로매틱 Poly의 음 인식 개선\nPoly에서 음마다 옥타브 숫자 표시\n올린 음과 내린 음을 다른 색으로 표시\n모든 창을 크게 펼치기</item>
         <item>0.2.1|Poly의 음 인식 개선\n크로매틱에서도 Poly 사용 가능\n선명해진 스트로브, 새 칼림바\n설정창을 크게 펼치기\n외부 입력 선택 개선</item>
         <item>0.2.0|새 화면\nBasic에 칼림바와 뮤트 버튼 추가\n설정을 탭으로 정리\nPro 외형 ‘스마트’와 ‘핸디’</item>
         <item>0.1.2|음 인식의 정확도와 반응 속도 개선\n프리셋에서 많이 어긋난 줄도 표시\n앱 꺼짐과 작은 오류 수정</item>

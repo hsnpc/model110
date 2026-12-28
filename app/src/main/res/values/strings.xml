@@ -141,6 +141,7 @@
     <string name="privacy">Privacy policy</string>
     <string name="licenses">Open source licenses</string>
     <string-array name="history_items">
+        <item>0.3.0|Keyboard in Basic Chromatic\nBetter note detection in Chromatic Poly\nPoly shows the octave of every note\nRaised and lowered strings in different colours\nEvery page can be enlarged</item>
         <item>0.2.1|Better note detection in Poly\nPoly works in Chromatic too\nClearer strobe, new kalimba\nSettings can be enlarged\nBetter choice of external inputs</item>
         <item>0.2.0|New look\nKalimba and mute key in Basic\nSettings in tabs\nTwo looks for Pro: Smart and Handy</item>
         <item>0.1.2|More accurate and quicker note detection\nWith a preset, strings far out of tune are shown too\nFixed crashes and small faults</item>

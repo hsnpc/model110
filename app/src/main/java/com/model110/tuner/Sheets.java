@@ -80,18 +80,18 @@ final class Sheets {
     /** Asked of the configuration: when the phone is turned, the views still have their old size. */
     boolean wide() { android.content.res.Configuration c = tr.getResources().getConfiguration(); return c.screenWidthDp >= 520 && c.screenWidthDp > c.screenHeightDp * 1.15f; }
 
-    /** A page as large as the user left it; if they never drew it out or back, as it comes. @param fill puts it together in its new size */
-    void grows(Sheet s, String page, boolean usual, Runnable fill) { s.grows(app.settings().drawnOut.getOrDefault(page, usual), v -> { app.settings().drawnOut.put(page, v); app.changedSettings(); app.click(false); fill.run(); }); }
+    /** A page as large as the user left it; small until they draw it out. @param fill puts it together in its new size */
+    void grows(Sheet s, String page, Runnable fill) { s.grows(app.settings().drawnOut.getOrDefault(page, false), v -> { app.settings().drawnOut.put(page, v); app.changedSettings(); app.click(false); fill.run(); }); }
 
-    /** Turns to a page to read or to choose from, each with a size of its own. @param text there is much on it: unless the user wants it otherwise it takes all of a tall window */
-    private void turn(String name, String title, boolean text, Runnable back, java.util.function.Supplier<LinearLayout> content) {
+    /** Turns to a page to read or to choose from, each with a size of its own. */
+    private void turn(String name, String title, Runnable back, java.util.function.Supplier<LinearLayout> content) {
         boolean again = sheet != null;
         Sheet s = again ? sheet : fresh(name, READ);
         page = name;
         s.back = back;
         s.ownKeys = false;
         Runnable fill = () -> s.show(title, null, null, s.broad(content.get(), 0));
-        grows(s, name, text && !wide(), fill);
+        grows(s, name, fill);
         fill.run();
         if (!again && !still) s.open();
     }
@@ -106,7 +106,7 @@ final class Sheets {
         boolean inPro = app.settings().inPro;
         Sheet s = fresh("settings" + which, inPro ? 290 : 317);           // as it is, Basic needs all of it; Pro is scrolled, and shows above it what the setting does
         s.wraps = s.fills = false;
-        grows(s, inPro ? "pro.settings" : "settings", inPro, () -> {
+        grows(s, inPro ? "pro.settings" : "settings", () -> {
             if (root.findFocus() instanceof android.widget.EditText) app.hideKeyboard();      // a reference pitch just written counts first, else the new rows show the old one
             fill(s);
         });
@@ -251,7 +251,7 @@ final class Sheets {
 
     // ---- language ----
 
-    void language() { turn("language", "Language", false, null, this::languages); }
+    void language() { turn("language", "Language", null, this::languages); }
 
     private LinearLayout languages() {
         LinearLayout l = kit.column();
@@ -268,7 +268,7 @@ final class Sheets {
 
     // ---- help and about ----
 
-    void help() { turn("help", t(R.string.help), true, null, this::topics); }
+    void help() { turn("help", t(R.string.help), null, this::topics); }
 
     private LinearLayout topics() {
         LinearLayout l = kit.column();
@@ -287,7 +287,7 @@ final class Sheets {
         return l;
     }
 
-    void about() { turn("about", t(R.string.about), false, null, this::card); }
+    void about() { turn("about", t(R.string.about), null, this::card); }
 
     private LinearLayout card() {
         LinearLayout l = kit.column(), top = new LinearLayout(tr), words = kit.column();
@@ -311,9 +311,9 @@ final class Sheets {
     }
 
     /** A page behind another one; nothing if that has just been closed. */
-    private void inner(String name, String title, boolean text, Runnable back, java.util.function.Supplier<LinearLayout> content) { if (sheet != null) turn(name, title, text, back, content); }
+    private void inner(String name, String title, Runnable back, java.util.function.Supplier<LinearLayout> content) { if (sheet != null) turn(name, title, back, content); }
 
-    private void privacy() { inner("privacy", t(R.string.privacy), true, this::about, () -> text(t(R.string.privacy_text), 14)); }
+    private void privacy() { inner("privacy", t(R.string.privacy), this::about, () -> text(t(R.string.privacy_text), 14)); }
 
     /** One long text, no broader than is good to read. */
     private LinearLayout text(CharSequence c, float size) {
@@ -326,7 +326,7 @@ final class Sheets {
         return l;
     }
 
-    private void history() { inner("history", t(R.string.history), true, this::about, this::versions); }
+    private void history() { inner("history", t(R.string.history), this::about, this::versions); }
 
     private LinearLayout versions() {
         LinearLayout l = kit.column();
@@ -342,7 +342,7 @@ final class Sheets {
         return l;
     }
 
-    private void licenses() { inner("licenses", t(R.string.licenses), false, this::about, this::parts); }
+    private void licenses() { inner("licenses", t(R.string.licenses), this::about, this::parts); }
 
     private LinearLayout parts() {
         LinearLayout l = kit.column();
@@ -361,7 +361,7 @@ final class Sheets {
             s = new String(b, 0, n, StandardCharsets.UTF_8);
         } catch (java.io.IOException gone) { s = ""; }
         String words = s;
-        inner(file, file.equals("jost") ? "Jost" : "Oboe, libc++", true, this::licenses, () -> text(words, 12));
+        inner(file, file.equals("jost") ? "Jost" : "Oboe, libc++", this::licenses, () -> text(words, 12));
     }
 
     // ---- a device was plugged in ----

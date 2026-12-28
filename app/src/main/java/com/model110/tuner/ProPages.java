@@ -55,11 +55,11 @@ final class ProPages {
 
     private void display(LinearLayout l, Settings.Pro o, Runnable again) {
         Settings s = app.settings();
+        l.addView(kit.row(t(R.string.angle), null, kit.slider(o.angle, 0, 360, 15, -1, v -> v + "°", v -> { o.angle = v; app.relayout(); changed(); }, t(R.string.angle))));      // first, so that the strobe can be seen above the small page while they are set
+        l.addView(kit.row(t(R.string.bands), null, kit.choice(o.threeBands ? 1 : 0, i -> { o.threeBands = i == 1; changed(); }, "1f–4f", "1f·2f·4f")));
         l.addView(kit.row(t(R.string.theme), null, kit.choice(s.theme, i -> { s.theme = i; sheets.later(); }, t(R.string.theme_system), t(R.string.theme_light), t(R.string.theme_dark))));
         l.addView(kit.row(t(R.string.look), null, kit.choice(o.look, i -> { o.look = i; sheets.later(); }, t(R.string.look_smart), t(R.string.look_handy))));
         l.addView(kit.row(t(R.string.size), null, kit.choice(o.size, i -> { o.size = i; app.relayout(); changed(); }, t(R.string.size_view), t(R.string.size_even), t(R.string.size_keys))));
-        l.addView(kit.row(t(R.string.angle), null, kit.slider(o.angle, 0, 360, 15, -1, v -> v + "°", v -> { o.angle = v; app.relayout(); changed(); }, t(R.string.angle))));
-        l.addView(kit.row(t(R.string.bands), null, kit.choice(o.threeBands ? 1 : 0, i -> { o.threeBands = i == 1; changed(); }, "1f–4f", "1f·2f·4f")));
         boolean line = tuner.line();
         ViewGroup d = kit.choice(tuner.digits(), i -> { tuner.setDigits(i); changed(); }, "1", "0.1", "0.01");
         d.getChildAt(2).setEnabled(line);
@@ -259,7 +259,7 @@ final class ProPages {
         s.ownKeys = true;
         sheets.page("presets");
         s.wraps = false;                                                  // the groups are not equally long
-        sheets.grows(s, "presets", !sheets.wide(), () -> list(s));
+        sheets.grows(s, "presets", () -> list(s));
         LinearLayout path = new LinearLayout(tr);
         path.setGravity(Gravity.CENTER_VERTICAL);
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
@@ -476,7 +476,7 @@ final class ProPages {
         List<Preset.Str> strings = w.strings;
         sheets.page("make");
         s.wraps = false;
-        sheets.grows(s, "make", !sheets.wide(), () -> { app.hideKeyboard(); write(s); });
+        sheets.grows(s, "make", () -> { app.hideKeyboard(); write(s); });
         LinearLayout l = kit.column();
         l.setPadding(0, kit.px(6), 0, 0);
         EditText name = kit.field(w.name, t(R.string.own_name), 36, 16);

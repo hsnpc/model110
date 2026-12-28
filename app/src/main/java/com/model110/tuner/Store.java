@@ -38,8 +38,7 @@ final class Store {
         s.poly = p.getBoolean("poly", s.poly);
         s.click = p.getBoolean("click", s.click);
         s.volume = p.getInt("volume", s.volume);
-        if (p.contains("drawnOut")) s.drawnOut.put("settings", p.getBoolean("drawnOut", false));                         // 0.2.1 kept it for two pages only
-        if (p.contains("pro.drawnOut")) s.drawnOut.put("pro.settings", p.getBoolean("pro.drawnOut", true));
+        if (p.contains("drawnOut")) s.drawnOut.put("settings", p.getBoolean("drawnOut", false));      // from 0.2.1; there the settings of Pro were large without having been drawn out
         for (String k : p.getAll().keySet()) if (k.startsWith("device ")) s.remembered.put(k.substring(7), p.getBoolean(k, false)); else if (k.startsWith("page ")) s.drawnOut.put(k.substring(5), p.getBoolean(k, false));
         Settings.Pro o = s.pro;
         o.look = p.getInt("pro.look", o.look);
