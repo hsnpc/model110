@@ -14,9 +14,12 @@ namespace model110::detail {
 //   All looks: whatever was half believed once is followed from look to look as a
 //   tone with a beginning. It is shown when all looks so far say that it sounds.
 //   All the while: where tones were surely heard before, one is more likely to
-//   sound again. That is learned from what is played, as hertz, and from tones that
-//   have ended or during which something was struck, not from one that merely rings.
-// The room is what stays as loud as it is while nothing is shown. It is taken off.
+//   sound again; the more such places there are, the less each of them says, and
+//   after ten seconds one is worth half. That is learned from what is played, as
+//   hertz, and from tones that have ended or during which something was struck, not
+//   from one that merely rings.
+// The room is what stayed as loud as it was while nothing was shown, for as long as
+// it is still there. It is taken off.
 class Crowd {
 public:
     struct Shown { double hz = 0.0, sure = 0.0; bool known = true; };      // sure: how probably it sounds; known: the pitch is right within ten cents
@@ -105,7 +108,7 @@ private:
     std::size_t offered_ = 0;
     std::vector<Try> tries_;                            // places to look at, before all but the best are dropped
     unsigned version_ = 0;                              // of the accepted company
-    struct Place { double hz = 0.0, trust = 0.0; std::uint64_t last = 0; };     // where tones were surely heard: seconds, when for the last time
+    struct Place { double hz = 0.0, trust = 0.0; std::uint64_t last = 0; };     // where tones were surely heard: how surely, 0 to 1, when for the last time
     double worth(const Place&) const noexcept;
     std::array<Place, 24> places_{};
     std::uint64_t learned_ = 0;                         // up to which strike
@@ -120,7 +123,7 @@ private:
 
     RealFft fft_{fftSize};
     std::vector<float> taper_, window_, longWindow_, briefWindow_;      // smooth windows: of any length, of the two usual ones
-    Magnitudes now_, noise_, before_, room_, lately_;     // before the last strike; the quietest of the last three seconds; the very end
+    Magnitudes now_, noise_, before_, room_, lately_;     // before the last strike; what is known of the room; the very end (learnRoom() borrows its place)
     Score score_{};
     Evidence evidence_{};
     struct Past { std::uint64_t end = 0; Magnitudes level; };

@@ -8,7 +8,7 @@ namespace {
 constexpr double lowest = 25.0, highest = 4400.0;       // hertz
 constexpr double sameTone = 16.0;       // cents: the same tone as a moment ago
 constexpr double oneTone = 40.0;        // cents: tones closer than this are one
-constexpr double samePlace = 30.0, forgotten = 40.0;    // cents; seconds after which half of the trust in a place is gone
+constexpr double samePlace = 30.0, forgotten = 10.0;    // cents; seconds after which a place is worth half: by then it is struck again half as often
 constexpr double stroke = 0.120;        // seconds in which the strings of one stroke follow one another
 constexpr unsigned lineless = 3;        // looks without any line of its own after which a tone is over, whatever is remembered of it
 
@@ -22,7 +22,7 @@ constexpr double worthAsking = -3.5;    // below it an offer is not asked again 
 constexpr double hopeless = -3.5;       // below it a tone is dropped
 
 // All looks together.
-constexpr double sureToShow = 2.5, sureToHide = -0.25;      // log odds that it sounds now
+constexpr double sureToShow = 2.25, sureToHide = -0.5;      // log odds that it sounds now
 constexpr double better = 1.0;          // so much surer another tone must be to take the place of a shown one
 constexpr double sureOfPitch = 1.5;     // log odds that the pitch is right within ten cents
 
@@ -78,7 +78,9 @@ bool Crowd::changes(const Magnitudes& was, const Magnitudes& is, bool louder) co
 
 // The room: the quietest of the last three seconds, learned while nothing is shown
 // and only from what stays as loud as it is. The rest is a tone nobody has heard yet:
-// what was learned of it is dropped. until: what came later belongs to a stroke.
+// what was learned of it is dropped. The lines of a hum waver, more so beside a string:
+// a line stays known, as loud as it once was, until it has become softer by 3 dB.
+// until: what came later belongs to a stroke.
 void Crowd::learnRoom(std::uint64_t until) noexcept {
     const auto lately = [&](const Past& p, double gap) { return p.end && p.end + static_cast<std::uint64_t>(gap * rate_) < until && p.end + static_cast<std::uint64_t>(3.0 * rate_) > end_; };
     const Past *was = nullptr, *is = nullptr;           // the oldest look and the newest one
@@ -89,8 +91,11 @@ void Crowd::learnRoom(std::uint64_t until) noexcept {
     if (!was) return;
     noiseOf(is->level, bin(), noise_);
     if (!changes(was->level, is->level, true)) {
-        room_ = was->level;
-        for (const Past& p : past_) if (lately(p, 0.28)) for (std::size_t k = 0; k < bins; ++k) room_[k] = std::min(room_[k], p.level[k]);
+        const auto still = [&](std::size_t k) { return std::max({is->level[k - 1], is->level[k], is->level[k + 1]}) > 0.7f * room_[k]; };
+        Magnitudes& quiet = lately_;            // free until the next usual look
+        quiet = was->level;
+        for (const Past& p : past_) if (lately(p, 0.28)) for (std::size_t k = 0; k < bins; ++k) quiet[k] = std::min(quiet[k], p.level[k]);
+        for (std::size_t k = 1; k + 1 < bins; ++k) if (quiet[k] > room_[k] || !still(k)) room_[k] = quiet[k];
     } else if (changes(room_, is->level, false)) std::fill(room_.begin(), room_.end(), 0.0f);
 }
 
@@ -364,15 +369,15 @@ void Crowd::remember(Look which) noexcept {
     for (Tone& d : tones_) if (d.alive && !d.shown && d.belief < hopeless) d = {};
 }
 
-// How sure it is that a tone has its place here, 0 to 1. Slowly forgotten.
+// How well a place here is known, 0 to 1.
 double Crowd::remembered(double hz) const noexcept {
     double best = 0.0;
     for (const Place& p : places_)
-        if (p.trust > 0.0 && std::abs(cents(p.hz, hz)) < samePlace) best = std::max(best, (1.0 - std::exp(-p.trust / 0.5)) * std::exp2(-static_cast<double>(end_ - p.last) / (rate_ * forgotten)));
+        if (p.trust > 0.0 && std::abs(cents(p.hz, hz)) < samePlace) best = std::max(best, worth(p));
     return best;
 }
 
-// What is left of the trust in a place.
+// What a place is worth, 0 to 1: how surely a tone was heard there, and how long ago.
 double Crowd::worth(const Place& p) const noexcept { return p.trust * std::exp2(-static_cast<double>(end_ - p.last) / (rate_ * forgotten)); }
 
 // A tone that has ended, or is struck again, leaves its place behind.
@@ -386,7 +391,7 @@ void Crowd::learn(Tone& d) noexcept {
         *at = {d.note.hz, 0.0, end_};
     }
     at->hz *= std::exp2(0.5 * cents(d.note.hz, at->hz) / 1200.0);       // it is being tuned: the place goes along
-    at->trust = std::min(3.0, worth(*at) + heard);
+    at->trust = 1.0 - (1.0 - worth(*at)) * std::exp(-heard / 0.5);
     at->last = end_;
 }
 
@@ -424,7 +429,8 @@ void Crowd::settle(bool loud) noexcept {
     }
     if (lastStrike_ != learned_) for (Tone& d : tones_) if (d.alive) learn(d);
     learned_ = lastStrike_;
-    const double among = static_cast<double>(shownCount_) / 8.0, many = static_cast<double>(std::count_if(places_.begin(), places_.end(), [&](const Place& p) { return worth(p) > 0.3; })) / 8.0;
+    // A known place speaks for a tone there, all of them together speak against any one: both in the same measure.
+    const double among = static_cast<double>(shownCount_) / 8.0, many = std::accumulate(places_.begin(), places_.end(), 0.0, [&](double sum, const Place& p) { return sum + worth(p); }) / 8.0;
     for (Tone& d : tones_) {
         if (!d.alive) continue;
         double under, order, louder, over, rival;
