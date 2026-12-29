@@ -25,7 +25,7 @@ enum class Mode { mono, poly };
 enum class Detection {
     missing,
     tracked,        // it sounds, and this is how high
-    ambiguous,      // so does it, or another string with the same target; POLY only
+    ambiguous,      // so does it, or another string with nearly the same target; POLY only
     unmeasured      // it sounds, but how high cannot be told now; POLY only
 };
 enum class InputProfile { mic, pickup };  // Read from the settings, used by neither mode.

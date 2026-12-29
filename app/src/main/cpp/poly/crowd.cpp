@@ -20,6 +20,7 @@ constexpr double familiar = 4.0;        // so much more where a tone was surely 
 constexpr double worthNoting = -2.0;    // from here on a new pitch is followed
 constexpr double worthAsking = -3.5;    // below it an offer is not asked again when the company has changed
 constexpr double hopeless = -3.5;       // below it a tone is dropped
+constexpr double likelier = 2.25;       // so much likelier a tone is where a string is expected, and less likely elsewhere
 
 // All looks together.
 constexpr double sureToShow = 1.5, sureToHide = -0.5;      // log odds that it sounds now
@@ -50,7 +51,7 @@ void Crowd::reset() noexcept {
     lastStrike_ = answered_ = first_ = began_ = 0;
     lastRise_ = 0.0;
     for (auto& p : past_) p.end = 0;
-    std::fill(room_.begin(), room_.end(), 0.0f);
+    for (auto* m : {&room_, &before_}) std::fill(m->begin(), m->end(), 0.0f);
     hops_ = 0;
 }
 
@@ -62,6 +63,17 @@ void Crowd::setRate(double rate) noexcept {
     slowWin_ = 2 * longWin_;
     strikes_.setRate(rate);
     reset();
+}
+
+void Crowd::expect(const std::array<Reach, maxPolyStrings>& strings, std::size_t count) noexcept {
+    reach_ = strings;
+    strings_ = count;
+    for (Tone& d : tones_) d.string = expected(d.note.hz);
+}
+
+int Crowd::expected(double hz) const noexcept {
+    for (std::size_t i = 0; i < strings_; ++i) if (hz >= reach_[i].from && hz <= reach_[i].to) return static_cast<int>(i);
+    return -1;
 }
 
 // Whether more than every eighth clear line has become softer by 3 dB, or louder too.
@@ -159,15 +171,23 @@ void Crowd::recall(Look which) noexcept {
     }
 }
 
-// New places: every line may be one of the first twelve harmonics of something.
-void Crowd::search() noexcept {
+// New places: every line may be one of the first twelve harmonics of something. A
+// string that was not heard in the last look comes before all others, and is looked for
+// even when nothing else is.
+void Crowd::search(bool everywhere) noexcept {
+    std::array<bool, maxPolyStrings> dark{};
+    std::fill_n(dark.begin(), strings_, true);
+    for (const Tone& d : tones_) if (d.alive && d.string >= 0 && d.in[static_cast<std::size_t>(Look::usual)]) dark[static_cast<std::size_t>(d.string)] = false;
+    if (!everywhere && std::none_of(dark.begin(), dark.end(), [](bool d) { return d; })) return;
+    const auto first = [&](double hz) { const int s = expected(hz); return s >= 0 && dark[static_cast<std::size_t>(s)] ? 1e3 : 0.0; };
+    const auto outside = [&](double hz) { return (hz < lowest || hz > highest) && expected(hz) < 0; };
     tries_.clear();
     for (std::size_t i = 0; i < score_.count; ++i)
         for (const double stiff : {0.0, 1.5e-4})
             for (int k = stiff > 0.0 ? 5 : 1; k <= deepest; ++k) {
                 const double hz = score_.hz[i] / (k * std::sqrt(1.0 + stiff * k * k));
-                if (hz < lowest || hz > highest || (stiff > 0.0 && hz > 700.0)) continue;
-                if (const double w = score_.glance(hz, stiff); w > 0.0) tries_.push_back({hz, stiff, w});
+                if (outside(hz) || (stiff > 0.0 && hz > 700.0) || (!everywhere && first(hz) == 0.0)) continue;
+                if (const double w = score_.glance(hz, stiff); w > 0.0) tries_.push_back({hz, stiff, w + first(hz)});
             }
     std::sort(tries_.begin(), tries_.end(), [](const Try& p, const Try& q) { return p.worth > q.worth; });
     std::array<Try, 90> chosen;
@@ -185,8 +205,8 @@ void Crowd::search() noexcept {
         n.hz = chosen[i].hz;
         n.stiff = chosen[i].stiff;
         Ear::claim(score_, n);
-        if (n.own <= 0.0 || n.hz < lowest || n.hz > highest || std::abs(cents(n.hz, chosen[i].hz)) > 30.0) continue;
-        const double w = Ear::rough(score_, n);
+        if (n.own <= 0.0 || outside(n.hz) || std::abs(cents(n.hz, chosen[i].hz)) > 30.0) continue;
+        const double w = Ear::rough(score_, n) + first(n.hz);
         if (std::any_of(offers_.begin(), offers_.begin() + static_cast<std::ptrdiff_t>(known), [&](const Offer& o) { return std::abs(cents(o.note.hz, n.hz)) < sameTone; })) continue;
         const auto end = settled.begin() + static_cast<std::ptrdiff_t>(s), same = std::find_if(settled.begin(), end, [&](const auto& p) { return std::abs(cents(p.second.hz, n.hz)) < 14.0; });
         if (same == end) settled[s++] = {w, n};
@@ -227,7 +247,8 @@ void Crowd::ask(Offer& o, const Company& c) noexcept {
     told[2] = static_cast<float>(std::min(1.25, o.read.lines / 16.0));
     told[3] = static_cast<float>(std::min(1.0, std::abs(o.read.cents) / 20.0));
     o.proof = std::clamp(more / 20.0, -1.5, 1.5);
-    o.ear = std::clamp(reader_.belief(score_, o.note, c.with, c.count, o.in), -7.0, 7.0);
+    const int string = o.tone >= 0 ? tones_[static_cast<std::size_t>(o.tone)].string : expected(o.note.hz);
+    o.ear = std::clamp(reader_.belief(score_, o.note, c.with, c.count, o.in) + (!strings_ ? 0.0 : string >= 0 ? likelier : -likelier), -7.0, 7.0);
     // What was learned and what is written down are deceived at different places.
     o.look = (1.0 - written) * o.ear + written * std::clamp((more - 3.0) / 2.0, -7.0, 7.0);
     if (o.tone >= 0) o.stay = Ear::remains(score_, o.note, o.in, now_, noise_);
@@ -277,7 +298,7 @@ void Crowd::judge(Look which) noexcept {
     if (lastStrike_ != answered_) for (Tone& d : tones_) d.in[static_cast<std::size_t>(Look::young)] = false;
     offered_ = 0;
     recall(which);
-    if (which == Look::young || hops_ % 4 == 0) search();     // what is struck is found by the young look; for the rest a tenth of a second is soon enough
+    search(which == Look::young || hops_ % 4 == 0);     // what is struck is found by the young look; for the rest a tenth of a second is soon enough
     version_ = 1;
     again();
     grow();
@@ -317,6 +338,7 @@ Crowd::Tone* Crowd::begin(const Offer& a) noexcept {
     if (!at || (at->alive && at->belief > a.look - 1.0)) return nullptr;
     *at = {};
     at->alive = true;
+    at->string = expected(a.note.hz);
     at->belief = unheard;
     at->weight = 0.6;
     return at;
@@ -462,7 +484,7 @@ void Crowd::settle(bool loud) noexcept {
             d.stay / (3.0 + std::abs(d.stay)), rival / 7.0, d.unsure / 4.0, d.jump / 10.0, 0.5 * d.lately,
             d.free, under / 7.0, order, std::clamp(louder / 40.0, -1.5, 1.5), over / 7.0,
             std::clamp((d.age * hop - since) / 0.5, -1.0, 1.0),             // it was there before the last strike; it came after it
-            among, remembered(d.note.hz), std::min(1.5, many), std::max(-1.5, (d.whole - d.most) / 20.0), d.proof};
+            among, remembered(d.note.hz), std::min(1.5, many), std::max(-1.5, (d.whole - d.most) / 20.0), d.proof, d.string >= 0 ? 1.0 : 0.0};
         for (std::size_t i = 0; i < all.size(); ++i) d.past[i] = static_cast<float>(all[i]);
         d.sure = later(d.past);
         if (d.silent >= lineless) d.sure = -9.0;        // memory speaks for a weak tone, not for one of which nothing is there
@@ -472,23 +494,22 @@ void Crowd::settle(bool loud) noexcept {
 }
 
 // Who is shown: the surest first; one that is shown gives way only to one that is much surer.
+// Of an instrument only the strings are, and one that is shown stays that string while it
+// is turned, as far as it is followed.
 void Crowd::show(bool loud) noexcept {
+    for (Tone& d : tones_) if (!d.shown || d.string < 0 || d.note.hz < reach_[static_cast<std::size_t>(d.string)].low || d.note.hz > reach_[static_cast<std::size_t>(d.string)].high) d.string = expected(d.note.hz);
     std::array<Tone*, living> order;
     std::size_t c = 0;
-    for (Tone& d : tones_) if (d.alive && (d.shown ? d.sure >= sureToHide : d.sure > sureToShow && loud)) order[c++] = &d;
-    for (Tone& d : tones_) if (d.shown && (!d.alive || d.sure < sureToHide)) d.shown = false;
+    const auto meant = [&](const Tone& d) { return !strings_ || d.string >= 0; };
+    for (Tone& d : tones_) if (d.alive && meant(d) && (d.shown ? d.sure >= sureToHide : d.sure > sureToShow && loud)) order[c++] = &d;
+    for (Tone& d : tones_) if (d.shown && (!d.alive || !meant(d) || d.sure < sureToHide)) d.shown = false;
     const auto rank = [&](const Tone* d) { return d->sure + (d->shown ? better : 0.0); };
     std::sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(c), [&](const Tone* p, const Tone* q) { return rank(p) > rank(q); });
     shownCount_ = 0;
-    std::array<Tone*, atOnce> who{};
     for (std::size_t i = 0; i < c; ++i) {
-        const bool free = shownCount_ < atOnce && std::none_of(who.begin(), who.begin() + static_cast<std::ptrdiff_t>(shownCount_), [&](const Tone* p) { return std::abs(cents(p->note.hz, order[i]->note.hz)) < oneTone; });
-        order[i]->shown = false;
-        if (free) who[shownCount_++] = order[i];
-    }
-    for (std::size_t i = 0; i < shownCount_; ++i) {
-        who[i]->shown = true;
-        shown_[i] = {who[i]->note.hz, chance(who[i]->sure), trusted(who[i]->past) > sureOfPitch};
+        Tone& d = *order[i];
+        d.shown = shownCount_ < atOnce && std::none_of(shown_.begin(), shown_.begin() + static_cast<std::ptrdiff_t>(shownCount_), [&](const Shown& p) { return std::abs(cents(p.hz, d.note.hz)) < oneTone || (strings_ && p.string == d.string); });
+        if (d.shown) shown_[shownCount_++] = {d.note.hz, chance(d.sure), trusted(d.past) > sureOfPitch, d.string};
     }
 }
 

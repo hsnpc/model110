@@ -2,8 +2,13 @@
 
 namespace model110::detail {
 
+namespace {
+constexpr double usual = 120.0;         // cents beside its target within which a string is expected, but never beyond half way to the next one
+constexpr double farthest = 250.0;      // cents it is followed while it is turned
+constexpr double twins = 40.0;          // cents: strings with targets closer than this cannot be told apart
+}
+
 void PolyEngine::reset() noexcept {
-    chorus_.reset();
     crowd_.reset();
     places_ = {};
     loud_ = 0.0;
@@ -12,46 +17,50 @@ void PolyEngine::reset() noexcept {
 void PolyEngine::configure() noexcept {
     const Config& c = ctx_.config_;
     const std::size_t count = c.mode == Mode::poly ? std::min(c.stringCount, maxPolyStrings) : 0;
-    const bool every = c.mode == Mode::poly && count == 0;
-    if (every != every_) reset();       // neither listener has heard what the other did
-    every_ = every;
     if (count == count_ && std::equal(targets_.begin(), targets_.begin() + static_cast<std::ptrdiff_t>(count), c.targetsHz.begin())) return;
+    if (!count != !count_) reset();         // what was remembered without strings speaks against them
     count_ = count;
     std::copy_n(c.targetsHz.begin(), count, targets_.begin());
-    chorus_.strings(targets_.data(), count);
+    // From low to high. Strings that cannot be told apart share one reach.
+    std::array<double, maxPolyStrings> t = targets_;
+    std::sort(t.begin(), t.begin() + static_cast<std::ptrdiff_t>(count));
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < count; ++i) if (!n || cents(t[i], t[n - 1]) >= twins) t[n++] = t[i];
+    std::array<Crowd::Reach, maxPolyStrings> reach{};
+    const double near = std::exp2(usual / 1200.0), far = std::exp2(farthest / 1200.0);
+    for (std::size_t i = 0; i < n; ++i) reach[i] = {i ? std::max(t[i] / near, std::sqrt(t[i] * t[i - 1])) : t[i] / near, i + 1 < n ? std::min(t[i] * near, std::sqrt(t[i] * t[i + 1])) : t[i] * near, t[i] / far, t[i] * far};
+    crowd_.expect(reach, n);
 }
 
 void PolyEngine::analyse(Frame& result) noexcept {
     // The gate says how loud a sound must be for a string to begin. Beside one that
     // sounds, another may be far softer.
     loud_ = std::max(result.rms, 0.9 * loud_);
-    const bool loud = loud_ >= ctx_.gate_ * ((every_ ? crowd_.any() : chorus_.any()) ? 0.1 : 0.9);
-    if (every_) {
-        crowd_.hear(input_.ring_, input_.end_, input_.rate_, loud);
-        tones(result);
-    } else {
-        chorus_.hear(input_.ring_, input_.end_, input_.rate_, loud);
-        strings(result);
-    }
+    crowd_.hear(input_.ring_, input_.end_, input_.rate_, loud_ >= ctx_.gate_ * (crowd_.any() ? 0.1 : 0.9));
+    if (count_) strings(result);
+    else tones(result);
 }
 
 // The stretch of sound that was looked at.
-void PolyEngine::span(Frame& result, std::size_t window) const noexcept {
-    result.windowSamples = window * input_.factor_;
+void PolyEngine::span(Frame& result) const noexcept {
+    result.windowSamples = crowd_.window() * input_.factor_;
     result.centerSample = input_.inputSamples_ - result.windowSamples / 2 - input_.groupDelay();
 }
 
+// Every string, whether it sounds or not. Of twins nobody can say which one it is.
 void PolyEngine::strings(Frame& result) const noexcept {
     result.stringCount = count_;
     for (std::size_t i = 0; i < count_; ++i) result.strings[i].targetHz = targets_[i];
-    if (result.muted || !chorus_.any()) return;
-    span(result, chorus_.window());
+    if (result.muted || !crowd_.any()) return;
+    span(result);
     for (std::size_t i = 0; i < count_; ++i) {
-        const Heard& h = chorus_.string(i);
-        if (h.hz == 0.0) continue;
-        if (h.hz > 0.0) result.strings[i] = tracked(h.hz, targets_[i]);
-        if (h.ambiguous || h.hz < 0.0) result.strings[i].detection = h.ambiguous ? Detection::ambiguous : Detection::unmeasured;
-        result.clarity = std::max(result.clarity, h.sure);
+        const int own = crowd_.expected(targets_[i]);
+        const bool twin = std::count_if(targets_.begin(), targets_.begin() + static_cast<std::ptrdiff_t>(count_), [&](double hz) { return crowd_.expected(hz) == own; }) > 1;
+        for (std::size_t k = 0; k < crowd_.count(); ++k) if (const Crowd::Shown& t = crowd_.tone(k); t.string == own) {
+            if (t.known) result.strings[i] = tracked(t.hz, targets_[i]);
+            if (twin || !t.known) result.strings[i].detection = twin ? Detection::ambiguous : Detection::unmeasured;
+            result.clarity = std::max(result.clarity, t.sure);
+        }
     }
 }
 
@@ -80,7 +89,7 @@ PolyEngine::Place* PolyEngine::freePlace() noexcept {
 void PolyEngine::tones(Frame& result) noexcept {
     for (Place& p : places_) p.gone = std::min(forgotten, p.gone + 1);
     if (result.muted || !crowd_.any()) return;
-    span(result, crowd_.window());
+    span(result);
     const double a4 = ctx_.config_.referenceHz;
     std::array<bool, Crowd::atOnce> done{};
     for (const bool known : {true, false})

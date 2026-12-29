@@ -100,14 +100,10 @@ double Score::glance(double at0, double stiff) const noexcept {
 }
 
 namespace {
-#include "poly/ear_weights.inc"
-
 // What the other notes are likely to sound at the place `at` of a harmonic of n:
-// as much as their harmonics beside it that n has no share in. gap: how far the
-// nearest of theirs lies from it, 1 being out of reach.
-double expected(const Score& x, const Note& n, double at, const Ear::Others& others, std::size_t count, double& gap) noexcept {
+// as much as their harmonics beside it that n has no share in.
+double expected(const Score& x, const Note& n, double at, const Ear::Others& others, std::size_t count) noexcept {
     double power = 0.0;
-    gap = 1.0;
     for (std::size_t o = 0; o < count; ++o) {
         const Note& r = *others[o];
         const double j = whole(Yardstick::placeOf(r.hz, at, r.stiff));
@@ -130,7 +126,6 @@ double expected(const Score& x, const Note& n, double at, const Ear::Others& oth
         else if (away[0] > 0.0 || away[1] > 0.0) e = away[0] > 0.0 ? size[0] : size[1];
         else { const int q = r.line[static_cast<std::size_t>(std::min<double>(j, Note::orders)) - 1]; e = q >= 0 ? x.size[static_cast<std::size_t>(q)] : 0.0; }
         power += e * e;
-        gap = std::min(gap, 0.5 * d);
     }
     return std::sqrt(power);
 }
@@ -194,11 +189,6 @@ double Ear::rough(const Score& x, const Note& n) noexcept {
 void Ear::describe(const Score& x, const Note& n, const Others& others, std::size_t count, Input& in) noexcept {
     in.fill(0.0f);
     if (n.own <= 0.0) return;
-    // Harmonic by harmonic: how loud it is, how loud it could be there unseen, how
-    // loud the others are likely to be there, how far their nearest line lies; how
-    // far it lies from its place, how new it is. Then the lines half way and a third
-    // of the way between, which would speak for a note an octave or a twelfth lower.
-    float* const have = in.data(), *const hide = have + orders, *const rival = hide + orders, *const apart = rival + orders, *const miss = apart + orders, *const news = miss + exact, *const half = news + fresh, *const third = half + halves, *const g = in.data() + general;
     double mine = 0.0, minePlain = 0.0, free = 0.0, freePlain = 0.0, freeNew = 0.0, freeCount = 0.0, excess = 0.0, fits = 0.0, far = 0.0, missing = 0.0;
     std::array<bool, Score::most> taken{}, theirs{};
     // How many of the others were struck last, and how many rang on: one string struck alone brings all its harmonics along.
@@ -211,8 +201,7 @@ void Ear::describe(const Score& x, const Note& n, const Others& others, std::siz
         const double at = n.placeOf(static_cast<double>(k));
         const int i = n.line[k - 1];
         if (k > orders && i < 0) continue;
-        double gap = 1.0;
-        const double expect = expected(x, n, at, others, count, gap);
+        const double expect = expected(x, n, at, others, count);
         if (i >= 0) {
             const auto u = static_cast<std::size_t>(i);
             const double a = x.size[u], off = x.hz[u] - at;
@@ -228,17 +217,12 @@ void Ear::describe(const Score& x, const Note& n, const Others& others, std::siz
                 const double doubt = std::max(0.01, std::hypot(0.12 / x.seconds, 0.0007 * x.hz[u]) / n.hz), miles = off / n.hz / doubt, fit = std::log(0.1 + 0.36 * std::exp(-0.5 * miles * miles) / doubt);
                 (fit > 0.0 ? fits : far) += std::abs(fit) * std::min(1.0, 2.0 * level(a, x.top));
             } else excess += std::sqrt(std::max(0.0, a * a - expect * expect)) / n.own;
-            if (k <= orders) have[k - 1] = level(a, n.own);
-            if (k <= exact) miss[k - 1] = static_cast<float>(std::min(1.0, std::abs(off) * x.seconds));
-            if (k <= fresh) news[k - 1] = static_cast<float>(x.novel[u]);
         }
         if (k > orders) continue;
         const auto j = static_cast<std::ptrdiff_t>(at / x.bin + 0.5);
         double h = n.own;
         if (at < x.upper && j >= 4 && j + 4 < static_cast<std::ptrdiff_t>(x.hidden.size())) h = *std::max_element(x.hidden.begin() + j - 2, x.hidden.begin() + j + 3);
-        hide[k - 1] = level(h, n.own);
-        rival[k - 1] = level(expect, n.own);
-        apart[k - 1] = static_cast<float>(gap);
+        in[k - 1] = level(expect, n.own);
         if (i < 0 && h < 0.1 * n.own) missing += 1.0 / static_cast<double>(k);
     }
     // What neither it nor the others explain.
@@ -247,17 +231,16 @@ void Ear::describe(const Score& x, const Note& n, const Others& others, std::siz
         if (taken[i] || theirs[i]) continue;
         left += x.size[i] * x.size[i];
         leftPlain += x.size[i];
+        // Lines half way or a third of the way between its harmonics speak for a note an octave or a twelfth lower.
         const double h = Yardstick::orderOf(0.5 * n.hz, x.hz[i], 4.0 * n.stiff), t = Yardstick::orderOf(n.hz / 3.0, x.hz[i], 9.0 * n.stiff);
-        if (h > 0.0 && h < 2 * halves) { auto& v = half[static_cast<std::size_t>(h) / 2]; v = std::max(v, level(x.size[i], n.own)); }
-        else if (t > 0.0 && t < 1.5 * halves) { auto& v = third[static_cast<std::size_t>(t) * 2 / 3]; v = std::max(v, level(x.size[i], n.own)); }
-        else (x.hz[i] < n.hz ? below : beside) = std::max(x.hz[i] < n.hz ? below : beside, x.size[i]);
+        if ((h <= 0.0 || h >= 16.0) && (t <= 0.0 || t >= 12.0)) (x.hz[i] < n.hz ? below : beside) = std::max(x.hz[i] < n.hz ? below : beside, x.size[i]);
     }
     const std::array<double, extras - 4> all{
         level(n.own, x.top), mine / x.total, minePlain / x.plain, free / x.total, freePlain / x.plain, freeCount / 8.0,
         freePlain > 0.0 ? freeNew / freePlain : 0.0, n.news, excess / 4.0, fits / 16.0, far / 8.0, missing / 2.0,
         left / x.total, leftPlain / x.plain, level(below, n.own), level(beside, n.own), 0.125 * std::log2(std::max(1.0, n.hz * x.seconds)),
         n.stiff * 2000.0, struck / 8.0, (static_cast<double>(count) - struck) / 8.0, x.seconds / 0.34, x.fill};
-    for (std::size_t e = 0; e < all.size(); ++e) g[e] = static_cast<float>(std::clamp(all[e], 0.0, 1.25));
+    for (std::size_t e = 0; e < all.size(); ++e) in[general + e] = static_cast<float>(std::clamp(all[e], 0.0, 1.25));
 }
 
 double Ear::remains(const Score& x, const Note& n, const Input& in, const std::vector<float>& now, const std::vector<float>& noise) noexcept {
@@ -266,7 +249,7 @@ double Ear::remains(const Score& x, const Note& n, const Input& in, const std::v
         const double at = n.placeOf(k);
         const auto j = static_cast<std::size_t>(at / x.bin + 0.5);
         if (at >= x.upper || j + 1 >= now.size()) break;
-        const float r = in[2 * orders + static_cast<std::size_t>(k) - 1];       // what the others are likely to sound here
+        const float r = in[static_cast<std::size_t>(k) - 1];       // what the others are likely to sound here
         const double rival = r > 0.0f ? n.own * std::pow(10.0, 2.0 * (r - 1.0)) : 0.0;
         // The mean power of noise is 1.44 times that of its middle value.
         const double hum = 1.44 * noise[j] * noise[j], other = 2.0 * rival * rival, a = std::max({now[j - 1], now[j], now[j + 1]});
@@ -283,17 +266,6 @@ bool Ear::hidden(const Score& x, const Note& n, double loud) noexcept {
     for (int k = 1; k <= 8 && n.placeOf(k) < x.upper; ++k)
         if (std::max<double>(x.hidden[static_cast<std::size_t>(n.placeOf(k) / x.bin + 0.5)], 0.004 * x.top) <= size) return false;
     return true;
-}
-
-// Two layers and a sum.
-double Ear::belief(const Input& in) noexcept {
-    std::array<float, first> a = bias1;
-    for (std::size_t i = 0; i < inputs; ++i) if (const float x = in[i]; x != 0.0f) for (std::size_t j = 0; j < first; ++j) a[j] += x * weight1[i][j];
-    std::array<float, second> b = bias2;
-    for (std::size_t i = 0; i < first; ++i) if (a[i] > 0.0f) for (std::size_t j = 0; j < second; ++j) b[j] += a[i] * weight2[i][j];
-    float out = bias3;
-    for (std::size_t j = 0; j < second; ++j) out += std::max(0.0f, b[j]) * weight3[j];
-    return out;
 }
 
 // The high harmonics are found only from about the right stiffness.
@@ -317,41 +289,6 @@ Note Ear::stiffened(const Score& x, const Note& n) noexcept {
         if (const double f = fit(m); std::abs(cents(m.hz, n.hz)) <= sameNote && f > most) { most = f; best = m; }
     }
     return best;
-}
-
-std::size_t Ear::propose(const Score& x, double target, double low, double high, std::array<Note, choices>& out) noexcept {
-    struct Try { Note n; double worth; };
-    const auto worse = [](const Try& p, const Try& q) { return p.worth < q.worth; };
-    std::array<Try, 12> pool{};
-    std::array<double, 128> tried{};
-    std::size_t c = 0, tries = 0;
-    // Every line may be any harmonic of it.
-    for (std::size_t i = 0; i < x.count; ++i)
-        for (const double stiff : {0.0, 1.5e-4}) {
-            const double r = Yardstick::placeOf(target, x.hz[i], stiff), reach = std::max(1.0, r * std::max(high / target - 1.0, 1.0 - low / target));
-            for (double k = std::max(1.0, std::ceil(r - reach)); k <= std::min(20.0, r + reach); ++k) {
-                if (stiff > 0.0 && (k < 5.0 || target > 700.0)) continue;
-                const double hz = x.hz[i] / (k * std::sqrt(1.0 + stiff * k * k)), mark = stiff > 0.0 ? -hz : hz;
-                if (hz < low || hz > high) continue;
-                if (std::any_of(tried.begin(), tried.begin() + static_cast<std::ptrdiff_t>(tries), [&](double t) { return std::abs(t - mark) < 0.002 * hz; })) continue;
-                if (tries < tried.size()) tried[tries++] = mark;
-                Note n;
-                n.hz = hz;
-                n.stiff = stiff;
-                claim(x, n);
-                if (n.hz < low || n.hz > high || n.own <= 0.0) continue;
-                const Try t{n, rough(x, n)};
-                const auto end = pool.begin() + static_cast<std::ptrdiff_t>(c);
-                auto same = std::find_if(pool.begin(), end, [&](const Try& p) { return std::abs(cents(p.n.hz, n.hz)) < sameNote; });
-                if (same == end && c < pool.size()) { pool[c++] = t; continue; }
-                if (same == end) same = std::min_element(pool.begin(), pool.end(), worse);
-                if (t.worth > same->worth) *same = t;
-            }
-        }
-    std::sort(pool.begin(), pool.begin() + static_cast<std::ptrdiff_t>(c), [&](const Try& p, const Try& q) { return worse(q, p); });
-    c = std::min(c, out.size());
-    for (std::size_t i = 0; i < c; ++i) out[i] = stiffened(x, pool[i].n);
-    return c;
 }
 
 }  // namespace model110::detail

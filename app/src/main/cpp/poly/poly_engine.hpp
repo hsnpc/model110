@@ -1,14 +1,13 @@
 #pragma once
 
 #include "analysis_context.hpp"
-#include "poly/chorus.hpp"
 #include "poly/crowd.hpp"
 
 namespace model110::detail {
 
-// All strings of an instrument at once. The chorus decides in hertz which of them
-// sound; here that is set against what they should be. Without strings the crowd
-// decides in hertz which tones sound, and only here they get their names.
+// Several tones at once. The crowd decides in hertz which of them sound and which string
+// each of them is; only here they are set against what the strings should be, or get
+// their names.
 class PolyEngine {
 public:
     PolyEngine(const AnalysisContext& context, const FrontEnd& input) : ctx_(context), input_(input) { configure(); }
@@ -28,17 +27,15 @@ private:
 
     void strings(Frame& result) const noexcept;
     void tones(Frame& result) noexcept;
-    void span(Frame& result, std::size_t window) const noexcept;
+    void span(Frame& result) const noexcept;
     Place* placeOf(double hz) noexcept;
     Place* freePlace() noexcept;
 
     const AnalysisContext& ctx_;
     const FrontEnd& input_;
-    Chorus chorus_{};
     Crowd crowd_{};
     double loud_ = 0.0;             // how loud it was of late
-    bool every_ = false;            // no strings: every tone is listened for
-    std::size_t count_ = 0;
+    std::size_t count_ = 0;         // strings; none: every tone is listened for
     std::array<double, maxPolyStrings> targets_{};
     std::array<Place, maxPolyStrings> places_{};
 };

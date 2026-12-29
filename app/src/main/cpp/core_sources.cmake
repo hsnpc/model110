@@ -6,7 +6,6 @@ set(TUNER_CORE_SOURCES
     mono/mono_engine.cpp
     mono/pitch_meter.cpp
     mono/yardstick.cpp
-    poly/chorus.cpp
     poly/crowd.cpp
     poly/ear.cpp
     poly/evidence.cpp

@@ -36,17 +36,14 @@ struct Note {
     double at(double place, double seconds) const noexcept { const double k = std::floor(Yardstick::placeOf(hz, place, stiff) + 0.5); return k >= 1.0 && std::abs(placeOf(k) - place) * seconds < 2.0 ? k : 0.0; }
 };
 
-// How believable it is that a note sounds together with others that are already
-// accepted. Learned from passages of recorded notes with several of them at once.
-// It sees only what is relative to the note, so every pitch is measured alike.
-// The chorus, which knows the strings, goes by it. The crowd has an ear of its own,
-// the Reader, and takes from here what is said of the note as a whole and how loud the
-// others are likely to be at each of its harmonics.
+// What the lines of a sound say of a note beside others that are already accepted: how
+// loud those are likely to be at each of its harmonics, and what is told of the note as
+// a whole. The Reader goes by it. All of it is relative to the note, so every pitch is
+// measured alike.
 class Ear {
 public:
-    static constexpr std::size_t orders = 16, exact = 10, fresh = 8, halves = 8, extras = 26;
-    static constexpr std::size_t inputs = 4 * orders + exact + fresh + 2 * halves + extras;
-    static constexpr std::size_t general = inputs - extras;
+    static constexpr std::size_t orders = 16, extras = 26, inputs = orders + extras;
+    static constexpr std::size_t general = orders;                          // from here on what is said of the note as a whole
     static constexpr std::size_t evidence = inputs - 4;                     // what the evidence says (four)
     using Input = std::array<float, inputs>;
     using Others = std::array<const Note*, 8>;
@@ -55,15 +52,10 @@ public:
     static double rough(const Score& x, const Note& n) noexcept;            // how much of it is there, at a glance
     static Note stiffened(const Score& x, const Note& n) noexcept;          // the same with the stiffness that suits its lines best
     static void describe(const Score& x, const Note& n, const Others& others, std::size_t count, Input& in) noexcept;
-    static double belief(const Input& in) noexcept;                         // log odds
     // Are its lines still there, beyond noise and what the others sound at their places? Above 0: yes.
     static double remains(const Score& x, const Note& n, const Input& in, const std::vector<float>& now, const std::vector<float>& noise) noexcept;
     // Whether something hides the note wherever it would be seen, were it still as loud as this (decibels, its strongest line).
     static bool hidden(const Score& x, const Note& n, double loud) noexcept;
-
-    static constexpr std::size_t choices = 3;
-    // The places where a string of this target could sound, the best first.
-    static std::size_t propose(const Score& x, double target, double low, double high, std::array<Note, choices>& out) noexcept;
 };
 
 }  // namespace model110::detail

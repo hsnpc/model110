@@ -46,7 +46,7 @@ double Reader::belief(const Score& x, const Note& n, const Ear::Others& others, 
                 s[34] = static_cast<float>(1.0 / j);
                 s[35] = level(static_cast<float>(std::log10(loudest + 1e-12) / 3.0));
             }
-        s[36] = in[2 * orders + k];
+        s[36] = in[k];
         std::size_t at = 37;
         for (const double by : {-1.0 / 2.0, 1.0 / 2.0, -1.0 / 3.0, 1.0 / 3.0}) {
             if (const double between = n.placeOf(static_cast<double>(k + 1) + by); between > 15.0 && between < x.upper) { const auto b = now_.begin() + static_cast<std::ptrdiff_t>(between / x.bin + 0.5); s[at] = level(*std::max_element(b - 2, b + 3)); }

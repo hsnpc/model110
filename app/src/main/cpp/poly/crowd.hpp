@@ -7,7 +7,9 @@
 namespace model110::detail {
 
 // Every tone that sounds, however high and whatever makes it, followed over time.
-// Nothing is known beforehand: no targets, no instrument.
+// Nothing is known beforehand, unless it is told where the strings of an instrument
+// are expected: there a tone is likelier than anywhere, elsewhere it is less likely,
+// and only the strings are shown.
 //   One look: every clear line may be one of the first twelve harmonics of a tone.
 //   Beginning with those that were accepted a moment ago, the most believable are
 //   accepted, one after another, beside the ones already accepted.
@@ -22,16 +24,21 @@ namespace model110::detail {
 // second of all, for as long as it is still there. It is taken off.
 class Crowd {
 public:
-    struct Shown { double hz = 0.0, sure = 0.0; bool known = true; };      // sure: how probably it sounds; known: the pitch is right within ten cents
+    struct Shown { double hz = 0.0, sure = 0.0; bool known = true; int string = -1; };      // sure: how probably it sounds; known: the pitch is right within ten cents
     static constexpr std::size_t atOnce = 9;                                // so many tones together at most
     using Ring = std::array<float, ringSize>;
 
+    // Where a string is expected, and how far it is followed once it is shown. In hertz.
+    struct Reach { double from = 0.0, to = 0.0, low = 0.0, high = 0.0; };
+
     Crowd();
     void reset() noexcept;
+    void expect(const std::array<Reach, maxPolyStrings>& strings, std::size_t count) noexcept;      // none: whatever sounds
+    int expected(double hz) const noexcept;                                 // the string that is expected here, -1: none
     // Once per hop. loud: whether it was loud enough of late for a tone to begin.
     void hear(const Ring& ring, std::uint64_t end, double rate, bool loud) noexcept;
     std::size_t count() const noexcept { return shownCount_; }
-    const Shown& tone(std::size_t i) const noexcept { return shown_[i]; }   // the surest first; no two within 40 cents
+    const Shown& tone(std::size_t i) const noexcept { return shown_[i]; }   // the surest first; no two within 40 cents or of the same string
     bool any() const noexcept { return shownCount_ > 0; }
     std::size_t window() const noexcept { return longWin_; }
 
@@ -40,7 +47,7 @@ private:
     enum class Look { usual, young };
     static constexpr std::size_t fftSize = 8192, bins = fftSize / 2;
     static constexpr std::size_t living = 40, newcomers = 24;               // so many tones are followed; so many new ones are asked about in one look
-    static constexpr std::size_t facts = 25;                                // what the second stage is told
+    static constexpr std::size_t facts = 26;                                // what the second stage is told
     static constexpr int deepest = 12;                                      // a line may be any harmonic up to this one
     static constexpr double hop = 1.0 / 42.0;                               // seconds
     double bin() const noexcept { return rate_ / static_cast<double>(fftSize); }
@@ -49,6 +56,7 @@ private:
 
     struct Tone {
         bool alive = false, shown = false;
+        int string = -1;                                // which one it is: that which is expected here, or was when it was first shown; -1: none
         Note note{};
         double belief = 0.0, weight = 0.0;              // log odds of all looks together, the louder the more
         double level = 0.0;                             // how loud it was at its best, slowly forgotten
@@ -90,7 +98,7 @@ private:
     void look(const Ring& ring, std::uint64_t start, std::size_t length, std::vector<float>& window, Magnitudes& out) noexcept;      // as finely as `out` has room for
     Offer& offer(const Note& n, int tone, double known) noexcept;
     void recall(Look which) noexcept;
-    void search() noexcept;
+    void search(bool everywhere) noexcept;
     Company company(const Offer* except) const noexcept;
     void ask(Offer& o, const Company& c) noexcept;
     bool taken(const Offer& o) const noexcept;
@@ -106,6 +114,8 @@ private:
     void settle(bool loud) noexcept;
     void show(bool loud) noexcept;
 
+    std::array<Reach, maxPolyStrings> reach_{};
+    std::size_t strings_ = 0;
     std::array<Tone, living> tones_{};
     std::vector<Offer> offers_ = std::vector<Offer>(living + newcomers);
     std::size_t offered_ = 0;
