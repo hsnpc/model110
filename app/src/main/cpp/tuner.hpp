@@ -96,10 +96,9 @@ struct Frame {
     std::uint64_t centerSample = 0;  // Center of the analysis window, corrected for filter delay.
     std::size_t windowSamples = 0;   // Zero when there was insufficient history.
     double rms = 0.0;
-    double rmsDbfs = -120.0;         // Input hop RMS level in dBFS.
-    double peakDbfs = -120.0;        // Input hop peak level in dBFS (for input level meter).
+    double rmsDbfs = -120.0;         // Level of the hop as it came in, behind the gain of the app: above 0 for a loud sound. The gate goes by it.
+    double peakDbfs = -120.0;        // Its peak.
     double clarity = 0.0;            // Tone periodicity / lock-in confidence in [0.0, 1.0].
-    bool clipped = false;            // True if any raw sample in this hop reached >= 0.999 FS.
     bool muted = false;              // True while stomp mute is engaged (ring buffer stays warm).
     Mode mode = Mode::mono;          // Configured mode (mono or poly).
     Mode activeMode = Mode::mono;    // Resolved frame mode (always mono or poly).

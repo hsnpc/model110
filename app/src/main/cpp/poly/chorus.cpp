@@ -241,6 +241,8 @@ void Chorus::remember(Voice& v, const Offer& o, bool young) noexcept {
             v.idea[static_cast<std::size_t>(at)].weight = 0.6;
         }
         Idea& d = v.idea[static_cast<std::size_t>(at)];
+        // A look in which a knock hides a string that was seen until then tells nothing of it.
+        if (end_ < lastStrike_ + 3 * longWin_ / 2 && a.idea >= 0 && d.lately > 0.0 && a.note.own <= 0.0 && Ear::hidden(score_, d.note, d.loud)) continue;
         Note n = a.note;
         if (n.own > 0.0) {
             if (std::abs(a.read.cents) < 25.0) n.hz *= std::exp2(a.read.cents / 1200.0);
@@ -256,7 +258,7 @@ void Chorus::remember(Voice& v, const Offer& o, bool young) noexcept {
         d.fresh = std::max(0.98 * d.fresh, n.own > 0.0 ? n.news : 0.0);
         (young ? d.earYoung : d.ear) = a.look;
         if (young) continue;
-        const double loud = std::max(-110.0, decibels(n.own));
+        const double loud = std::max(decibels(d.level) - 95.0, decibels(n.own));     // without any line of its own far below its best
         d.share = 20.0 * std::log10((n.own + 1e-9) / (score_.top + 1e-9));
         d.stay = a.stay;
         double was = 0.0, is = 0.0;

@@ -27,7 +27,6 @@ Frame Tuner::Impl::analyse(const detail::Hop& hop) noexcept {
     result.rms = hop.rms;
     result.rmsDbfs = detail::linearToDbfs(hop.rms);
     result.peakDbfs = detail::linearToDbfs(hop.peak);
-    result.clipped = hop.clipped;
     result.muted = muted_;
     result.mode = result.activeMode = ctx_.config_.mode;
     detail::populateEmptyHarmonics(result.harmonics);

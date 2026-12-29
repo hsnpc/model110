@@ -58,6 +58,8 @@ public:
     static double belief(const Input& in) noexcept;                         // log odds
     // Are its lines still there, beyond noise and what the others sound at their places? Above 0: yes.
     static double remains(const Score& x, const Note& n, const Input& in, const std::vector<float>& now, const std::vector<float>& noise) noexcept;
+    // Whether something hides the note wherever it would be seen, were it still as loud as this (decibels, its strongest line).
+    static bool hidden(const Score& x, const Note& n, double loud) noexcept;
 
     static constexpr std::size_t choices = 3;
     // The places where a string of this target could sound, the best first.

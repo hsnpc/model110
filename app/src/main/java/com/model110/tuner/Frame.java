@@ -5,7 +5,7 @@ final class Frame {
     static final int MISSING = 0, TRACKED = 1, AMBIGUOUS = 2, UNMEASURED = 3;       // POLY: this string or one with the same note; it sounds, but how high cannot be told
     static final int MAX_STRINGS = 64;
 
-    boolean ok, muted, clipped, poly;
+    boolean ok, muted, poly;
     long sequence;
     int trace, matched;
     double clarity, peakDbfs;
@@ -24,7 +24,7 @@ final class Frame {
         ok = false;
         if (json == null || json.length() < 3) return false;
         s = json; i = 0;
-        muted = clipped = poly = false;
+        muted = poly = false;
         sequence = 0; trace = 0; matched = -1; clarity = Double.NaN; peakDbfs = -120; status = MISSING; targetHz = hz = 0; cents = Double.NaN; strings = 0;
         for (int k = 0; k < 4; k++) { partial[k] = -1; partialCents[k] = 0; partialSure[k] = Double.NaN; }
         try {
@@ -50,7 +50,6 @@ final class Frame {
             case "traceSession": trace = (int) number(); break;
             case "peakDbfs": peakDbfs = number(); break;
             case "clarity": clarity = number(); break;
-            case "clipped": clipped = truth(); break;
             case "muted": muted = truth(); break;
             case "matchedString": matched = (int) number(); break;
             case "mono":

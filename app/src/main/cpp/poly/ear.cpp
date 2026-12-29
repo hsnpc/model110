@@ -278,6 +278,13 @@ double Ear::remains(const Score& x, const Note& n, const Input& in, const std::v
     return count > 0.0 ? sum - 0.5 * std::sqrt(count) : 0.0;
 }
 
+bool Ear::hidden(const Score& x, const Note& n, double loud) noexcept {
+    const double size = std::pow(10.0, (loud - 12.0) / 20.0);           // its softer harmonics are hidden sooner
+    for (int k = 1; k <= 8 && n.placeOf(k) < x.upper; ++k)
+        if (std::max<double>(x.hidden[static_cast<std::size_t>(n.placeOf(k) / x.bin + 0.5)], 0.004 * x.top) <= size) return false;
+    return true;
+}
+
 // Two layers and a sum.
 double Ear::belief(const Input& in) noexcept {
     std::array<float, first> a = bias1;

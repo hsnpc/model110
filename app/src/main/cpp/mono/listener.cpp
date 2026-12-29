@@ -153,11 +153,12 @@ void Listener::consider(Case& c, const Lines& x, double weight) noexcept {
     }
 }
 
-// Which harmonic of the shown note lies here: 1 for the note itself, 0 for none.
+// Which of the first twelve harmonics of the shown note lies here: 1 for the note
+// itself, 0 for none. High ones lie so close that a third of all pitches are near one.
 double Listener::harmonic(double hz) const noexcept {
     if (!living_) return 0.0;
     const double place = Yardstick::placeOf(note_.hz, hz, note_.stiff), n = std::round(place);
-    return n >= 1.0 && std::abs(place - n) < onHarmonic && std::abs(cents(place, n)) < sameNote ? n : 0.0;
+    return n >= 1.0 && n <= 12.0 && std::abs(place - n) < onHarmonic && std::abs(cents(place, n)) < sameNote ? n : 0.0;
 }
 
 // Is the shown note still there? All its harmonics are heard together, over a
@@ -165,7 +166,7 @@ double Listener::harmonic(double hz) const noexcept {
 bool Listener::remains(const Ring& ring, std::uint64_t end) noexcept {
     const std::size_t length = static_cast<std::size_t>(std::clamp<std::uint64_t>(end - note_.since, longWin_, std::min(2 * longWin_, fftSize - 2)));
     look(ring, end - length, length, long_);
-    const double shrink = static_cast<double>(longWin_) / static_cast<double>(length);
+    noiseOf(long_, bin(), noise_);
     double sum = 0.0, n = 0.0;
     for (int k = 1; k <= 12; ++k) {
         const double hz = k * note_.hz * std::sqrt(1.0 + note_.stiff * k * k);
@@ -173,7 +174,7 @@ bool Listener::remains(const Ring& ring, std::uint64_t end) noexcept {
         if (hz >= upper() || j + 1 >= bins) break;
         // The mean power of noise is 1.44 times that of its middle value. Of
         // noise alone the logarithm is 0.60 on average, give or take 0.42.
-        const double noise = 1.44 * shrink * now_.noise[j] * now_.noise[j], room = 1.6 * room_[j] * room_[j];
+        const double noise = 1.44 * noise_[j] * noise_[j], room = 1.6 * room_[j] * room_[j];
         const double told = std::log1p(static_cast<double>(long_[j]) * long_[j] / (std::max(noise, room) + 1e-18)) - 0.60;
         // Where the room is louder than the noise, silence tells nothing.
         if (told < 0.0 && room > noise) continue;
@@ -190,6 +191,7 @@ void Listener::adopt(const Case& c, std::size_t i, const Magnitudes& before, boo
     if (living_ && std::abs(cents(d.hz, note_.hz)) <= sameNote) {
         plucked = plucked || note_.plucked;
     } else {
+        calm_ = 0;
         room_ = before;
         for (const auto& p : past_)
             if (p.end && p.end <= c.at && p.end + static_cast<std::uint64_t>(3.0 * rate_) > c.at)
@@ -250,9 +252,9 @@ void Listener::answer(const Ring& ring, std::uint64_t end, bool loud) noexcept {
     const double often = std::sqrt(c.weight / c.heaviest);
     const bool pluck = lastRise_ > pluckRise;
     if (c.sure(b, often, pluck && !living_ ? std::exp(1.0 - often) : 1.0) <= sureToShow) return;
-    // Without a pluck, a harmonic of the shown note is that note swelling,
+    // Without a pluck, the shown note or a harmonic of it is that note swelling,
     // unless nothing else of it is left.
-    if (!pluck && harmonic(hz) >= 2.0 && meter_.left(hz) >= fallenSilent) return;
+    if (!pluck && harmonic(hz) > 0.0 && meter_.left(hz) >= fallenSilent) return;
     adopt(c, b, before_, pluck);
     trying_ = false;
 }
@@ -282,16 +284,26 @@ void Listener::live(const Ring& ring, std::uint64_t end) noexcept {
     note_.stiff = life_.idea[mine].stiff;
 
     compare(heard_, now_, room_);
-    silent_ = remains(ring, end) ? 0 : silent_ + 1;
+    // A knock may drown a note. That excuses its silence while the knock is in the look,
+    // but no longer than a look after the note was last heard in one without any stroke:
+    // a tone that came with a knock never was, and the ticks of a metronome never end.
+    const bool knocked = lastRise_ > pluckRise && end < lastStrike_ + 2 * longWin_;
+    if (remains(ring, end)) {
+        silent_ = 0;
+        if (!knocked) calm_ = end;
+    } else if (!knocked || end >= calm_ + 2 * longWin_) {
+        ++silent_;
+    }
     if (silent_ >= patience) {
         living_ = false;
         note_ = {};
     }
 }
 
-// What comes without a strike: sound that was not there in the last second.
+// What comes without a pluck: sound that was not there in the last second. A weak
+// rise that still waits for its answer is no reason to wait as well.
 void Listener::creep(std::uint64_t end, bool loud, bool strict) noexcept {
-    if (trying_ || (living_ ? end <= life_.at + 2 * longWin_ : strict)) return;
+    if ((trying_ && lastRise_ > pluckRise) || (living_ ? end <= life_.at + 2 * longWin_ : strict)) return;
     std::fill(was_.begin(), was_.end(), 0.0f);
     bool known = false;
     for (const auto& p : past_) {
@@ -309,13 +321,14 @@ void Listener::creep(std::uint64_t end, bool loud, bool strict) noexcept {
     if (fresh_.share <= 0.3 || (!known && fresh_.tonal <= onlyTone)) return;
     Case c;
     c.at = end - now_.length;
-    consider(c, fresh_, 1.0);
+    consider(c, fresh_, weigh(fresh_, now_));
     const std::size_t b = c.best();
     const double hz = c.idea[b].hz;
     if (!loud || c.weight <= 0.0 || c.sure(b) <= sureWithout) return;
     // Without a strike it is another note only if the shown one has fallen silent.
     if (living_ && (harmonic(hz) == 1.0 || meter_.left(hz) >= fallenSilent)) return;
     adopt(c, b, was_, false);
+    trying_ = trying_ && lastStrike_ > c.at;     // an older rise has its answer now
 }
 
 // The pitch of the shown note, measured closely. What is known of the note

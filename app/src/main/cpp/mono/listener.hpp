@@ -98,7 +98,8 @@ private:
     bool living_ = false;           // a note is shown
     Case life_{};                   // everything heard since it began
     std::size_t mine_ = 0;          // which idea of life_ it is
-    unsigned silent_ = 0;
+    unsigned silent_ = 0;           // hops in which nothing was left of it
+    std::uint64_t calm_ = 0;        // it was last heard here with no stroke in the look
     PitchMeter meter_{};
     std::uint64_t struck_ = 0;      // the strike the meter knows of
 

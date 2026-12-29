@@ -333,6 +333,8 @@ void Crowd::remember(Look which) noexcept {
         Tone* const at = a.tone < 0 ? begin(a) : &tones_[static_cast<std::size_t>(a.tone)];
         if (!at) continue;
         Tone& d = *at;
+        // A look in which a knock hides a tone that was seen until then tells nothing of it.
+        if (end_ < lastStrike_ + 3 * longWin_ / 2 && a.tone >= 0 && d.lately > 0.0 && a.note.own <= 0.0 && Ear::hidden(score_, d.note, d.loud)) continue;
         d.in[static_cast<std::size_t>(which)] = a.accepted;
         Note n = a.note;
         if (n.own > 0.0) {
@@ -351,7 +353,8 @@ void Crowd::remember(Look which) noexcept {
         (which == Look::young ? d.earYoung : d.ear) = a.ear;
         if (which != Look::usual) continue;
         constexpr std::size_t plain = Ear::general + 2;
-        const double loud = std::max(-110.0, decibels(n.own)), free = a.in[plain] > 0.0f ? std::min(1.0, static_cast<double>(a.in[plain + 2]) / a.in[plain]) : 0.0;
+        // Without any line of its own it is taken to be 95 dB below its best.
+        const double loud = std::max(decibels(d.level) - 95.0, decibels(n.own)), free = a.in[plain] > 0.0f ? std::min(1.0, static_cast<double>(a.in[plain + 2]) / a.in[plain]) : 0.0;
         d.share = 20.0 * std::log10((n.own + 1e-9) / (score_.top + 1e-9));
         d.stay = a.stay;
         d.silent = n.own > 0.0 ? 0u : d.silent + 1u;
