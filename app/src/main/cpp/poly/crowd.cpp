@@ -13,7 +13,7 @@ constexpr double stroke = 0.120;        // seconds in which the strings of one s
 constexpr unsigned lineless = 3;        // looks without any line of its own after which a tone is over, whatever is remembered of it
 
 // One look. All in log odds.
-constexpr double written = 0.3;         // the part of the odds that are written down, beside those that were learned
+constexpr double written = 0.1;         // the part of the odds that are written down, beside those that were learned
 constexpr double before = 0.35, atMost = 2.0;       // how much of what was known counts beside what is heard, and its limit
 constexpr double unheard = -3.0;        // belief in what nobody has thought of
 constexpr double familiar = 4.0;        // so much more where a tone was surely heard before
@@ -22,7 +22,7 @@ constexpr double worthAsking = -3.5;    // below it an offer is not asked again 
 constexpr double hopeless = -3.5;       // below it a tone is dropped
 
 // All looks together.
-constexpr double sureToShow = 2.25, sureToHide = -0.5;      // log odds that it sounds now
+constexpr double sureToShow = 1.5, sureToHide = -0.5;      // log odds that it sounds now
 constexpr double better = 1.0;          // so much surer another tone must be to take the place of a shown one
 constexpr double sureOfPitch = 1.5;     // log odds that the pitch is right within ten cents
 
@@ -32,9 +32,10 @@ Evidence::String asString(const Note& n) noexcept { return {n.hz, n.stiff, std::
 }
 
 // Everything gets the room it will ever need: nothing is allocated while listening.
-Crowd::Crowd() : taper_(fftSize), now_(bins), noise_(bins), before_(bins), room_(bins), lately_(bins) {
+Crowd::Crowd() : taper_(2 * fftSize), now_(bins), noise_(bins), before_(bins), room_(bins), lately_(bins), slow_(2 * bins) {
     for (auto& p : past_) p.level.assign(bins, 0.0f);
-    for (auto* w : {&window_, &longWindow_, &briefWindow_}) w->reserve(fftSize);
+    for (auto* w : {&window_, &longWindow_, &briefWindow_, &slowWindow_}) w->reserve(2 * fftSize);
+    static_assert(std::size(laterWeight1) == facts && std::size(trustedWeight1) == facts);
     tries_.reserve(Score::most * 2 * deepest);
     score_.find(now_, noise_, room_, before_, 1.0, 0.34, 4000.0);       // a first look, at silence
     evidence_.listen(now_, noise_, room_, 1.0, 0.34);
@@ -46,7 +47,7 @@ void Crowd::reset() noexcept {
     learned_ = 0;
     shownCount_ = 0;
     strikes_.reset();
-    lastStrike_ = answered_ = first_ = 0;
+    lastStrike_ = answered_ = first_ = began_ = 0;
     lastRise_ = 0.0;
     for (auto& p : past_) p.end = 0;
     std::fill(room_.begin(), room_.end(), 0.0f);
@@ -58,6 +59,7 @@ void Crowd::setRate(double rate) noexcept {
     least_ = static_cast<std::size_t>(std::lround(rate * 0.080));
     longWin_ = static_cast<std::size_t>(std::lround(rate * 0.340));
     brief_ = static_cast<std::size_t>(std::lround(rate * 0.150));
+    slowWin_ = 2 * longWin_;
     strikes_.setRate(rate);
     reset();
 }
@@ -76,11 +78,12 @@ bool Crowd::changes(const Magnitudes& was, const Magnitudes& is, bool louder) co
     return 8 * changed > lines;
 }
 
-// The room: the quietest of the last three seconds, learned while nothing is shown
-// and only from what stays as loud as it is. Once something was played the last second
-// alone will do as well: a player makes no longer pause. The rest is a tone nobody has
-// heard yet: what was learned of it is dropped. The lines of a hum waver, more so beside
-// a string: a line stays known, as loud as it once was, until it has become softer by 3 dB.
+// The room: the quietest of the last three seconds, learned while nothing is shown (in
+// the first second even then) and only from what stays as loud as it is. Once something
+// was played the last second alone will do as well: a player makes no longer pause. The
+// rest is a tone nobody has heard yet: what was learned of it is dropped. The lines of a
+// hum waver, more so beside a string: a line stays known, as loud as it once was, until
+// it has become softer by 3 dB.
 // until: what came later belongs to a stroke.
 void Crowd::learnRoom(std::uint64_t until) noexcept {
     const Past* is = nullptr;           // the newest look
@@ -94,7 +97,7 @@ void Crowd::learnRoom(std::uint64_t until) noexcept {
         if (!was) return;
         if (changes(was->level, is->level, true)) continue;
         const auto still = [&](std::size_t k) { return std::max({is->level[k - 1], is->level[k], is->level[k + 1]}) > 0.7f * room_[k]; };
-        Magnitudes& quiet = lately_;            // free until the next usual look
+        Magnitudes& quiet = lately_;            // free until the looks of this hop
         quiet = was->level;
         for (const Past& p : past_) if (lately(p)) for (std::size_t k = 0; k < bins; ++k) quiet[k] = std::min(quiet[k], p.level[k]);
         for (std::size_t k = 1; k + 1 < bins; ++k) if (quiet[k] > room_[k] || !still(k)) room_[k] = quiet[k];
@@ -115,7 +118,7 @@ void Crowd::look(const Ring& ring, std::uint64_t start, std::size_t length, std:
     mean /= static_cast<double>(length);
     std::fill(taper_.begin(), taper_.end(), 0.0f);
     for (std::size_t i = 0; i < length; ++i) taper_[i] = (ring[(start + i) & (ringSize - 1)] - static_cast<float>(mean)) * window[i];
-    fft_.magnitudes(taper_.data(), out.data());
+    (out.size() == bins ? fft_ : slowFft_).magnitudes(taper_.data(), out.data());
 }
 
 // A stretch of sound that ends now, against the room and against an equal
@@ -131,6 +134,7 @@ void Crowd::view(const Ring& ring, std::size_t length) noexcept {
     score_.find(now_, noise_, room_, before_, bin(), seconds, upper());
     score_.fill = std::min(1.0, static_cast<double>(end_ - std::min(end_, lastStrike_)) / static_cast<double>(length));
     evidence_.listen(now_, noise_, room_, bin(), seconds);
+    reader_.look(now_, before_, bin(), upper());
 }
 
 Crowd::Offer& Crowd::offer(const Note& n, int tone, double known) noexcept {
@@ -212,7 +216,6 @@ void Crowd::ask(Offer& o, const Company& c) noexcept {
     std::array<Evidence::Reading, Evidence::strings> read{};
     const auto weigh = [&](const Note& n) { set[c.count] = asString(n); return evidence_.of(set.data(), c.count + 1, read.data()) - c.alone; };
     Ear::describe(score_, o.note, c.with, c.count, o.in);
-    Ear::compare(score_, o.note, o.in);
     double more = weigh(o.note);
     o.read = read[c.count];
     // A pitch that is known need not have moved to the line that is nearest now.
@@ -223,7 +226,8 @@ void Crowd::ask(Offer& o, const Company& c) noexcept {
     told[1] = static_cast<float>(chance(more / 3.0));
     told[2] = static_cast<float>(std::min(1.25, o.read.lines / 16.0));
     told[3] = static_cast<float>(std::min(1.0, std::abs(o.read.cents) / 20.0));
-    o.ear = std::clamp(Ear::beliefInCrowd(o.in), -7.0, 7.0);
+    o.proof = std::clamp(more / 20.0, -1.5, 1.5);
+    o.ear = std::clamp(reader_.belief(score_, o.note, c.with, c.count, o.in), -7.0, 7.0);
     // What was learned and what is written down are deceived at different places.
     o.look = (1.0 - written) * o.ear + written * std::clamp((more - 3.0) / 2.0, -7.0, 7.0);
     if (o.tone >= 0) o.stay = Ear::remains(score_, o.note, o.in, now_, noise_);
@@ -280,7 +284,7 @@ void Crowd::judge(Look which) noexcept {
     again();
     // The tones there are want to know what is thought of them now, accepted or not.
     const Company c = company(nullptr);
-    for (std::size_t i = 0; i < offered_; ++i) if (Offer& o = offers_[i]; !o.accepted && o.tone >= 0 && o.asOf != version_ && o.total() > worthAsking) ask(o, c);
+    for (std::size_t i = 0; i < offered_; ++i) if (Offer& o = offers_[i]; !o.accepted && o.tone >= 0 && o.asOf != version_ && (o.asOf == 0 || o.total() > worthAsking)) ask(o, c);
     remember(which);
 }
 
@@ -370,6 +374,7 @@ void Crowd::remember(Look which) noexcept {
         d.most = std::max(d.most - 0.0435, d.whole);
         d.free += (d.age ? 0.2 : 1.0) * (free - d.free);
         d.loud += (d.age ? 0.25 : 1.0) * (loud - d.loud);
+        d.proof += (d.age ? 0.25 : 1.0) * (a.proof - d.proof);
     }
     // Two tones that have come to the same place are one.
     for (std::size_t i = 0; i < living; ++i)
@@ -454,7 +459,7 @@ void Crowd::settle(bool loud) noexcept {
             d.stay / (3.0 + std::abs(d.stay)), rival / 7.0, d.unsure / 4.0, d.jump / 10.0, 0.5 * d.lately,
             d.free, under / 7.0, order, std::clamp(louder / 40.0, -1.5, 1.5), over / 7.0,
             std::clamp((d.age * hop - since) / 0.5, -1.0, 1.0),             // it was there before the last strike; it came after it
-            among, remembered(d.note.hz), std::min(1.5, many), std::max(-1.5, (d.whole - d.most) / 20.0)};
+            among, remembered(d.note.hz), std::min(1.5, many), std::max(-1.5, (d.whole - d.most) / 20.0), d.proof};
         for (std::size_t i = 0; i < all.size(); ++i) d.past[i] = static_cast<float>(all[i]);
         d.sure = later(d.past);
         if (d.silent >= lineless) d.sure = -9.0;        // memory speaks for a weak tone, not for one of which nothing is there
@@ -490,12 +495,15 @@ void Crowd::hear(const Ring& ring, std::uint64_t end, double rate, bool loud) no
     if (first_ && (end < end_ || end - end_ > static_cast<std::uint64_t>(rate * 0.15))) reset();
     end_ = end;
     if (!first_) {      // of what was before, the last moments are enough to know a strike by
+        began_ = end - std::min<std::uint64_t>(end, ringSize);
+        while (began_ < end && ring[began_ & (ringSize - 1)] == 0.0f) ++began_;     // a microphone may begin with nothing at all
+        if (began_ == end) return;
         first_ = end;
-        strikes_.reset(end - std::min<std::uint64_t>(end, 2 * longWin_));
+        strikes_.reset(std::max(began_, end - std::min<std::uint64_t>(end, 2 * longWin_)));
         // The room is learned from it too: the first strike is often the finger that changes the mode.
         const std::size_t third = 3 * static_cast<std::size_t>(std::lround(rate * hop));
         for (std::size_t back = (ringSize - longWin_) / third * third; back > 0; back -= third)
-            if (end >= back + longWin_) { Past& p = past_[hops_ / 3 % past_.size()]; p.end = end - back; look(ring, p.end - longWin_, longWin_, longWindow_, p.level); hops_ += 3; }
+            if (end >= began_ + back + longWin_) { Past& p = past_[hops_ / 3 % past_.size()]; p.end = end - back; look(ring, p.end - longWin_, longWin_, longWindow_, p.level); hops_ += 3; }
         learnRoom(end);
     }
     std::uint64_t at = 0;
@@ -508,18 +516,19 @@ void Crowd::hear(const Ring& ring, std::uint64_t end, double rate, bool loud) no
         lastRise_ = rise;
     }
     const auto keep = [&]() -> Past& { Past& p = past_[hops_ / 3 % past_.size()]; p.end = end; return p; };
-    if (end < longWin_ || (end < first_ + 2 * longWin_ && !lastStrike_)) {      // nothing is known yet of the room
-        if (++hops_ % 3 == 0 && end >= longWin_) look(ring, end - longWin_, longWin_, longWindow_, keep().level);
-        return;
-    }
+    if (end < began_ + longWin_) { ++hops_; return; }
     const std::uint64_t from = lastStrike_ + 2 * strikes_.step();
     const bool young = lastStrike_ && end < from + longWin_;
-    if (!any() && hops_ % 3 == 0) learnRoom(young ? lastStrike_ : end);
+    const bool begun = !lastStrike_ && end < first_ + static_cast<std::uint64_t>(rate);      // in the first second what is shown may turn out to be the room
+    if ((!any() || begun) && hops_ % 3 == 0) learnRoom(young ? lastStrike_ : end);
+    const std::size_t slow = static_cast<std::size_t>(std::min<std::uint64_t>(slowWin_, end - began_));
+    look(ring, end - slow, slow, slowWindow_, slow_);
+    look(ring, end - brief_, brief_, briefWindow_, lately_);
+    reader_.lookAround(slow_, lately_, bin(), upper());
     // Two looks: while a stroke is young what came after it alone, and always the
     // last third of a second, in which what rang on is seen best.
     if (young && end >= from + least_) { view(ring, static_cast<std::size_t>(end - from)); judge(Look::young); }
     view(ring, longWin_);
-    look(ring, end - brief_, brief_, briefWindow_, lately_);
     judge(Look::usual);
     settle(loud);
     if (++hops_ % 3 == 0) keep().level = now_;

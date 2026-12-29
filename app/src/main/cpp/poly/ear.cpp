@@ -100,12 +100,7 @@ double Score::glance(double at0, double stiff) const noexcept {
 }
 
 namespace {
-namespace chorus {
 #include "poly/ear_weights.inc"
-}
-namespace crowd {
-#include "poly/crowd_ear_weights.inc"
-}
 
 // What the other notes are likely to sound at the place `at` of a harmonic of n:
 // as much as their harmonics beside it that n has no share in. gap: how far the
@@ -283,31 +278,16 @@ double Ear::remains(const Score& x, const Note& n, const Input& in, const std::v
     return count > 0.0 ? sum - 0.5 * std::sqrt(count) : 0.0;
 }
 
-void Ear::compare(const Score& x, const Note& n, Input& in) noexcept {
-    const double self = std::max(0.05, x.glance(n.hz, n.stiff));
-    std::size_t a = general - rivals;
-    for (const double r : {0.5, 1.0 / 3.0, 2.0, 3.0}) in[a++] = static_cast<float>(std::clamp(0.5 * x.glance(n.hz * r, n.stiff / (r * r)) / self, 0.0, 1.25));
-}
-
-namespace {
-// Two layers and a sum. A net with fewer inputs is one that is not told of rivals.
-template <std::size_t inputs, std::size_t first, std::size_t second>
-double net(const Ear::Input& in, const std::array<float, first>& bias1, const float (&weight1)[inputs][first], const std::array<float, second>& bias2,
-           const float (&weight2)[first][second], const std::array<float, second>& weight3, float bias3) noexcept {
-    constexpr std::size_t untold = Ear::inputs - inputs;
+// Two layers and a sum.
+double Ear::belief(const Input& in) noexcept {
     std::array<float, first> a = bias1;
-    for (std::size_t i = 0; i < inputs; ++i)
-        if (const float x = in[i < Ear::general - Ear::rivals ? i : i + untold]; x != 0.0f) for (std::size_t j = 0; j < first; ++j) a[j] += x * weight1[i][j];
+    for (std::size_t i = 0; i < inputs; ++i) if (const float x = in[i]; x != 0.0f) for (std::size_t j = 0; j < first; ++j) a[j] += x * weight1[i][j];
     std::array<float, second> b = bias2;
     for (std::size_t i = 0; i < first; ++i) if (a[i] > 0.0f) for (std::size_t j = 0; j < second; ++j) b[j] += a[i] * weight2[i][j];
     float out = bias3;
     for (std::size_t j = 0; j < second; ++j) out += std::max(0.0f, b[j]) * weight3[j];
     return out;
 }
-}
-
-double Ear::belief(const Input& in) noexcept { return net(in, chorus::bias1, chorus::weight1, chorus::bias2, chorus::weight2, chorus::weight3, chorus::bias3); }
-double Ear::beliefInCrowd(const Input& in) noexcept { return net(in, crowd::bias1, crowd::weight1, crowd::bias2, crowd::weight2, crowd::weight3, crowd::bias3); }
 
 // The high harmonics are found only from about the right stiffness.
 Note Ear::stiffened(const Score& x, const Note& n) noexcept {

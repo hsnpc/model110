@@ -11,6 +11,7 @@ set(TUNER_CORE_SOURCES
     poly/ear.cpp
     poly/evidence.cpp
     poly/poly_engine.cpp
+    poly/reader.cpp
     realtime_tuner.cpp
     tuner.cpp
 )
