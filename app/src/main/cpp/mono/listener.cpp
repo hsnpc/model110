@@ -49,6 +49,7 @@ void Listener::reset() noexcept {
     living_ = false;
     life_ = {};
     silent_ = 0;
+    calm_ = 0;
     meter_.end();
     struck_ = 0;
     for (auto& p : past_) p.end = 0;
@@ -203,6 +204,7 @@ void Listener::adopt(const Case& c, std::size_t i, const Magnitudes& before, boo
     base_ = before;
     mine_ = i;
     note_ = {d.hz, d.stiff, c.at, plucked};
+    meter_.anew();
 }
 
 // The present counts by how loud it is and how much of it there is.
@@ -294,16 +296,18 @@ void Listener::live(const Ring& ring, std::uint64_t end) noexcept {
     } else if (!knocked || end >= calm_ + 2 * longWin_) {
         ++silent_;
     }
-    if (silent_ >= patience) {
+    // The meter has listened at the pitch from before it was thought better of above.
+    if (silent_ >= patience || (meter_.stopped() && std::abs(cents(note_.hz, meter_.hz())) <= sameNote)) {
         living_ = false;
         note_ = {};
     }
 }
 
 // What comes without a pluck: sound that was not there in the last second. A weak
-// rise that still waits for its answer is no reason to wait as well.
+// rise that still waits for its answer is no reason to wait as well. Where nothing
+// may begin by itself it still may take the place of a note that was just heard.
 void Listener::creep(std::uint64_t end, bool loud, bool strict) noexcept {
-    if ((trying_ && lastRise_ > pluckRise) || (living_ ? end <= life_.at + 2 * longWin_ : strict)) return;
+    if ((trying_ && lastRise_ > pluckRise) || (living_ ? end <= life_.at + 2 * longWin_ : strict && (!calm_ || end > calm_ + longWin_))) return;
     std::fill(was_.begin(), was_.end(), 0.0f);
     bool known = false;
     for (const auto& p : past_) {
@@ -356,6 +360,7 @@ void Listener::hear(const Ring& ring, std::uint64_t end, double rate, bool loud,
     // From now on nothing begins by itself, and what did has to go.
     if (strict && !strict_ && !note_.plucked) {
         living_ = false;
+        calm_ = 0;
         note_ = {};
     }
     strict_ = strict;

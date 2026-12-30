@@ -16,6 +16,8 @@ constexpr double leapAgain = 0.3, leapPlucked = 0.3; // the same right after a l
 constexpr double own = 0.4, hold = 5.0, bend = 0.06;  // cents every harmonic stands off by itself, seconds that lasts; stiffness
 constexpr double exact = 0.5, faintest = 0.6;       // cents a clear harmonic is good for; how far it must exceed the noise
 constexpr double fade = 20.0;                       // dB per second in which its greatest strength is forgotten
+constexpr double deep = 15.0;                       // how many times softer a stopped harmonic is; beats of two strings reach 3.4 in so many hops
+constexpr double telling = 1.5, nearlyAll = 0.85;   // how far above what may hide it a harmonic has to be missed; the part of a note
 
 // A stretch of sound through a smooth window, turned back by this angle per
 // sample, and the same through that window's slope.
@@ -47,6 +49,7 @@ void PitchMeter::begin(double hz, double stiff, std::uint64_t from) noexcept {
     at_[1] = 0.5 * perNeper * stiff;
     strongest_ = {};
     harmonic_ = {};
+    anew();
     plucked_ = false;
     for (auto& o : opinion_) {
         o = {};
@@ -99,6 +102,37 @@ double PitchMeter::left(double other) const noexcept {
         was += strong * strong;
     }
     return was > 0.0 ? now / was : 1.0;
+}
+
+// A string rings on at its own pace, and how fast that is it has just shown. When
+// it is stopped, all its harmonics fall far below that at once and stay there.
+// One harmonic alone may also be a beat or the room.
+bool PitchMeter::stopped() const noexcept {
+    double all = 0.0, lost = 0.0, together = 1.0;
+    int gone = 0;
+    for (std::size_t k = 0; k < heard; ++k) {
+        double low = 1e9, high = 0.0, back = 0.0, unseen = 0.0;
+        for (std::size_t i = 0; i < trail_.size(); ++i) {
+            const Harmonic& h = trail_[i][k];
+            const double seen = h.clear > 1.0 ? h.size : 0.0;
+            if (i < before) {
+                low = std::min(low, seen);
+                high = std::max(high, seen);
+            } else if (i >= before + falling) {
+                back = std::max(back, seen);
+                unseen = std::max(unseen, h.size / (h.clear + 1e-9));
+            }
+        }
+        // What stands there now speaks for the note, though it may have been in a valley between two beats before.
+        const double expected = low * std::sqrt(low / (high + 1e-9)), much = std::max(expected, std::min(back, high)), weight = std::sqrt(much);
+        if (much <= telling * unseen) continue;         // it may be there unseen: its silence tells nothing
+        all += weight;
+        if (deep * back > expected) continue;           // it is still there
+        lost += weight;
+        together *= expected / std::max(back, unseen);
+        ++gone;
+    }
+    return gone > 1 && together > deep && lost > nearlyAll * all;
 }
 
 bool PitchMeter::rather(const std::array<float, ringSize>& ring, std::uint64_t end, double rate, double upper, double other) const noexcept {
@@ -203,6 +237,8 @@ void PitchMeter::measure(const std::array<float, ringSize>& ring, std::uint64_t 
         const double doubt = crowd * (exact * exact + unsure * unsure) * faint * faint;
         for (auto& o : opinion_) o.see(k, n, seen, doubt);
     }
+    std::move(trail_.begin() + 1, trail_.end(), trail_.begin());
+    std::copy_n(harmonic_.begin(), heard, trail_.back().begin());
     const double top = std::max({opinion_[0].fit, opinion_[1].fit, opinion_[2].fit});
     double all = 0.0;
     for (auto& o : opinion_) all += o.likely *= std::exp(std::max(-30.0, o.fit - top));

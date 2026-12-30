@@ -39,6 +39,7 @@ class Tuner {
     final boolean[] polyInTune = new boolean[Frame.MAX_STRINGS];
     final int[] toneMidi = new int[TONES];                         // the note the tone at each place goes by
     private final double[] toneSince = new double[TONES], toneSeen = new double[TONES];      // when it came, and when it was last heard
+    private static final double LATE = 150;                        // ms without a report of the note in Mono: it is over. The engine itself waits until a note has ended; this is for reports that come late
     private static final double HOLD = 300;                        // ms a tone may be gone before it leaves the screen, but no longer than it had been there: a real one comes back, a wrong one was short
 
     private double clarity;
@@ -46,8 +47,6 @@ class Tuner {
     private final double[] partialCents = new double[4], partialSure = new double[4], partialShown = new double[4];
 
     private double last = Double.NaN, lastHeard = -1e9, lastPoly = -1e9;      // the last: when Poly had a report
-    private long lastSequence;
-    private int streak;
     private boolean fresh;                                         // a new report or a tap since the last tick
 
     private boolean latched;
@@ -331,7 +330,7 @@ class Tuner {
         if (!f.ok || f.muted || muted) return;                     // the last word: a report made just before the tap still speaks of sound
         if (f.poly) { polyReport(f, now); return; }
         if (f.status != Frame.TRACKED || Double.isNaN(f.hz)) {
-            if (now - lastHeard > patience()) quiet();
+            if (now - lastHeard > LATE) quiet();
             return;
         }
         boolean was = heard;
@@ -349,8 +348,6 @@ class Tuner {
         if (!fixed() && f.targetHz > 0) targetHz = f.targetHz;
         double c = !fixed() ? f.cents : Notes.cents(f.hz, targetHz);
         boolean other = !was || Math.abs(targetHz - before) > .05 || targetHz > 1150 && gap > 110 || Math.abs(c - cents) > 50;   // the last: another note on the same string
-        if (other) { streak = 1; lastSequence = f.sequence; }
-        else if (f.sequence != lastSequence) { lastSequence = f.sequence; streak++; }
         if (!Double.isNaN(c)) {
             cents = c;
             if (other) {
@@ -407,16 +404,13 @@ class Tuner {
     /** Side a string is off in POLY: -1 too low, 1 too high, 0 in tune; 2: it does not sound, 3: it does, but how high cannot be told. */
     int polySide(int i) { return !measured(i) ? polyStatus[i] == Frame.UNMEASURED ? 3 : 2 : polyInTune[i] ? 0 : polyCents[i] < 0 ? -1 : 1; }
 
-    /** Milliseconds a note may be missing before it counts as gone: high ones die away and come back. */
-    private double patience() { return targetHz > 1150 ? streak >= 2 ? 950 : 280 : 360; }
-
     // ---- what moves by itself, once for every picture ----
 
     /** Answers whether the picture has to be drawn again. */
     boolean tick(double now) {
         double dt = Double.isNaN(last) ? 0 : Math.max(0, Math.min(.05, (now - last) / 1000)), f = dt * 60;    // the shares below were chosen at 60 pictures a second
         last = now;
-        if (heard && now - lastHeard > patience()) { quiet(); fresh = true; }
+        if (heard && now - lastHeard > LATE) { quiet(); fresh = true; }
         if (poly && now - lastPoly > 500) { silence(); fresh = true; lastPoly = now; }       // the reports have stopped
         int o = octave;
         alongOctave();
