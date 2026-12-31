@@ -7,7 +7,6 @@ namespace model110::detail {
 struct Hop {
     double rms;
     double peak;
-    bool clipped;
 };
 
 // Sole writer of the analysis-rate PCM ring. The analysis engines receive a
@@ -33,7 +32,6 @@ private:
     std::vector<float> delay_;
     std::size_t delayIndex_ = 0;
     double hopSum_ = 0.0, energy_ = 0.0, hopPeak_ = 0.0;
-    bool hopClipped_ = false;
 };
 
 }  // namespace model110::detail

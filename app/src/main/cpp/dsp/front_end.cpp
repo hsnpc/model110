@@ -2,6 +2,10 @@
 
 namespace model110::detail {
 
+namespace {
+constexpr float loudest = 32.0f;        // more than full scale times the gain in front of the engine: only what is no sound goes beyond it
+}
+
 FrontEnd::FrontEnd(int sampleRate) {
     setSampleRate(sampleRate);
 }
@@ -21,7 +25,6 @@ void FrontEnd::reset() noexcept {
     std::fill(delay_.begin(), delay_.end(), 0.0f);
     inputSamples_ = end_ = 0;
     delayIndex_ = 0;
-    hopClipped_ = false;
     hopSum_ = energy_ = hopPeak_ = 0.0;
 }
 
@@ -30,10 +33,8 @@ bool FrontEnd::consume(const float*& pcm, std::size_t& remaining, Hop& hop) noex
     while (remaining > 0) {
         --remaining;
         const float sample = *pcm++;
-        const float clean = std::isfinite(sample) ? std::clamp(sample, -1.0f, 1.0f) : 0.0f;
-        const double absSample = std::abs(static_cast<double>(clean));
-        hopPeak_ = std::max(hopPeak_, absSample);
-        if (absSample >= 0.999) hopClipped_ = true;
+        const float clean = std::isfinite(sample) ? std::clamp(sample, -loudest, loudest) : 0.0f;
+        hopPeak_ = std::max(hopPeak_, std::abs(static_cast<double>(clean)));
 
         delay_[delayIndex_] = clean;
         if (++delayIndex_ == delay_.size()) delayIndex_ = 0;
@@ -53,12 +54,10 @@ bool FrontEnd::consume(const float*& pcm, std::size_t& remaining, Hop& hop) noex
             const double acVariance = std::max(0.0, energy_ / static_cast<double>(hop_) - hopMean * hopMean);
             const double rms = std::sqrt(acVariance);
             const double peak = hopPeak_;
-            const bool clipped = hopClipped_;
             hopSum_ = 0.0;
             energy_ = 0.0;
             hopPeak_ = 0.0;
-            hopClipped_ = false;
-            hop = {rms, peak, clipped};
+            hop = {rms, peak};
             return true;
         }
     }

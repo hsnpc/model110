@@ -48,6 +48,7 @@ private:
         Magnitudes level, noise;
         std::size_t length = 0;
     };
+    void view(View& v, const Ring& ring, std::uint64_t end, std::size_t length) noexcept;
     void present(const Ring& ring, std::uint64_t end) noexcept;
     void compare(Lines& x, const View& now, const Magnitudes& before) noexcept;
     double weigh(const Lines& x, const View& now) const noexcept;
@@ -67,9 +68,11 @@ private:
     };
     void consider(Case& c, const Lines& x, double weight) noexcept;
 
+    template <class Do> void onHarmonics(const Note& note, std::size_t length, Do&& act) const noexcept;
     void earlier(const Ring& ring, std::size_t length, Magnitudes& out) noexcept;
     void answer(const Ring& ring, std::uint64_t end, bool loud) noexcept;
     void live(const Ring& ring, std::uint64_t end) noexcept;
+    void resume(const Ring& ring, std::uint64_t end, bool loud) noexcept;
     void creep(std::uint64_t end, bool loud, bool strict) noexcept;
     void adopt(const Case& c, std::size_t i, const Magnitudes& before, bool plucked) noexcept;
     void follow(const Ring& ring, std::uint64_t end) noexcept;
@@ -98,11 +101,15 @@ private:
     bool living_ = false;           // a note is shown
     Case life_{};                   // everything heard since it began
     std::size_t mine_ = 0;          // which idea of life_ it is
-    unsigned silent_ = 0;
+    unsigned silent_ = 0;           // hops in which nothing was left of it
+    std::uint64_t calm_ = 0;        // it was last heard here with no stroke in the look
+    std::uint64_t over_ = 0;        // the last note was stopped here, and none has begun since
     PitchMeter meter_{};
     std::uint64_t struck_ = 0;      // the strike the meter knows of
 
     Magnitudes base_, room_, before_, was_, long_, noise_;  // before the shown note: just then, the quietest
+    Magnitudes under_, stood_;      // before its first stroke: the quietest, and the loudest but for the strings of rang_
+    std::array<Note, 4> rang_{};    // the strings struck since the last silence, the newest at the end: they may ring on
     Lines lines_{}, fresh_{}, heard_{};             // since something began, of late, everything but the room
     struct Past { std::uint64_t end = 0; double hz = 0.0; Magnitudes level; };  // hz: the note then shown
     std::array<Past, 44> past_{};   // every third hop of the last three seconds

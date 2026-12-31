@@ -206,8 +206,7 @@ void serializeFrameJson(const Frame& f, StackJsonWriter& w) noexcept {
     w.appendNum(f.peakDbfs);
     w.appendRaw(",\"clarity\":");
     w.appendNum(f.clarity);
-    w.appendFmt(",\"clipped\":%s,\"muted\":%s,\"matchedString\":%d,\"mono\":",
-                f.clipped ? "true" : "false",
+    w.appendFmt(",\"muted\":%s,\"matchedString\":%d,\"mono\":",
                 f.muted ? "true" : "false",
                 f.matchedString);
     if (monoActive) appendPitchJson(w, f.mono);
@@ -247,62 +246,6 @@ void serializeFrameJson(const Frame& f, StackJsonWriter& w) noexcept {
         }
     }
     w.appendRaw("]}");
-}
-
-inline float applySmoothPreGainBlock(float* monoBuf,
-                                     std::size_t chunk,
-                                     float currentGain,
-                                     float targetGain,
-                                     float blockPeak,
-                                     int& holdSamples) noexcept {
-    if (chunk == 0) return currentGain;
-    double sqSum = 0.0;
-    for (std::size_t i = 0; i < chunk; ++i) {
-        const double v = static_cast<double>(monoBuf[i]);
-        sqSum += v * v;
-    }
-    const float blockRms = static_cast<float>(std::sqrt(sqSum / static_cast<double>(chunk)));
-    // Distinguish quiet acoustic strings with high-crest impulsive ticks (fret/lever buzz slaps, nail clicks)
-    // from loud handling slams so narrow spikes are soft-limited per sample instead of ducking gain for 0.5s.
-    const bool impulsiveCrest = (blockPeak < 0.72f && blockRms > 1e-6f &&
-                                 blockRms < 0.048f && blockPeak > blockRms * 4.5f);
-    const float effBodyPeak = impulsiveCrest ? std::max(blockRms * 2.75f, blockPeak * 0.24f) : blockPeak;
-    float nextGain = currentGain;
-    if (blockPeak >= 0.985f) {
-        nextGain = 1.0f;
-        holdSamples = 10560;
-    } else {
-        const float maxSafe = (effBodyPeak > 1e-6f) ? (0.84f / effBodyPeak) : targetGain;
-        if (currentGain > maxSafe) {
-            nextGain = std::max(1.0f, maxSafe);
-            holdSamples = impulsiveCrest ? 384 : 1280;
-        } else if (holdSamples > 0) {
-            holdSamples = std::max(0, holdSamples - static_cast<int>(chunk));
-            nextGain = std::min(currentGain, maxSafe);
-        } else {
-            nextGain = std::min({targetGain, maxSafe, currentGain * 1.085f});
-        }
-    }
-    const float invN = 1.0f / static_cast<float>(chunk);
-    const float dG = (nextGain - currentGain) * invN;
-    float g = currentGain;
-    for (std::size_t i = 0; i < chunk; ++i) {
-        g += dG;
-        const float s = monoBuf[i];
-        float y = s * g;
-        const float ay = std::abs(y);
-        if (impulsiveCrest && ay > 0.78f) {
-            // Smooth rational soft-knee asymptoting to 0.88 FS on narrow buzz spikes without distorting sustained waves
-            const float ex = ay - 0.78f;
-            const float sat = 0.78f + (0.10f * ex) / (0.10f + ex);
-            y = (y >= 0.0f) ? sat : -sat;
-        } else if (blockPeak < 0.995f && ay > 0.88f && std::abs(s) > 1e-6f) {
-            g = std::max(1.0f, 0.88f / std::abs(s));
-            y = s * g;
-        }
-        monoBuf[i] = y;
-    }
-    return nextGain;
 }
 
 // ============================================================================
@@ -532,97 +475,18 @@ public:
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream* audioStream,
                                           void* audioData,
                                           int32_t numFrames) override {
-        if (!audioData || numFrames <= 0) return oboe::DataCallbackResult::Continue;
-        const int channels = std::max(1, audioStream->getChannelCount());
-        const bool autoStereo = channels >= 2;
-        const float targetGain = preGainLinear_.load(std::memory_order_relaxed);
-        float liveGain = activeLinearGain_.load(std::memory_order_relaxed);
-        int gainHold = gainHoldSamples_.load(std::memory_order_relaxed);
-        float env0 = ch0Env_.load(std::memory_order_relaxed);
-        float env1 = ch1Env_.load(std::memory_order_relaxed);
-
-        constexpr std::size_t kScratchCap = 512;
-        std::array<float, kScratchCap> monoScratch{};
-        std::size_t offset = 0;
-        const std::size_t total = static_cast<std::size_t>(numFrames);
-
-        if (audioStream->getFormat() == oboe::AudioFormat::Float) {
-            const auto* src = static_cast<const float*>(audioData);
-            while (offset < total) {
-                const std::size_t chunk = std::min(kScratchCap, total - offset);
-                float blockPeak = 0.0f;
-                if (autoStereo) {
-                    float pk0 = 0.0f, pk1 = 0.0f;
-                    for (std::size_t i = 0; i < chunk; ++i) {
-                        const float s0 = src[(offset + i) * static_cast<std::size_t>(channels)];
-                        const float s1 = src[(offset + i) * static_cast<std::size_t>(channels) + 1];
-                        pk0 = std::max(pk0, std::isfinite(s0) ? std::abs(s0) : 0.0f);
-                        pk1 = std::max(pk1, std::isfinite(s1) ? std::abs(s1) : 0.0f);
-                    }
-                    env0 = (pk0 > env0) ? pk0 : (env0 * 0.94f + pk0 * 0.06f);
-                    env1 = (pk1 > env1) ? pk1 : (env1 * 0.94f + pk1 * 0.06f);
-                    const int mode = (env0 > env1 * 2.2f) ? 0 : ((env1 > env0 * 2.2f) ? 1 : 2);
-                    for (std::size_t i = 0; i < chunk; ++i) {
-                        const float raw0 = src[(offset + i) * static_cast<std::size_t>(channels)];
-                        const float raw1 = src[(offset + i) * static_cast<std::size_t>(channels) + 1];
-                        const float c0 = std::isfinite(raw0) ? raw0 : 0.0f;
-                        const float c1 = std::isfinite(raw1) ? raw1 : 0.0f;
-                        const float clean = (mode == 0) ? c0 : ((mode == 1) ? c1 : 0.5f * (c0 + c1));
-                        monoScratch[i] = clean;
-                        blockPeak = std::max(blockPeak, std::abs(clean));
-                    }
-                } else {
-                    for (std::size_t i = 0; i < chunk; ++i) {
-                        const float raw = src[offset + i];
-                        const float clean = std::isfinite(raw) ? raw : 0.0f;
-                        monoScratch[i] = clean;
-                        blockPeak = std::max(blockPeak, std::abs(clean));
-                    }
-                }
-                liveGain = applySmoothPreGainBlock(monoScratch.data(), chunk, liveGain, targetGain, blockPeak, gainHold);
-                realtime_.writeAudioFloat(monoScratch.data(), chunk, 1, 1);
-                offset += chunk;
-            }
-        } else if (audioStream->getFormat() == oboe::AudioFormat::I16) {
-            const auto* src = static_cast<const std::int16_t*>(audioData);
-            constexpr float inv32768 = 1.0f / 32768.0f;
-            while (offset < total) {
-                const std::size_t chunk = std::min(kScratchCap, total - offset);
-                float blockPeak = 0.0f;
-                if (autoStereo) {
-                    float pk0 = 0.0f, pk1 = 0.0f;
-                    for (std::size_t i = 0; i < chunk; ++i) {
-                        const float s0 = static_cast<float>(src[(offset + i) * static_cast<std::size_t>(channels)]) * inv32768;
-                        const float s1 = static_cast<float>(src[(offset + i) * static_cast<std::size_t>(channels) + 1]) * inv32768;
-                        pk0 = std::max(pk0, std::abs(s0));
-                        pk1 = std::max(pk1, std::abs(s1));
-                    }
-                    env0 = (pk0 > env0) ? pk0 : (env0 * 0.94f + pk0 * 0.06f);
-                    env1 = (pk1 > env1) ? pk1 : (env1 * 0.94f + pk1 * 0.06f);
-                    const int mode = (env0 > env1 * 2.2f) ? 0 : ((env1 > env0 * 2.2f) ? 1 : 2);
-                    for (std::size_t i = 0; i < chunk; ++i) {
-                        const float c0 = static_cast<float>(src[(offset + i) * static_cast<std::size_t>(channels)]) * inv32768;
-                        const float c1 = static_cast<float>(src[(offset + i) * static_cast<std::size_t>(channels) + 1]) * inv32768;
-                        const float clean = (mode == 0) ? c0 : ((mode == 1) ? c1 : 0.5f * (c0 + c1));
-                        monoScratch[i] = clean;
-                        blockPeak = std::max(blockPeak, std::abs(clean));
-                    }
-                } else {
-                    for (std::size_t i = 0; i < chunk; ++i) {
-                        const float raw = static_cast<float>(src[offset + i]) * inv32768;
-                        monoScratch[i] = raw;
-                        blockPeak = std::max(blockPeak, std::abs(raw));
-                    }
-                }
-                liveGain = applySmoothPreGainBlock(monoScratch.data(), chunk, liveGain, targetGain, blockPeak, gainHold);
-                realtime_.writeAudioFloat(monoScratch.data(), chunk, 1, 1);
-                offset += chunk;
-            }
+        if (!audioData || numFrames <= 0 || audioStream->getFormat() != oboe::AudioFormat::Float) return oboe::DataCallbackResult::Continue;
+        // The sound as one channel, of two both, times a gain that stands still. Nothing here may
+        // change with time: if all of the sound rose at once, the engine would hear a stroke.
+        const auto channels = static_cast<std::size_t>(std::max(1, audioStream->getChannelCount()));
+        const float gain = gain_.load(std::memory_order_relaxed) * (channels > 1 ? 0.7071f : 1.0f);     // one of two alone loses 3 dB
+        const float* in = static_cast<const float*>(audioData);
+        std::array<float, 512> mono;
+        for (std::size_t left = static_cast<std::size_t>(numFrames), n; left > 0; left -= n) {
+            n = std::min(left, mono.size());
+            for (std::size_t i = 0; i < n; ++i, in += channels) mono[i] = gain * (channels > 1 ? in[0] + in[1] : in[0]);
+            realtime_.writeAudioFloat(mono.data(), n);
         }
-        ch0Env_.store(env0, std::memory_order_relaxed);
-        ch1Env_.store(env1, std::memory_order_relaxed);
-        activeLinearGain_.store(liveGain, std::memory_order_relaxed);
-        gainHoldSamples_.store(gainHold, std::memory_order_relaxed);
         wakeFlag_.store(true, std::memory_order_release);
         return oboe::DataCallbackResult::Continue;
     }
@@ -673,12 +537,7 @@ private:
             return false;
         }
 
-        const float targetPreGain = external ? 22.0f : 15.5f;
-        preGainLinear_.store(targetPreGain, std::memory_order_relaxed);
-        activeLinearGain_.store(targetPreGain, std::memory_order_relaxed);
-        gainHoldSamples_.store(0, std::memory_order_relaxed);
-        ch0Env_.store(0.0f, std::memory_order_relaxed);
-        ch1Env_.store(0.0f, std::memory_order_relaxed);
+        gain_.store(external ? 22.0f : 15.5f, std::memory_order_relaxed);
 
         {
             std::lock_guard<std::mutex> cfgLock(configMutex_);
@@ -739,7 +598,7 @@ private:
     void workerLoop() {
         while (running_.load(std::memory_order_acquire)) {
 #ifdef MODEL110_DEVICE_TRACE
-            device_trace::batchGain(activeLinearGain_.load(std::memory_order_relaxed));
+            device_trace::batchGain(gain_.load(std::memory_order_relaxed));
 #endif
             const std::size_t consumed = realtime_.processAvailable(4096);
             if (consumed == 0) {
@@ -760,11 +619,7 @@ private:
     int preferredDeviceId_ = oboe::kUnspecified;
     int activeStreamDeviceId_ = oboe::kUnspecified;
     bool external_ = false;
-    std::atomic<float> preGainLinear_{15.5f};
-    std::atomic<float> activeLinearGain_{15.5f};
-    std::atomic<int> gainHoldSamples_{0};
-    std::atomic<float> ch0Env_{0.0f};
-    std::atomic<float> ch1Env_{0.0f};
+    std::atomic<float> gain_{15.5f};        // for the gate, which goes by it
     std::atomic<bool> running_{false};
     std::atomic<bool> wakeFlag_{false};
     std::atomic<std::uint64_t> lastPolledSeq_{0};
