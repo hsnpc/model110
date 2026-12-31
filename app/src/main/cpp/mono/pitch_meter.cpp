@@ -18,6 +18,7 @@ constexpr double exact = 0.5, faintest = 0.6;       // cents a clear harmonic is
 constexpr double fade = 20.0;                       // dB per second in which its greatest strength is forgotten
 constexpr double deep = 15.0;                       // how many times softer a stopped harmonic is; beats of two strings reach 3.4 in so many hops
 constexpr double telling = 1.5, nearlyAll = 0.85;   // how far above what may hide it a harmonic has to be missed; the part of a note
+constexpr double further = 7.0;                     // so many hops more it would have died at its pace; it is 13 and more, but strings slow down
 
 // A stretch of sound through a smooth window, turned back by this angle per
 // sample, and the same through that window's slope.
@@ -107,12 +108,16 @@ double PitchMeter::left(double other) const noexcept {
 // A string rings on at its own pace, and how fast that is it has just shown. When
 // it is stopped, all its harmonics fall far below that at once and stay there.
 // One harmonic alone may also be a beat or the room.
-bool PitchMeter::stopped() const noexcept {
-    double all = 0.0, lost = 0.0, together = 1.0;
+bool PitchMeter::stopped(const std::vector<float>& under, double binHz) const noexcept {
+    if (known_ < 2 + falling + after) return false;
+    const std::size_t first = trail_.size() - known_;       // of a young note only a few hops are known before it fell
+    const double pace = further / static_cast<double>(before - first - 1);
+    double all = 0.0, lost = 0.0, together = 1.0, energy = 0.0, left = 0.0;
     int gone = 0;
     for (std::size_t k = 0; k < heard; ++k) {
         double low = 1e9, high = 0.0, back = 0.0, unseen = 0.0;
-        for (std::size_t i = 0; i < trail_.size(); ++i) {
+        const auto bin = static_cast<std::size_t>(place(k + 1) / binHz + 0.5);
+        for (std::size_t i = first; i < trail_.size(); ++i) {
             const Harmonic& h = trail_[i][k];
             const double seen = h.clear > 1.0 ? h.size : 0.0;
             if (i < before) {
@@ -123,16 +128,23 @@ bool PitchMeter::stopped() const noexcept {
                 unseen = std::max(unseen, h.size / (h.clear + 1e-9));
             }
         }
+        // What stands there as loud as before the note, like a hum, is not left of it, but may hide it.
+        const double old = bin < under.size() ? under[bin] : 0.0;
+        if (back > 0.7 * old && back < telling * old) back = 0.0;
+        unseen = std::max(unseen, telling * old);
         // What stands there now speaks for the note, though it may have been in a valley between two beats before.
-        const double expected = low * std::sqrt(low / (high + 1e-9)), much = std::max(expected, std::min(back, high)), weight = std::sqrt(much);
+        const double expected = low * std::pow(low / (high + 1e-9), pace), much = std::max(expected, std::min(back, high)), weight = std::sqrt(much);
         if (much <= telling * unseen) continue;         // it may be there unseen: its silence tells nothing
         all += weight;
+        energy += expected * expected / ((k + 1.0) * (k + 1.0));     // a low one says more of the note, as others seldom have one there
+        left += back * back / ((k + 1.0) * (k + 1.0));
         if (deep * back > expected) continue;           // it is still there
         lost += weight;
-        together *= expected / std::max(back, unseen);
+        together *= expected / (std::max(back, unseen) + 1e-9);
         ++gone;
     }
-    return gone > 1 && together > deep && lost > nearlyAll * all;
+    // A hand beside the bridge stops all but the first harmonic, and that may be most of the sound.
+    return gone > 1 && together > deep && lost > nearlyAll * all && 10.0 * left < energy;
 }
 
 bool PitchMeter::rather(const std::array<float, ringSize>& ring, std::uint64_t end, double rate, double upper, double other) const noexcept {
@@ -214,6 +226,9 @@ void PitchMeter::measure(const std::array<float, ringSize>& ring, std::uint64_t 
     const std::uint64_t start = end - length;
     const double w = tau / (static_cast<double>(length) - 1.0), scale = 4.0 / static_cast<double>(length);
     const double sink = std::pow(10.0, -fade * passed / 20.0);
+    // A note is found some hops after its stroke only. What it did in them is still in the ring.
+    const double since = static_cast<double>(end - from_), hop = std::round(rate / hopsPerSecond);
+    const std::size_t missed = known_ ? 0 : static_cast<std::size_t>(std::clamp((since - 0.5 * wanted) / hop, 0.0, static_cast<double>(before)));
     for (std::size_t k = harmonics; k < most; ++k) { harmonic_[k] = {}; strongest_[k] = 0.0; }
     for (std::size_t k = 1; k <= harmonics; ++k) {
         blend();
@@ -227,6 +242,11 @@ void PitchMeter::measure(const std::array<float, ringSize>& ring, std::uint64_t 
         const double around = louder * (bin < noise.size() ? noise[bin] : 1.0) + 1e-9;
         h.size = size;
         h.clear = size / around;
+        for (std::size_t i = 1; i <= missed && k <= heard; ++i) {
+            const auto part = static_cast<std::size_t>(std::min(wanted, since - i * hop));
+            const double then = 4.0 / part * listen(ring, end - static_cast<std::uint64_t>(i * hop) - part, part, tau * aim / rate).size();
+            trail_[trail_.size() - i][k - 1] = {0.0, then, then / around * std::sqrt(static_cast<double>(part) / length)};
+        }
         if (h.clear < faintest) continue;
         // The window and its slope together tell how far the frequency lies beside the aim, in hertz.
         const double beside = -(p.dim * p.re - p.dre * p.im) / power * w * rate / tau;
@@ -239,6 +259,7 @@ void PitchMeter::measure(const std::array<float, ringSize>& ring, std::uint64_t 
     }
     std::move(trail_.begin() + 1, trail_.end(), trail_.begin());
     std::copy_n(harmonic_.begin(), heard, trail_.back().begin());
+    known_ = std::min(known_ + missed + 1, trail_.size());
     const double top = std::max({opinion_[0].fit, opinion_[1].fit, opinion_[2].fit});
     double all = 0.0;
     for (auto& o : opinion_) all += o.likely *= std::exp(std::max(-30.0, o.fit - top));

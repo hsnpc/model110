@@ -23,7 +23,7 @@ constexpr double sameNote = 60.0, sameIdea = 35.0;  // cents
 constexpr unsigned patience = 8;        // hops of silence that end a note; a fading string sinks into the noise for moments
 }
 
-Listener::Listener() : taper_(fftSize), base_(bins), room_(bins), before_(bins), was_(bins), long_(bins) {
+Listener::Listener() : taper_(fftSize), base_(bins), room_(bins), before_(bins), was_(bins), long_(bins), under_(bins), stood_(bins) {
     now_.level.assign(bins, 0.0f);
     since_.level.assign(bins, 0.0f);
     for (auto& p : past_) p.level.assign(bins, 0.0f);
@@ -45,11 +45,12 @@ void Listener::reset() noexcept {
     lastRise_ = 0.0;
     trying_ = false;
     trial_ = {};
+    rang_ = {};
     note_ = {};
     living_ = false;
     life_ = {};
     silent_ = 0;
-    calm_ = 0;
+    over_ = 0;
     meter_.end();
     struck_ = 0;
     for (auto& p : past_) p.end = 0;
@@ -88,18 +89,19 @@ void Listener::look(const Ring& ring, std::uint64_t start, std::size_t length, M
     fft_.magnitudes(taper_.data(), out.data());
 }
 
+void Listener::view(View& v, const Ring& ring, std::uint64_t end, std::size_t length) noexcept {
+    v.length = length;
+    look(ring, end - length, length, v.level);
+    noiseOf(v.level, bin(), v.noise);
+}
+
 // Two views of the present: the last third of a second, and only what came
 // after the last strike.
 void Listener::present(const Ring& ring, std::uint64_t end) noexcept {
-    const auto view = [&](View& v, std::size_t length) {
-        v.length = length;
-        look(ring, end - length, length, v.level);
-        noiseOf(v.level, bin(), v.noise);
-    };
-    view(now_, static_cast<std::size_t>(std::min<std::uint64_t>(longWin_, end)));
+    view(now_, ring, end, static_cast<std::size_t>(std::min<std::uint64_t>(longWin_, end)));
     const std::uint64_t from = lastStrike_ + 2 * step_;
     const bool young = lastStrike_ && end >= from + least_ && end < from + longWin_;
-    if (young) view(since_, static_cast<std::size_t>(end - from));
+    if (young) view(since_, ring, end, static_cast<std::size_t>(end - from));
     newest_ = young ? &since_ : &now_;
 }
 
@@ -185,23 +187,51 @@ bool Listener::remains(const Ring& ring, std::uint64_t end) noexcept {
     return sum > 0.5 * std::sqrt(n);
 }
 
-// The room is what was quietest at each place in the three seconds before a
-// note. The same note struck again keeps the room it began in.
+// Everywhere a harmonic of this note reaches to, in a look of this length.
+template <class Do> void Listener::onHarmonics(const Note& note, std::size_t length, Do&& act) const noexcept {
+    const auto wide = std::lround(2.0 * rate_ / (static_cast<double>(length) * bin()));
+    for (int k = 1; k <= static_cast<int>(PitchMeter::most); ++k) {
+        const auto at = std::lround(k * note.hz * std::sqrt(1.0 + note.stiff * k * k) / bin());
+        for (auto j = std::max(0L, at - wide); j <= at + wide && j < static_cast<long>(bins); ++j) act(static_cast<std::size_t>(j));
+    }
+}
+
+// What was there in the three seconds before: the quietest (under_, room_) and the
+// loudest (stood_) at each place. The same note struck again keeps all three. For a
+// string struck at the pitch of what came by itself, like a hum, only room_ stays.
+// Where strings may still ring on, stood_ is what was there before them.
 void Listener::adopt(const Case& c, std::size_t i, const Magnitudes& before, bool plucked) noexcept {
     const Idea& d = c.idea[i];
-    if (living_ && std::abs(cents(d.hz, note_.hz)) <= sameNote) {
-        plucked = plucked || note_.plucked;
-    } else {
-        calm_ = 0;
-        room_ = before;
-        for (const auto& p : past_)
-            if (p.end && p.end <= c.at && p.end + static_cast<std::uint64_t>(3.0 * rate_) > c.at)
-                for (std::size_t k = 0; k < bins; ++k) room_[k] = std::min(room_[k], p.level[k]);
+    const bool again = living_ && std::abs(cents(d.hz, note_.hz)) <= sameNote, first = plucked && !(again && note_.plucked);
+    base_ = before;
+    if (!living_ && (!over_ || c.at > over_ + static_cast<std::uint64_t>(rate_))) rang_ = {};    // all were silent
+    if (!again || first) {
+        long_.swap(stood_);
+        std::fill(stood_.begin(), stood_.end(), 0.0f);
+        std::fill(under_.begin(), under_.end(), 1e9f);
+        for (const auto& p : past_) {
+            if (!p.end || p.end > c.at || p.end + static_cast<std::uint64_t>(3.0 * rate_) <= c.at) continue;
+            for (std::size_t k = 0; k < bins; ++k) {
+                stood_[k] = std::max(stood_[k], p.level[k]);
+                under_[k] = std::min(under_[k], p.level[k]);
+            }
+        }
+        for (const Note& n : rang_) onHarmonics(n, now_.length, [&](std::size_t j) { stood_[j] = std::min(stood_[j], long_[j]); });
     }
+    if (!again) {
+        calm_ = 0;
+        for (std::size_t k = 0; k < bins; ++k) room_[k] = std::min(base_[k], under_[k]);
+    }
+    if (under_.front() > 1e8f) std::fill(under_.begin(), under_.end(), 0.0f);    // nobody knows what was there before
+    if (first) {
+        std::move(rang_.begin() + 1, rang_.end(), rang_.begin());
+        rang_.back() = {d.hz, d.stiff, c.at, plucked};
+    }
+    plucked = plucked || (again && note_.plucked);
     life_ = c;
     living_ = true;
     silent_ = 0;
-    base_ = before;
+    over_ = 0;
     mine_ = i;
     note_ = {d.hz, d.stiff, c.at, plucked};
     meter_.anew();
@@ -228,11 +258,7 @@ void Listener::earlier(const Ring& ring, std::size_t length, Magnitudes& out) no
         noiseOf(out, bin(), noise_);
         wentOn_ = meter_.wentOn(ring, until, until + 3 * step_, least_, rate_, upper(), noise_, bin(), note_.plucked ? usual : unusual);
     }
-    const auto wide = std::lround(2.0 * rate_ / (static_cast<double>(length) * bin()));
-    for (int k = 1; k <= static_cast<int>(PitchMeter::most); ++k) {
-        const auto at = std::lround(k * struckOn_.hz * std::sqrt(1.0 + struckOn_.stiff * k * k) / bin());
-        for (auto j = std::max(0L, at - wide); j <= at + wide && j < static_cast<long>(bins); ++j) out[static_cast<std::size_t>(j)] *= static_cast<float>(wentOn_);
-    }
+    onHarmonics(struckOn_, length, [&](std::size_t j) { out[j] *= static_cast<float>(wentOn_); });
 }
 
 // A strike: which note does everything new since then speak for?
@@ -297,17 +323,46 @@ void Listener::live(const Ring& ring, std::uint64_t end) noexcept {
         ++silent_;
     }
     // The meter has listened at the pitch from before it was thought better of above.
-    if (silent_ >= patience || (meter_.stopped() && std::abs(cents(note_.hz, meter_.hz())) <= sameNote)) {
+    const bool stopped = meter_.stopped(under_, bin()) && std::abs(cents(note_.hz, meter_.hz())) <= sameNote;
+    if (stopped) over_ = end;
+    if (silent_ >= patience || stopped) {
         living_ = false;
         note_ = {};
     }
 }
 
+// For a second after a note was stopped, what still sounds may take its place: what did
+// not stand there before that note, but for the strings struck of late. The softer it is,
+// the longer it takes.
+void Listener::resume(const Ring& ring, std::uint64_t end, bool loud) noexcept {
+    const auto fell = static_cast<std::size_t>(0.27 * rate_);         // so long it has been gone already
+    const double ago = over_ ? static_cast<double>(end - over_) / rate_ : 1.0;
+    if (!loud || ago >= 1.0 || lastStrike_ + fell >= end) return;
+    view(since_, ring, end, fell);
+    compare(fresh_, since_, stood_);
+    if (fresh_.share <= 0.3) return;
+    Case c;
+    c.at = end - fell;
+    consider(c, fresh_, weigh(fresh_, since_));
+    const std::size_t b = c.best();
+    if (c.weight <= 0.0 || c.sure(b) <= sureWithout) return;
+    // Another string that rings on about as loud as before the stopped note may be as soft as it likes.
+    double once = 0.0, still = 0.0;
+    if (std::abs(cents(c.idea[b].hz, life_.idea[mine_].hz)) > sameNote)
+        onHarmonics({c.idea[b].hz, c.idea[b].stiff}, fell, [&](std::size_t j) { once += base_[j] * base_[j]; still += since_.level[j] * since_.level[j]; });
+    const bool rang = still > 0.1 * once && still < 4.0 * once;
+    if (!rang && 8.0 * c.weight < life_.heaviest * std::pow(10.0, -ago)) return;
+    adopt(c, b, stood_, true);
+    // This one began before what was stopped, or with it: what was there before is as it was, and it is no part of that.
+    stood_.swap(long_);
+    for (std::size_t k = 0; k < bins; ++k) under_[k] = std::min(under_[k], stood_[k]);
+    trying_ = false;                             // an older rise has its answer now
+}
+
 // What comes without a pluck: sound that was not there in the last second. A weak
-// rise that still waits for its answer is no reason to wait as well. Where nothing
-// may begin by itself it still may take the place of a note that was just heard.
+// rise that still waits for its answer is no reason to wait as well.
 void Listener::creep(std::uint64_t end, bool loud, bool strict) noexcept {
-    if ((trying_ && lastRise_ > pluckRise) || (living_ ? end <= life_.at + 2 * longWin_ : strict && (!calm_ || end > calm_ + longWin_))) return;
+    if ((trying_ && lastRise_ > pluckRise) || (living_ ? end <= life_.at + 2 * longWin_ : strict)) return;
     std::fill(was_.begin(), was_.end(), 0.0f);
     bool known = false;
     for (const auto& p : past_) {
@@ -348,6 +403,7 @@ void Listener::follow(const Ring& ring, std::uint64_t end) noexcept {
     // The meter hears only what lies close to where it looks.
     if (meter_.rather(ring, end, rate_, upper(), note_.hz)) { begin(); measure(); }
     note_.hz = life_.idea[mine_].hz = meter_.hz();
+    if (note_.plucked) rang_.back() = note_;        // where it has been tuned to
 }
 
 void Listener::hear(const Ring& ring, std::uint64_t end, double rate, bool loud, bool strict) noexcept {
@@ -360,7 +416,7 @@ void Listener::hear(const Ring& ring, std::uint64_t end, double rate, bool loud,
     // From now on nothing begins by itself, and what did has to go.
     if (strict && !strict_ && !note_.plucked) {
         living_ = false;
-        calm_ = 0;
+        over_ = 0;
         note_ = {};
     }
     strict_ = strict;
@@ -369,6 +425,7 @@ void Listener::hear(const Ring& ring, std::uint64_t end, double rate, bool loud,
     present(ring, end);
     answer(ring, end, loud);
     live(ring, end);
+    resume(ring, end, loud);
     creep(end, loud, strict);
     follow(ring, end);
     if (++hops_ % 3) return;
